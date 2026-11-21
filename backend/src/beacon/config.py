@@ -5,9 +5,11 @@ from ``BEACON_DATABASE_URL``). pydantic-settings parses and validates them once,
 so the rest of the code receives typed values instead of raw strings.
 """
 
+from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +28,40 @@ class Settings(BaseSettings):
     static_dir: Path | None = None
 
     log_level: str = "INFO"
+
+    # --- ingest -------------------------------------------------------------
+    # Shared secret reporters use to mint per-session HMAC tokens (same scheme
+    # and same variable as Beacon v1, so already-wired machines keep working).
+    # Unset means HMAC tokens are refused, never accepted with a default key.
+    # SecretStr keeps the value out of reprs, logs and tracebacks; read it
+    # with `.get_secret_value()`.
+    ingest_secret: SecretStr | None = None
+
+    # A live session that has not reported for this long is shown as stale.
+    stale_after_seconds: int = 900
+
+    # --- panel login --------------------------------------------------------
+    # scrypt hash of the panel password, made by `beacon-hash-password`.
+    # Unset (or no secret_key) means the panel refuses every request: an
+    # unconfigured deployment is closed, not open.
+    panel_password_hash: SecretStr | None = None
+    # Signs the login cookie. Any long random string (`openssl rand -hex 32`).
+    # Changing it logs everyone out.
+    secret_key: SecretStr | None = None
+    login_max_age_days: int = 30
+
+    # --- enrollment ---------------------------------------------------------
+    # The address machines use to reach Beacon, baked into the install
+    # command. Unset: taken from each request (the address the panel was
+    # opened at), which is right unless a proxy hides the real one.
+    public_url: str | None = None
+    # Where the reporter files served by /reporter/* live. Unset: the
+    # repository's reporter/ directory (development), /app/reporter in the image.
+    reporter_dir: Path = Path(__file__).resolve().parents[3] / "reporter"
+
+    @property
+    def stale_after(self) -> timedelta:
+        return timedelta(seconds=self.stale_after_seconds)
 
 
 @lru_cache

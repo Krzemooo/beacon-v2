@@ -27,13 +27,16 @@ COPY backend/ ./
 RUN uv sync --frozen --no-dev --no-editable
 
 COPY --from=panel /panel/dist /app/static
+# The reporter files machines download through /install.sh.
+COPY reporter/beacon_reporter.py reporter/beacon-hook.sh /app/reporter/
 COPY docker/entrypoint.sh /usr/local/bin/beacon-entrypoint
 
 RUN useradd --system --uid 10001 beacon
 USER beacon
 
 ENV PATH=/app/.venv/bin:$PATH \
-    BEACON_STATIC_DIR=/app/static
+    BEACON_STATIC_DIR=/app/static \
+    BEACON_REPORTER_DIR=/app/reporter
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status == 200 else 1)"

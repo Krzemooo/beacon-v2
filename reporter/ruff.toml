@@ -1,0 +1,7 @@
+# The reporter runs on whatever Python a machine has (macOS ships 3.9), so it
+# is linted for 3.9 rather than for the backend's 3.12.
+line-length = 100
+target-version = "py39"
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

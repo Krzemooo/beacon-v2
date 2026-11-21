@@ -1,36 +1,78 @@
-import { useEffect, useState } from "react";
-import { fetchHealth, type Health } from "./api/health";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api/client";
+import { BoardView } from "./views/BoardView";
+import { LoginView } from "./views/LoginView";
+import { MachinesView } from "./views/MachinesView";
+import "./styles.css";
 
-type State =
-  | { kind: "loading" }
-  | { kind: "loaded"; health: Health }
-  | { kind: "error"; message: string };
+type Screen = "loading" | "unconfigured" | "login" | "panel" | { error: string };
+type Tab = "sessions" | "machines";
 
 export function App() {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [screen, setScreen] = useState<Screen>("loading");
+  const [tab, setTab] = useState<Tab>("sessions");
 
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchHealth(controller.signal)
-      .then((health) => setState({ kind: "loaded", health }))
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({ kind: "error", message: String(error) });
-      });
-    return () => controller.abort();
+  const check = useCallback(() => {
+    api
+      .me()
+      .then((state) => {
+        if (!state.configured) setScreen("unconfigured");
+        else setScreen(state.authenticated ? "panel" : "login");
+      })
+      .catch((err: unknown) => setScreen({ error: String(err) }));
   }, []);
+
+  useEffect(check, [check]);
+  const loggedOut = useCallback(() => setScreen("login"), []);
+
+  if (screen === "loading") return <p className="center">Loading…</p>;
+  if (screen === "login") return <LoginView onLoggedIn={check} />;
+  if (screen === "unconfigured")
+    return (
+      <div className="center">
+        <h1>Beacon</h1>
+        <p role="alert">
+          The panel is locked because login is not configured. Set{" "}
+          <code>BEACON_PANEL_PASSWORD_HASH</code> and <code>BEACON_SECRET_KEY</code> (see{" "}
+          <code>.env.example</code>) and restart.
+        </p>
+      </div>
+    );
+  if (screen !== "panel")
+    return (
+      <p className="center" role="alert">
+        Backend unreachable: {screen.error}
+      </p>
+    );
 
   return (
     <main>
-      <h1>Beacon</h1>
-      {state.kind === "loading" && <p>Checking backend…</p>}
-      {state.kind === "error" && <p role="alert">Backend unreachable: {state.message}</p>}
-      {state.kind === "loaded" && (
-        <p>
-          Backend <strong>{state.health.status}</strong>, database{" "}
-          <strong>{state.health.database}</strong> · v{state.health.version}
-        </p>
-      )}
+      <header className="bar">
+        <h1>Beacon</h1>
+        <nav>
+          {(["sessions", "machines"] as const).map((name) => (
+            <button
+              key={name}
+              type="button"
+              className={tab === name ? "tab active" : "tab"}
+              aria-current={tab === name ? "page" : undefined}
+              onClick={() => setTab(name)}
+            >
+              {name === "sessions" ? "Sessions" : "Machines"}
+            </button>
+          ))}
+        </nav>
+        <span className="spacer" />
+        <button type="button" onClick={() => api.logout().finally(loggedOut)}>
+          Log out
+        </button>
+      </header>
+      {/* The board stays mounted (only hidden) on the Machines tab, so its live
+          stream, alert count and tab title keep working there too. */}
+      <div hidden={tab !== "sessions"}>
+        <BoardView onLoggedOut={loggedOut} />
+      </div>
+      {tab === "machines" && <MachinesView onLoggedOut={loggedOut} />}
     </main>
   );
 }

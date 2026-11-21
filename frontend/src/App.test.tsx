@@ -1,31 +1,64 @@
-import { render, screen } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, vi } from "vitest";
 import { App } from "./App";
+import { FakeEventSource, json, routeFetch, session } from "./test/fakes";
 
-function mockFetch(status: number, body: unknown) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })),
-  );
-}
-
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
 afterEach(() => vi.unstubAllGlobals());
 
-test("shows a healthy backend", async () => {
-  mockFetch(200, { status: "ok", database: "ok", version: "0.1.0" });
+test("explains a deployment without login configured", async () => {
+  routeFetch({ "GET /api/auth/me": () => json(200, { configured: false, authenticated: false }) });
   render(<App />);
-  const line = await screen.findByText(/v0\.1\.0/);
-  expect(line).toHaveTextContent("Backend ok, database ok · v0.1.0");
+  expect(await screen.findByRole("alert")).toHaveTextContent("BEACON_PANEL_PASSWORD_HASH");
 });
 
-test("shows a degraded backend from a 503", async () => {
-  mockFetch(503, { status: "degraded", database: "unreachable", version: "0.1.0" });
+test("a wrong password says so", async () => {
+  routeFetch({
+    "GET /api/auth/me": () => json(200, { configured: true, authenticated: false }),
+    "POST /api/auth/login": () => json(401, { detail: "wrong password" }),
+  });
   render(<App />);
-  expect(await screen.findByText("unreachable")).toBeInTheDocument();
+  await userEvent.type(await screen.findByLabelText("Password"), "nope");
+  await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Wrong password.");
 });
 
-test("shows an error when the backend is down", async () => {
-  mockFetch(502, "Bad Gateway");
+test("logging in opens the board", async () => {
+  let loggedIn = false;
+  routeFetch({
+    "GET /api/auth/me": () => json(200, { configured: true, authenticated: loggedIn }),
+    "POST /api/auth/login": () => {
+      loggedIn = true;
+      return json(204, null);
+    },
+    "GET /api/sessions": () => json(200, [session({ machine: "studio" })]),
+  });
+  render(<App />);
+  await userEvent.type(await screen.findByLabelText("Password"), "right");
+  await userEvent.click(screen.getByRole("button", { name: "Log in" }));
+  await screen.findByText("connecting");
+  act(() => FakeEventSource.latest().emit("hello", {}));
+  expect(await screen.findByText("studio")).toBeInTheDocument();
+});
+
+test("shows an unreachable backend", async () => {
+  routeFetch({ "GET /api/auth/me": () => json(502, "Bad Gateway") });
   render(<App />);
   expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 502");
+});
+
+test("the machines tab keeps the board's stream open", async () => {
+  routeFetch({
+    "GET /api/auth/me": () => json(200, { configured: true, authenticated: true }),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/machines": () => json(200, []),
+  });
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Machines" }));
+  expect(await screen.findByRole("button", { name: "Add machine" })).toBeInTheDocument();
+  expect(FakeEventSource.latest().closed).toBe(false);
 });

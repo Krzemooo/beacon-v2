@@ -1,0 +1,70 @@
+"""Response models shared by several routes, and how to build them."""
+
+from datetime import datetime, timedelta
+
+from pydantic import BaseModel
+
+from beacon.domain.status import SessionStatus, is_alerting, is_stale
+from beacon.models import AgentSession, Event
+
+
+class SessionSummary(BaseModel):
+    session_id: str
+    machine: str
+    tool: str
+    project: str | None
+    cwd: str | None
+    status: SessionStatus
+    last_message: str | None
+    first_seen_at: datetime
+    last_event_at: datetime
+    last_event_received_at: datetime
+    acked_at: datetime | None
+    # Derived at read time, so the board and every other consumer agree.
+    stale: bool
+    alerting: bool
+
+    @classmethod
+    def build(cls, row: AgentSession, now: datetime, stale_after: timedelta) -> "SessionSummary":
+        return cls(
+            session_id=row.session_id,
+            machine=row.machine,
+            tool=row.tool,
+            project=row.project,
+            cwd=row.cwd,
+            status=row.status,
+            last_message=row.last_message,
+            first_seen_at=row.first_seen_at,
+            last_event_at=row.last_event_at,
+            last_event_received_at=row.last_event_received_at,
+            acked_at=row.acked_at,
+            stale=is_stale(row.status, row.last_event_received_at, now, stale_after),
+            alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
+        )
+
+
+class EventSummary(BaseModel):
+    """An event as the panel shows it. tmux captures and transcripts are left
+    out: they can be large and the board has no use for them yet."""
+
+    event_id: str
+    hook_event_name: str | None
+    status: SessionStatus
+    message: str | None
+    event_at: datetime
+    received_at: datetime
+
+    @classmethod
+    def build(cls, row: Event) -> "EventSummary":
+        return cls(
+            event_id=row.event_id,
+            hook_event_name=row.hook_event_name,
+            status=row.status,
+            message=row.message,
+            event_at=row.event_at,
+            received_at=row.received_at,
+        )
+
+
+class SessionDetail(SessionSummary):
+    recent_events: list[EventSummary]

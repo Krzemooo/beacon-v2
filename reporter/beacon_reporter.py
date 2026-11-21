@@ -1,0 +1,640 @@
+#!/usr/bin/env python3
+"""Beacon reporter: turns Claude Code hook events into Beacon events.
+
+Runs as a subprocess on every hook (including every tool call), so it is
+standard library only, starts fast, and **never** fails or blocks the session
+it reports on: on the `report` path every error is swallowed and the exit
+code is always 0.
+
+Setup on a new machine (the panel's "Add machine" gives you this command):
+
+    curl -fsSL https://beacon.example/install.sh | sh -s -- <enrollment token>
+
+which downloads this file and runs:
+
+    python3 beacon_reporter.py install --beacon-url URL --enroll-token TOKEN
+
+`install` copies this script and beacon-hook.sh into ~/.beacon, trades the
+token for this machine's own credential, and adds one hook entry per hook
+type to ~/.claude/settings.json without touching anything else in it.
+`uninstall` removes exactly those entries.
+
+Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
+
+    BEACON_URL                  where Beacon is
+    BEACON_MACHINE              the name to report as (default: hostname)
+    BEACON_TOKEN_FILE           this machine's token (default: ~/.beacon/token)
+    BEACON_INGEST_SECRET        alternative to a token: the server's shared
+                                secret, used to sign a token per session
+    BEACON_TIMEOUT              seconds to wait for Beacon (default 2)
+    BEACON_TRANSCRIPT=1         also send the last few conversation turns on
+                                the hooks where a human is likely to look
+    BEACON_TLS_ALLOW_LEGACY_CA=1  accept a private CA without keyUsage
+                                (Python 3.13+ refuses those by default)
+
+Kept compatible with Python 3.9 and with Beacon v1's event format.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+HOME = Path.home()
+DEFAULT_TARGET_DIR = HOME / ".beacon"
+DEFAULT_SETTINGS = HOME / ".claude" / "settings.json"
+HOOK_SCRIPT_NAME = "beacon-hook.sh"
+
+BEACON_URL = os.environ.get("BEACON_URL", "http://127.0.0.1:8000")
+MACHINE = os.environ.get("BEACON_MACHINE", "") or socket.gethostname()
+TOKEN_FILE = Path(os.environ.get("BEACON_TOKEN_FILE", str(DEFAULT_TARGET_DIR / "token")))
+INGEST_SECRET = os.environ.get("BEACON_INGEST_SECRET", "")
+# HMAC tokens are minted and used within one hook run; five minutes covers
+# clock skew between this machine and Beacon.
+INGEST_TOKEN_TTL_SECONDS = 300
+TRANSCRIPT_ENABLED = os.environ.get("BEACON_TRANSCRIPT", "") == "1"
+
+
+def _float_env(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+# Every hook waits for this, so it stays short: a slow Beacon must not slow
+# down the session. Claude Code's own hook timeout (HOOK_TIMEOUT_SECONDS) is
+# the hard limit above it.
+REQUEST_TIMEOUT_SECONDS = _float_env("BEACON_TIMEOUT", 2.0)
+HOOK_TIMEOUT_SECONDS = 10
+
+# Hook type -> status. Beacon derives the status from the hook name itself;
+# this is sent too, for older servers. It is also the list of hooks that
+# `install` wires up: one settings.json entry per key.
+HOOK_STATUS = {
+    "SessionStart": "idle",
+    "UserPromptSubmit": "working",
+    "PreToolUse": "working",
+    "PostToolUse": "working",
+    "PostToolUseFailure": "error",
+    "Notification": "waiting",
+    "PermissionRequest": "waiting",
+    "Stop": "idle",
+    "StopFailure": "error",
+    "SessionEnd": "done",
+}
+
+# Hooks worth attaching conversation context to (when BEACON_TRANSCRIPT=1):
+# the moments a human looks at the board. Not Pre/PostToolUse, which fire on
+# every tool call.
+TRANSCRIPT_HOOKS = frozenset(
+    {"Stop", "StopFailure", "Notification", "PermissionRequest", "PostToolUseFailure"}
+)
+TRANSCRIPT_TAIL_BYTES = 256 * 1024
+TRANSCRIPT_TURNS = 6
+TRANSCRIPT_CHARS = 600
+
+
+# --- report: the hot path ----------------------------------------------------
+
+
+def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
+    """A one-line description of what happened, for the board."""
+
+    def tool_detail() -> str:
+        tool_name = str(payload.get("tool_name") or "")
+        tool_input = payload.get("tool_input") or {}
+        detail = ""
+        if isinstance(tool_input, dict):
+            detail = str(tool_input.get("command") or tool_input.get("file_path") or "")
+        return f"{tool_name}: {detail}"[:200] if detail else tool_name
+
+    if hook_type == "UserPromptSubmit":
+        return str(payload.get("prompt") or "")[:200]
+    if hook_type in ("PreToolUse", "PermissionRequest"):
+        return tool_detail()
+    if hook_type == "PostToolUse":
+        return payload.get("tool_name")
+    if hook_type == "PostToolUseFailure":
+        response = payload.get("tool_response")
+        detail = response if isinstance(response, str) else json.dumps(response or {})
+        return f"{payload.get('tool_name', '')}: {detail}"[:200]
+    if hook_type == "Notification":
+        message = payload.get("message")
+        return str(message)[:2000] if message is not None else None
+    if hook_type == "Stop":
+        return str(payload.get("last_assistant_message") or "")[:200]
+    if hook_type == "StopFailure":
+        return payload.get("error_type")
+    return None
+
+
+def _turn_text(message: dict[str, Any]) -> str:
+    """The prose of one transcript message; tool calls and results are dropped."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    parts = [
+        str(block.get("text", ""))
+        for block in content
+        if isinstance(block, dict) and block.get("type") == "text"
+    ]
+    return "\n".join(p for p in parts if p).strip()
+
+
+def read_transcript(path: str | None) -> list[dict[str, str]] | None:
+    """The last few prose turns of a Claude Code transcript (JSONL), or None.
+
+    Only the tail of the file is read: transcripts reach several megabytes.
+    """
+    if not path:
+        return None
+    try:
+        file = Path(path)
+        size = file.stat().st_size
+        with file.open("rb") as handle:
+            if size > TRANSCRIPT_TAIL_BYTES:
+                handle.seek(size - TRANSCRIPT_TAIL_BYTES)
+                handle.readline()  # discard the partial line we landed in
+            raw = handle.read().decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return None
+
+    turns: list[dict[str, str]] = []
+    for line in raw.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+            continue
+        message = entry.get("message")
+        if not isinstance(message, dict):
+            continue
+        text = _turn_text(message)
+        if text:
+            role = str(message.get("role") or entry["type"])
+            turns.append({"role": role, "text": text[:TRANSCRIPT_CHARS]})
+    return turns[-TRANSCRIPT_TURNS:] or None
+
+
+def tmux_capture() -> dict[str, str] | None:
+    """The last lines of this session's tmux pane, if it runs in tmux."""
+    pane = os.environ.get("TMUX_PANE")
+    if not pane:
+        return None
+    try:
+        out = subprocess.run(
+            ["tmux", "capture-pane", "-p", "-t", pane, "-S", "-20"],
+            capture_output=True,
+            text=True,
+            timeout=1,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return {"target": pane, "capture": out.stdout[-2000:]}
+
+
+def mint_ingest_token(machine: str, session_id: str, secret: str, now: float | None = None) -> str:
+    """A token valid only for this machine's `session_id`, for five minutes.
+
+    A copy of Beacon's `beacon/ingest/hmac_tokens.py` (this file cannot import
+    Beacon). Both must stay byte-identical; Beacon's test suite checks it.
+    """
+    expires_at = int(time.time() if now is None else now) + INGEST_TOKEN_TTL_SECONDS
+    raw = f"{machine}|{session_id}|{expires_at}".encode()
+    payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    signature = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"v1.{payload}.{signature}"
+
+
+def tls_context() -> Any:
+    """None (urllib's defaults) unless BEACON_TLS_ALLOW_LEGACY_CA=1.
+
+    That flag clears only VERIFY_X509_STRICT, which Python 3.13 turned on by
+    default and which rejects a CA certificate without a keyUsage extension,
+    common for older self-made CAs. The chain and hostname are still checked.
+    """
+    if os.environ.get("BEACON_TLS_ALLOW_LEGACY_CA", "") not in ("1", "true", "yes"):
+        return None
+    import ssl
+
+    context = ssl.create_default_context()
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
+def _request(
+    method: str, url: str, body: dict[str, Any] | None = None, token: str | None = None
+) -> tuple[int, bytes]:
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    with urllib.request.urlopen(
+        request, timeout=REQUEST_TIMEOUT_SECONDS, context=tls_context()
+    ) as response:
+        return response.status, response.read()
+
+
+def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    cwd = payload.get("cwd")
+    event: dict[str, Any] = {
+        "event_id": str(uuid.uuid4()),
+        "machine": MACHINE,
+        "tool": "claude-code",
+        "session_id": str(payload.get("session_id") or "unknown"),
+        "project": Path(cwd).name if cwd else None,
+        "cwd": cwd,
+        "hook_event_name": hook_type,
+        "status": HOOK_STATUS[hook_type],
+        "tool_name": payload.get("tool_name") if hook_type == "PermissionRequest" else None,
+        "message": build_message(hook_type, payload),
+        "permission_mode": payload.get("permission_mode"),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    tmux = tmux_capture()
+    if tmux:
+        event["tmux"] = tmux
+    if TRANSCRIPT_ENABLED and hook_type in TRANSCRIPT_HOOKS:
+        transcript = read_transcript(payload.get("transcript_path"))
+        if transcript:
+            event["transcript"] = transcript
+    return event
+
+
+def cmd_report(args: argparse.Namespace) -> None:
+    if args.hook_type not in HOOK_STATUS:
+        return  # a hook Beacon does not track
+    try:
+        payload = json.load(sys.stdin)
+    except ValueError:
+        return
+    if not isinstance(payload, dict):
+        return
+
+    event = build_event(args.hook_type, payload)
+    # Prefer the machine's own token; the shared secret is for machines set
+    # up the Beacon v1 way.
+    if TOKEN_FILE.is_file():
+        token = TOKEN_FILE.read_text().strip()
+    elif INGEST_SECRET:
+        token = mint_ingest_token(event["machine"], event["session_id"], INGEST_SECRET)
+    else:
+        return  # no credential at all: nothing to do
+    _request("POST", f"{args.beacon_url.rstrip('/')}/events", event, token)
+
+
+# --- install / uninstall: one-time setup, allowed to be loud -----------------
+
+
+class InstallError(Exception):
+    """Setup failed in a way the user must see."""
+
+
+def _home_relative(path: Path) -> str:
+    """How a path is written into settings.json: `~/...` when that is safe
+    to leave unquoted, else a shell-quoted absolute path."""
+    text = str(path)
+    home = str(HOME)
+    if text.startswith(home + os.sep):
+        short = "~" + text[len(home) :]
+        if all(c.isalnum() or c in "._-/~" for c in short):
+            return short
+    if all(c.isalnum() or c in "._-/" for c in text):
+        return text
+    return _shell_quote(text)
+
+
+def _is_beacon_entry(entry: object, hook_script: Path) -> bool:
+    """True only for a hook entry that runs *this* installed hook script.
+
+    Matching on the exact script path (in any of its spellings) means
+    uninstall never removes wiring somebody else added.
+    """
+    if not isinstance(entry, dict) or entry.get("type") != "command":
+        return False
+    command = entry.get("command")
+    if not isinstance(command, str):
+        return False
+    spellings = {str(hook_script), _home_relative(hook_script)}
+    text = str(hook_script)
+    if text.startswith(str(HOME) + os.sep):
+        rest = text[len(str(HOME)) :]
+        spellings.update({"~" + rest, "$HOME" + rest})
+    return any(spelling in command for spelling in spellings)
+
+
+def strip_beacon_entries(settings: dict[str, Any], hook_script: Path) -> int:
+    """Remove every hook entry that runs `hook_script`, in place.
+
+    Empty matcher groups and hook types emptied by the removal are pruned too,
+    so install followed by uninstall leaves settings.json as it was.
+    """
+    hooks = settings.get("hooks")
+    if not isinstance(hooks, dict):
+        return 0
+    removed_total = 0
+    for hook_type in list(hooks):
+        groups = hooks[hook_type]
+        if not isinstance(groups, list):
+            continue
+        removed_here = 0
+        kept_groups = []
+        for group in groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                kept_groups.append(group)
+                continue
+            kept = [e for e in group["hooks"] if not _is_beacon_entry(e, hook_script)]
+            dropped = len(group["hooks"]) - len(kept)
+            if dropped == 0:
+                kept_groups.append(group)
+                continue
+            removed_here += dropped
+            # Keep a group that still has hooks, or other keys (a matcher).
+            if kept or len(group) > 1:
+                group["hooks"] = kept
+                kept_groups.append(group)
+        if removed_here:
+            removed_total += removed_here
+            if kept_groups:
+                hooks[hook_type] = kept_groups
+            else:
+                del hooks[hook_type]
+    if removed_total and not hooks:
+        del settings["hooks"]
+    return removed_total
+
+
+def add_beacon_entries(settings: dict[str, Any], hook_script: Path) -> list[str]:
+    """Add one entry per hook type, each in its own matcher group, so no
+    existing object is edited. Returns the hook types that were skipped."""
+    hooks = settings.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise InstallError('"hooks" in settings.json is not an object; refusing to rewrite it.')
+    skipped = []
+    command = _home_relative(hook_script)
+    for hook_type in HOOK_STATUS:
+        groups = hooks.setdefault(hook_type, [])
+        if not isinstance(groups, list):
+            skipped.append(hook_type)
+            continue
+        groups.append(
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": f"{command} {hook_type}",
+                        "timeout": HOOK_TIMEOUT_SECONDS,
+                    }
+                ]
+            }
+        )
+    return skipped
+
+
+def read_settings(path: Path) -> dict[str, Any]:
+    if not path.exists() or path.stat().st_size == 0:
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise InstallError(f"{path} is not valid JSON ({exc}); refusing to rewrite it.") from exc
+    if not isinstance(data, dict):
+        raise InstallError(f"{path} does not contain a JSON object; refusing to rewrite it.")
+    return data
+
+
+def write_atomic(path: Path, text: str, mode: int) -> None:
+    """Write to a temp file, fsync, rename: an interrupted run leaves the old
+    file or the new one, never half of one (Claude Code would not start)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists():
+        mode = path.stat().st_mode & 0o777
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=path.name + ".", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+
+
+def write_settings(path: Path, settings: dict[str, Any]) -> None:
+    # ensure_ascii=False keeps existing non-ASCII text as itself, so the only
+    # visible change in a diff is the added entries.
+    write_atomic(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n", 0o600)
+
+
+def backup(path: Path) -> Path | None:
+    if not path.exists():
+        return None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = path.with_name(f"{path.name}.beacon-backup-{stamp}")
+    counter = 1
+    while dest.exists():
+        dest = path.with_name(f"{path.name}.beacon-backup-{stamp}.{counter}")
+        counter += 1
+    shutil.copy2(path, dest)
+    return dest
+
+
+def _shell_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\"'\"'") + "'"
+
+
+def merge_env_file(path: Path, values: dict[str, str]) -> None:
+    """Set `values` in the env file (shell syntax, sourced by beacon-hook.sh),
+    keeping every other line, such as the user's own settings and comments."""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    out: list[str] = []
+    seen: set[str] = set()
+    for line in lines:
+        key = line.split("=", 1)[0].strip() if "=" in line else ""
+        if key in values:
+            seen.add(key)
+            out.append(f"{key}={_shell_quote(values[key])}")
+        else:
+            out.append(line)
+    if not out:
+        out = ["# Beacon reporter settings for this machine. Mode 0600; holds a credential."]
+    out += [f"{key}={_shell_quote(value)}" for key, value in values.items() if key not in seen]
+    write_atomic(path, "\n".join(out) + "\n", 0o600)
+    path.chmod(0o600)
+
+
+def copy_into(src: Path, dst: Path) -> None:
+    if not src.is_file():
+        raise InstallError(
+            f"{src} not found; keep beacon_reporter.py and {HOOK_SCRIPT_NAME} together."
+        )
+    if not (dst.exists() and src.resolve() == dst.resolve()):
+        shutil.copyfile(src, dst)
+    dst.chmod(0o700)
+
+
+def enroll(beacon_url: str, enroll_token: str, machine: str) -> str:
+    """Trade a one-time enrollment token for this machine's reporter token."""
+    body = {"token": enroll_token, "machine": machine, "hostname": socket.gethostname()}
+    try:
+        _, raw = _request("POST", f"{beacon_url}/enroll", body)
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")
+        raise InstallError(f"Beacon refused the enrollment ({exc.code}): {detail}") from exc
+    data = json.loads(raw)
+    token = data.get("token") if isinstance(data, dict) else None
+    if not token:
+        raise InstallError(f"{beacon_url}/enroll returned no token")
+    return str(token)
+
+
+def verify(beacon_url: str, token: str, machine: str) -> None:
+    """Prove the credential works, because a hook never will say: the report
+    path swallows every error, so a broken setup is just an empty board."""
+    try:
+        _, raw = _request("GET", f"{beacon_url}/machine", token=token)
+        name = json.loads(raw).get("machine")
+    except Exception as exc:
+        raise InstallError(f"installed, but Beacon does not accept the credential: {exc}") from exc
+    if name != machine:
+        raise InstallError(f"installed, but the credential is for {name!r}, not {machine!r}")
+    print(f"Verified: {beacon_url} accepts this machine as {machine!r}.")
+
+
+def cmd_install(args: argparse.Namespace) -> None:
+    beacon_url = args.beacon_url.rstrip("/")
+    target_dir = Path(args.target_dir).expanduser()
+    settings_path = Path(args.settings).expanduser()
+    machine = args.machine or socket.gethostname()
+
+    # 0700: the token lives here, which is why settings.json never holds it.
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_dir.chmod(0o700)
+    source_dir = Path(__file__).resolve().parent
+    reporter_dst = target_dir / "beacon_reporter.py"
+    hook_dst = target_dir / HOOK_SCRIPT_NAME
+    copy_into(Path(__file__).resolve(), reporter_dst)
+    copy_into(source_dir / HOOK_SCRIPT_NAME, hook_dst)
+
+    token = enroll(beacon_url, args.enroll_token, machine)
+    token_file = target_dir / "token"
+    write_atomic(token_file, token + "\n", 0o600)
+
+    env = {
+        "BEACON_URL": beacon_url,
+        "BEACON_MACHINE": machine,
+        "BEACON_TOKEN_FILE": str(token_file),
+    }
+    if os.environ.get("BEACON_TLS_ALLOW_LEGACY_CA"):
+        # Needed for enrollment, so it will be needed by every hook too.
+        env["BEACON_TLS_ALLOW_LEGACY_CA"] = os.environ["BEACON_TLS_ALLOW_LEGACY_CA"]
+    merge_env_file(target_dir / "env", env)
+
+    settings = read_settings(settings_path)
+    saved = backup(settings_path)
+    replaced = strip_beacon_entries(settings, hook_dst)  # re-install never duplicates
+    skipped = add_beacon_entries(settings, hook_dst)
+    write_settings(settings_path, settings)
+
+    print(f"Installed Beacon's reporter into {target_dir} as machine {machine!r}.")
+    print(
+        f"Hooks: {len(HOOK_STATUS) - len(skipped)} entries in {settings_path}"
+        + (f" (replacing {replaced} from a previous install)" if replaced else "")
+    )
+    if skipped:
+        print(f"  Skipped (existing value is not a list): {', '.join(skipped)}")
+    if saved:
+        print(f"Previous settings saved as {saved}")
+    verify(beacon_url, token, machine)
+    print("New Claude Code sessions will report to Beacon.")
+    print(f"To undo: python3 {reporter_dst} uninstall")
+
+
+def cmd_uninstall(args: argparse.Namespace) -> None:
+    target_dir = Path(args.target_dir).expanduser()
+    settings_path = Path(args.settings).expanduser()
+    settings = read_settings(settings_path)
+    removed = strip_beacon_entries(settings, target_dir / HOOK_SCRIPT_NAME)
+    if removed:
+        saved = backup(settings_path)
+        write_settings(settings_path, settings)
+        print(f"Removed {removed} Beacon hook entries from {settings_path} (backup: {saved}).")
+    else:
+        print(f"No Beacon hook entries in {settings_path}; nothing changed.")
+    print(f"{target_dir} was left in place; delete it to remove the credential too.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Beacon reporter for Claude Code hooks")
+    parser.add_argument("--beacon-url", default=BEACON_URL)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    report = sub.add_parser("report", help="report one hook event read from stdin")
+    # No `choices=`: argparse would exit 2 on an unknown hook type, and exit 2
+    # from a hook tells Claude Code to block the tool call.
+    report.add_argument("--hook-type", required=True)
+    report.set_defaults(func=cmd_report)
+
+    install = sub.add_parser("install", help="install and wire into Claude Code")
+    install.add_argument("--beacon-url", required=True)
+    install.add_argument("--enroll-token", required=True, help="from the panel's Machines page")
+    install.add_argument("--machine", help="name to report as (default: hostname)")
+    install.add_argument("--settings", default=str(DEFAULT_SETTINGS))
+    install.add_argument("--target-dir", default=str(DEFAULT_TARGET_DIR))
+    install.set_defaults(func=cmd_install)
+
+    uninstall = sub.add_parser("uninstall", help="remove Beacon's hook entries")
+    uninstall.add_argument("--settings", default=str(DEFAULT_SETTINGS))
+    uninstall.add_argument("--target-dir", default=str(DEFAULT_TARGET_DIR))
+    uninstall.set_defaults(func=cmd_uninstall)
+
+    try:
+        args = parser.parse_args()
+    except SystemExit:
+        # Parsing failed (or --help). If this looks like a hook run, exit 0:
+        # exit 2 from a hook tells Claude Code to block the tool call.
+        if "report" in sys.argv[1:]:
+            sys.exit(0)
+        raise
+
+    try:
+        args.func(args)
+    except InstallError as exc:
+        print(f"{args.command} failed: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:
+        if args.command == "report":
+            return  # Beacon down, network error, anything: never fail the hook
+        print(f"{args.command} failed: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
