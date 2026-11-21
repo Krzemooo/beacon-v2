@@ -83,3 +83,7 @@ frontend/          React panel
 docker/            container entrypoint
 compose.yaml       app + Postgres
 ```
+
+## License
+
+[MIT](LICENSE)

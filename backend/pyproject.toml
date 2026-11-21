@@ -2,6 +2,7 @@
 name = "beacon"
 version = "0.1.0"
 description = "Beacon - aggregator and AI orchestrator for coding-agent sessions on a local network"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.20.1",
