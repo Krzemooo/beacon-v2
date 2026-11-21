@@ -14,6 +14,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import beacon.models  # noqa: F401  (imported for its side effect: registers the tables)
 from beacon.config import get_settings
 from beacon.db import Base
 
@@ -23,8 +24,8 @@ if config.config_file_name is not None and config.attributes.get("configure_logg
     fileConfig(config.config_file_name)
 
 # Autogenerate (`alembic revision --autogenerate`) compares this metadata with
-# the live database. Every model module must be imported before this line is
-# read for its tables to be seen — Phase 1 adds `import beacon.models` here.
+# the live database. A model's table is only in it once its module has been
+# imported, hence `import beacon.models` above.
 target_metadata = Base.metadata
 
 

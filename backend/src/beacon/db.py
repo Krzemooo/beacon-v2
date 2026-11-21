@@ -1,7 +1,12 @@
 """Database engine and the declarative base for ORM models."""
 
 from sqlalchemy import MetaData, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import DeclarativeBase
 
 # Deterministic constraint names. Without this, Postgres invents names like
@@ -42,3 +47,10 @@ async def ping(engine: AsyncEngine) -> bool:
         # A health check reports failure; it must never raise.
         return False
     return True
+
+
+def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    # expire_on_commit=False: after a commit, objects keep their loaded values
+    # instead of being refreshed lazily. Lazy refresh would need a database
+    # round trip, which async SQLAlchemy cannot do implicitly.
+    return async_sessionmaker(engine, expire_on_commit=False)

@@ -1,0 +1,83 @@
+"""Panel login: one password, one signed cookie."""
+
+import asyncio
+import time
+
+from fastapi import APIRouter, HTTPException, Request, Response, status
+from pydantic import BaseModel
+
+from beacon.api.deps import SettingsDep, login_key
+from beacon.auth import cookies
+from beacon.auth.passwords import verify_password
+from beacon.auth.throttle import LoginThrottle
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class LoginRequest(BaseModel):
+    password: str
+
+
+class AuthState(BaseModel):
+    configured: bool
+    authenticated: bool
+
+
+@router.get("/me", response_model=AuthState)
+def me(request: Request, settings: SettingsDep) -> AuthState:
+    """Always 200: the panel uses this to choose which screen to show."""
+    key = login_key(settings)
+    value = request.cookies.get(cookies.COOKIE_NAME)
+    return AuthState(
+        configured=key is not None,
+        authenticated=key is not None
+        and value is not None
+        and cookies.is_valid(key, value, int(time.time())),
+    )
+
+
+@router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
+async def login(
+    body: LoginRequest, request: Request, response: Response, settings: SettingsDep
+) -> None:
+    key = login_key(settings)
+    if key is None or settings.panel_password_hash is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "panel login is not configured")
+
+    throttle: LoginThrottle = request.app.state.login_throttle
+    client = request.client.host if request.client else "unknown"
+    now = time.time()
+    if (wait := throttle.locked_for(client, now)) > 0:
+        # `:=` (the "walrus") assigns and tests in one expression.
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "too many failed attempts, try again later",
+            headers={"Retry-After": str(int(wait) + 1)},
+        )
+
+    # scrypt takes tens of milliseconds of pure CPU. Run it in a worker
+    # thread so the event loop keeps serving other requests meanwhile.
+    ok = await asyncio.to_thread(
+        verify_password, body.password, settings.panel_password_hash.get_secret_value()
+    )
+    if not ok:
+        throttle.failed(client, now)
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "wrong password")
+    throttle.succeeded(client)
+
+    max_age = settings.login_max_age_days * 24 * 3600
+    response.set_cookie(
+        cookies.COOKIE_NAME,
+        cookies.issue(key, int(now) + max_age),
+        max_age=max_age,
+        httponly=True,  # not readable from JavaScript
+        samesite="lax",  # not sent on cross-site POSTs (CSRF)
+        # Secure only over HTTPS: a Secure cookie on plain http is silently
+        # dropped by the browser and login never sticks (a v1 lesson).
+        secure=request.url.scheme == "https",
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(response: Response) -> None:
+    response.delete_cookie(cookies.COOKIE_NAME)
