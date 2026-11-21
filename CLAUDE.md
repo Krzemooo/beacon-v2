@@ -1,0 +1,16 @@
+# Notes for AI assistants working in this repo
+
+- **Public repository.** Never commit addresses, hostnames, internal domain names, usernames,
+  e-mails or secrets of any particular deployment. Everything environment-specific is configuration
+  (`BEACON_*` env vars, `.env`, which is git-ignored).
+- **English** for code, comments, docs and commit messages.
+- The owner is **learning Python on this project**: prefer clear, idiomatic code with a short comment
+  where the *why* is not obvious over clever code. Explain non-obvious language features in the PR
+  description rather than hiding them.
+- Backend checks before any commit: `uv run ruff check . && uv run ruff format --check . && uv run
+  mypy && uv run pytest` in `backend/`. Panel: `npm run typecheck && npm test && npm run build` in
+  `frontend/`.
+- Every schema change is an Alembic migration with a working `downgrade()` (a round-trip test
+  enforces it).
+- Unknown `/api/*` paths must stay real 404s — see `backend/src/beacon/spa.py`.
+- Roadmap and principles: `docs/roadmap.md`.

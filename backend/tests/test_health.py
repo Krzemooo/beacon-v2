@@ -1,0 +1,28 @@
+from fastapi.testclient import TestClient
+
+from beacon.config import Settings
+from beacon.main import create_app
+
+
+def test_health_reports_ok_when_database_answers(client: TestClient) -> None:
+    response = client.get("/api/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["database"] == "ok"
+    assert body["version"]
+
+
+def test_health_is_503_when_database_is_unreachable() -> None:
+    # Port 1 on localhost: nothing listens there, so the connection is refused
+    # immediately instead of waiting for the timeout.
+    settings = Settings(
+        database_url="postgresql+asyncpg://nobody:nothing@127.0.0.1:1/none",
+        db_health_timeout_seconds=1.0,
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/api/health")
+
+    assert response.status_code == 503
+    assert response.json()["database"] == "unreachable"
