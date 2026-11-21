@@ -10,12 +10,15 @@ cd "$(dirname "$0")/.."
 
 ENV_FILE=$(mktemp)
 JAR=$(mktemp)
+# A fake home for the reporter install, so it never touches your real
+# ~/.claude/settings.json or ~/.beacon.
+FAKE_HOME=$(mktemp -d)
 compose() { docker compose -p beacon-smoke --env-file "$ENV_FILE" "$@"; }
 cleanup() {
   status=$?
   [ "$status" -eq 0 ] || compose logs --tail 100 || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -f "$ENV_FILE" "$JAR"
+  rm -rf "$ENV_FILE" "$JAR" "$FAKE_HOME"
   exit "$status"
 }
 trap cleanup EXIT
@@ -54,16 +57,10 @@ expect_code 404 "$URL/api/nope"
 step "the board is closed without a login"
 expect_code 401 "$URL/api/sessions"
 
-step "a reporter event at the v1 path"
-TOKEN=$(compose exec -T app python -c \
-  "import time; from beacon.ingest.hmac_tokens import mint_token; \
-print(mint_token('smoke-host', 'smoke-session', int(time.time()) + 300, '$INGEST_SECRET'))")
-NOW=$(date -u +%Y-%m-%dT%H:%M:%S+00:00)
-expect_code 204 -X POST "$URL/events" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"event_id\":\"smoke-1\",\"machine\":\"smoke-host\",\"tool\":\"claude-code\",
-       \"session_id\":\"smoke-session\",\"hook_event_name\":\"Notification\",
-       \"status\":\"waiting\",\"message\":\"needs you\",\"timestamp\":\"$NOW\"}"
+step "a machine wired the v1 way (shared ingest secret) reports at /events"
+echo '{"session_id":"smoke-session","cwd":"/work/smoke","message":"needs you"}' |
+  BEACON_URL="$URL" BEACON_INGEST_SECRET="$INGEST_SECRET" BEACON_MACHINE=smoke-host \
+  BEACON_TOKEN_FILE=/nonexistent python3 reporter/beacon_reporter.py report --hook-type Notification
 
 step "login, then the session is on the board"
 expect_code 401 -X POST "$URL/api/auth/login" -H 'Content-Type: application/json' -d '{"password":"wrong"}'
@@ -73,5 +70,24 @@ curl -fsS -b "$JAR" "$URL/api/sessions" | tee /dev/stderr | grep -q '"status":"w
 
 step "acknowledge"
 curl -fsS -b "$JAR" -X POST "$URL/api/sessions/smoke-session/ack" | grep -q '"alerting":false'
+
+step "enroll a machine with the install command from the panel"
+COMMAND=$(curl -fsS -b "$JAR" -X POST "$URL/api/enrollments" |
+  python3 -c "import json,sys; print(json.load(sys.stdin)['command'])")
+echo "$COMMAND"
+HOME="$FAKE_HOME" sh -c "$COMMAND --machine smoke-machine"
+grep -q "beacon-hook.sh Notification" "$FAKE_HOME/.claude/settings.json"
+test "$(stat -c %a "$FAKE_HOME/.beacon/token" 2>/dev/null || stat -f %Lp "$FAKE_HOME/.beacon/token")" = 600
+
+step "a hook on the enrolled machine shows up on the board"
+echo '{"session_id":"enrolled-session","cwd":"/work/enrolled","tool_name":"Bash","tool_input":{"command":"make"}}' |
+  HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PermissionRequest
+curl -fsS -b "$JAR" "$URL/api/sessions/enrolled-session" | grep -q '"machine":"smoke-machine"'
+curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"last_seen_at":"20'
+
+step "the enrollment token was single use"
+TOKEN=${COMMAND##* }
+expect_code 401 -X POST "$URL/enroll" -H 'Content-Type: application/json' \
+  -d "{\"token\":\"$TOKEN\",\"machine\":\"again\"}"
 
 echo; echo "smoke test passed"

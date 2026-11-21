@@ -4,6 +4,8 @@ import type { components } from "./schema";
 export type SessionSummary = components["schemas"]["SessionSummary"];
 export type SessionStatus = SessionSummary["status"];
 export type AuthState = components["schemas"]["AuthState"];
+export type MachineSummary = components["schemas"]["MachineSummary"];
+export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
 
 export class ApiError extends Error {
   constructor(
@@ -42,6 +44,12 @@ export const api = {
   sessions: () => request<SessionSummary[]>("/api/sessions"),
   ack: (sessionId: string) =>
     request<SessionSummary>(`/api/sessions/${encodeURIComponent(sessionId)}/ack`, {
+      method: "POST",
+    }),
+  machines: () => request<MachineSummary[]>("/api/machines"),
+  enroll: () => request<EnrollmentCreated>("/api/enrollments", { method: "POST" }),
+  revoke: (machineId: string) =>
+    request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {
       method: "POST",
     }),
 };

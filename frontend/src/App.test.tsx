@@ -50,3 +50,15 @@ test("shows an unreachable backend", async () => {
   render(<App />);
   expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 502");
 });
+
+test("the machines tab keeps the board's stream open", async () => {
+  routeFetch({
+    "GET /api/auth/me": () => json(200, { configured: true, authenticated: true }),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/machines": () => json(200, []),
+  });
+  render(<App />);
+  await userEvent.click(await screen.findByRole("button", { name: "Machines" }));
+  expect(await screen.findByRole("button", { name: "Add machine" })).toBeInTheDocument();
+  expect(FakeEventSource.latest().closed).toBe(false);
+});

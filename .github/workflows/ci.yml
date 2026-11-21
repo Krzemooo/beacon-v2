@@ -22,6 +22,8 @@ jobs:
       - run: uv sync --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
+      # The reporter has its own ruff.toml (Python 3.9 target).
+      - run: uv run ruff check ../reporter && uv run ruff format --check ../reporter
       - run: uv run mypy
       # testcontainers starts Postgres + pgvector through the runner's Docker.
       - run: uv run pytest

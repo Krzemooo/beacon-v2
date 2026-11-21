@@ -156,3 +156,44 @@ button {
 [role="alert"] {
   color: var(--error);
 }
+nav {
+  display: flex;
+  gap: 0.25rem;
+}
+.tab {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab.active {
+  border-color: var(--line);
+  color: var(--fg);
+}
+section .bar {
+  margin-top: 1.25rem;
+}
+h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.enrollment {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.enrollment pre {
+  overflow-x: auto;
+  padding: 0.5rem;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-radius: 6px;
+}
+.hint {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.danger {
+  color: var(--error);
+}

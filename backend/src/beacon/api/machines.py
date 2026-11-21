@@ -1,0 +1,156 @@
+"""Machines: enrollment from the panel, redemption from the machine, revocation."""
+
+import re
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from beacon import machines
+from beacon.api.deps import CurrentUser, Db, SettingsDep, utcnow
+from beacon.config import Settings
+from beacon.models import Enrollment, Machine
+
+# Panel routes (cookie) and machine routes (token or nothing) are separate
+# routers so the login requirement cannot be forgotten on one panel route.
+panel = APIRouter(tags=["machines"], dependencies=[CurrentUser])
+public = APIRouter(tags=["machines"])
+
+# What a base URL may look like before it is pasted into a shell command.
+# Deliberately strict: no quotes, spaces or `$`, so the generated command and
+# install script cannot be turned into a different command.
+SAFE_URL = re.compile(r"^https?://[A-Za-z0-9.\-]+(:[0-9]+)?(/[A-Za-z0-9._~\-/]*)?$")
+# Machine names end up in event payloads, tokens (`|` is the HMAC separator)
+# and the reporter's env file.
+MACHINE_NAME = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$"
+
+
+def base_url(request: Request, settings: Settings) -> str:
+    url = (settings.public_url or str(request.base_url)).rstrip("/")
+    if not SAFE_URL.match(url):
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            f"cannot build an install command for {url!r}; set BEACON_PUBLIC_URL",
+        )
+    return url
+
+
+class EnrollmentCreated(BaseModel):
+    token: str
+    expires_at: datetime
+    command: str
+
+
+class MachineSummary(BaseModel):
+    machine_id: str
+    name: str
+    hostname: str | None
+    enrolled_at: datetime
+    last_seen_at: datetime | None
+    revoked_at: datetime | None
+
+
+def _summary(row: Machine) -> MachineSummary:
+    return MachineSummary(
+        machine_id=row.machine_id,
+        name=row.name,
+        hostname=row.hostname,
+        enrolled_at=row.enrolled_at,
+        last_seen_at=row.last_seen_at,
+        revoked_at=row.revoked_at,
+    )
+
+
+@panel.post("/enrollments", response_model=EnrollmentCreated, status_code=201)
+async def create_enrollment(request: Request, db: Db, settings: SettingsDep) -> EnrollmentCreated:
+    """A single-use invitation for one machine, and the command that uses it.
+
+    The token is an argument to `sh`, not part of the URL, so it does not end
+    up in proxy access logs.
+    """
+    url = base_url(request, settings)
+    now = utcnow()
+    token = machines.new_token(machines.ENROLLMENT_PREFIX)
+    enrollment = Enrollment(
+        enrollment_id=machines.new_id(),
+        token_hash=machines.hash_token(token),
+        created_at=now,
+        expires_at=now + machines.ENROLLMENT_TTL,
+    )
+    db.add(enrollment)
+    await db.commit()
+    return EnrollmentCreated(
+        token=token,
+        expires_at=enrollment.expires_at,
+        command=f"curl -fsSL {url}/install.sh | sh -s -- {token}",
+    )
+
+
+@panel.get("/machines", response_model=list[MachineSummary])
+async def list_machines(db: Db) -> list[MachineSummary]:
+    """Live machines first, then revoked ones; newest enrollment first."""
+    rows = await db.scalars(
+        select(Machine).order_by(Machine.revoked_at.is_not(None), Machine.enrolled_at.desc())
+    )
+    return [_summary(row) for row in rows]
+
+
+@panel.post("/machines/{machine_id}/revoke", response_model=MachineSummary)
+async def revoke_machine(machine_id: str, db: Db) -> MachineSummary:
+    """Stop accepting this machine's token. Idempotent; the first revocation
+    time is kept."""
+    row = await db.get(Machine, machine_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown machine")
+    if row.revoked_at is None:
+        row.revoked_at = utcnow()
+        await db.commit()
+    return _summary(row)
+
+
+class EnrollRequest(BaseModel):
+    token: str = Field(max_length=200)
+    machine: str = Field(pattern=MACHINE_NAME)
+    hostname: str | None = Field(default=None, max_length=255)
+    # v1 reporters also send "tool"; ignored (extra fields are allowed).
+
+
+class EnrollResponse(BaseModel):
+    machine_id: str
+    machine: str
+    token: str
+
+
+@public.post("/enroll", response_model=EnrollResponse)
+async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
+    """Trade an enrollment token for this machine's own reporter token."""
+    redeemed = await machines.redeem_enrollment(
+        db, body.token, body.machine, body.hostname, utcnow()
+    )
+    if redeemed is None:
+        # One message for unknown, used and expired: telling them apart would
+        # only help someone guessing tokens.
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "invalid, already used or expired enrollment token"
+        )
+    await db.commit()
+    machine, token = redeemed
+    return EnrollResponse(machine_id=machine.machine_id, machine=machine.name, token=token)
+
+
+class MachineIdentity(BaseModel):
+    machine_id: str
+    machine: str
+
+
+@public.get("/machine", response_model=MachineIdentity)
+async def whoami(db: Db, authorization: Annotated[str | None, Header()] = None) -> MachineIdentity:
+    """Who a machine token belongs to. The installer calls this to prove the
+    machine can report, without posting a fake event."""
+    scheme, _, token = (authorization or "").partition(" ")
+    machine = await machines.authenticate(db, token) if scheme.lower() == "bearer" else None
+    if machine is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown or revoked machine token")
+    return MachineIdentity(machine_id=machine.machine_id, machine=machine.name)

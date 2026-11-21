@@ -12,8 +12,9 @@ session — which run according to a per-action policy (`auto` / `confirm` / `de
 The AI runs on any OpenAI-compatible endpoint (a local model behind LiteLLM, llama.cpp, Ollama, or
 a hosted one). Without a model configured, everything except the chat still works.
 
-> **Status: Phase 1 — aggregation (in progress).** Machines report Claude Code hook events; the
-> panel shows every session live, with staleness, alerts and acknowledgement, behind a password.
+> **Status: Phase 1 — aggregation.** Machines report Claude Code hook events; the panel shows
+> every session live, with staleness, alerts and acknowledgement, behind a password, and adds a
+> machine with one command.
 > See [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Run it
@@ -33,9 +34,13 @@ Open `http://localhost:8000` and log in. Migrations run automatically on start. 
 password hash and secret key the panel stays locked (fail closed); without an ingest secret no
 machine can report.
 
-Machines report through the Claude Code hook reporter from Beacon v1 for now: point its
-`BEACON_URL` at this server and give it the same `BEACON_INGEST_SECRET`. A one-line enrollment
-command is coming later in Phase 1.
+To connect a machine, open **Machines → Add machine** in the panel and run the command it shows
+on that machine (needs `curl` and `python3`). See [`reporter/README.md`](reporter/README.md).
+Machines wired to Beacon v1 with the shared `BEACON_INGEST_SECRET` report here unchanged once their
+`BEACON_URL` points at this server.
+
+Behind a reverse proxy, set `BEACON_PUBLIC_URL` if the address the panel is opened at is not the
+one machines should use.
 
 ## Develop
 
@@ -96,11 +101,13 @@ backend/
     domain/        plain-Python rules: hook -> status, stale, alerting
     ingest/        HMAC ingest tokens (compatible with the v1 reporter)
     auth/          password hashing, login cookie, login throttle
+    machines.py    enrollment and per-machine tokens
     hub.py         in-process fan-out for live updates
     spa.py         serves the built panel with a client-side-routing fallback
     api/           HTTP routes
   migrations/      Alembic
   tests/
+reporter/          the hook script machines run (stdlib only, Python 3.9+)
 frontend/          React panel
 docker/            container entrypoint, image smoke test
 compose.yaml       app + Postgres

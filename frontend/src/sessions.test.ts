@@ -31,3 +31,21 @@ test("ago is short and human", () => {
   expect(ago("2026-11-19T12:00:00Z", now)).toBe("2 d");
   expect(ago("2026-11-21T12:00:05Z", now)).toBe("0 s"); // clock skew, never negative
 });
+
+test("in place, an update keeps its row and a new session goes on top", () => {
+  const a = session({ session_id: "a", last_event_received_at: "2026-11-21T11:00:00Z" });
+  const b = session({ session_id: "b", last_event_received_at: "2026-11-21T10:00:00Z" });
+  const bNewer = { ...b, status: "waiting" as const, last_event_received_at: "2026-11-21T12:00:00Z" };
+  const c = session({ session_id: "c", last_event_received_at: "2026-11-21T12:30:00Z" });
+
+  const updated = upsertSession([a, b], bNewer, { inPlace: true });
+  expect(updated.map((s) => [s.session_id, s.status])).toEqual([
+    ["a", "working"],
+    ["b", "waiting"],
+  ]);
+  expect(upsertSession(updated, c, { inPlace: true }).map((s) => s.session_id)).toEqual([
+    "c",
+    "a",
+    "b",
+  ]);
+});

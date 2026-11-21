@@ -8,7 +8,7 @@ The migration, not this file, is what creates the tables; the test
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Index, Text
+from sqlalchemy import DateTime, Enum, ForeignKey, Index, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -86,3 +86,44 @@ class Event(Base):
     transcript: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
 
     __table_args__ = (Index("ix_events_session_id_received_at", "session_id", "received_at"),)
+
+
+class Machine(Base):
+    """A machine enrolled through the panel, with its own reporter token."""
+
+    __tablename__ = "machines"
+
+    machine_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    # The name events must carry in their `machine` field.
+    name: Mapped[str] = mapped_column(Text)
+    hostname: Mapped[str | None] = mapped_column(Text)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    enrolled_at: Mapped[datetime] = mapped_column(Timestamp)
+    last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        # One live machine per name; revoked ones keep their name for history.
+        # A "partial" index: it only covers rows matching the WHERE.
+        Index(
+            "uq_machines_live_name",
+            "name",
+            unique=True,
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+
+class Enrollment(Base):
+    """A single-use invitation for one new machine."""
+
+    __tablename__ = "enrollments"
+
+    enrollment_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    used_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    machine_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("machines.machine_id", ondelete="SET NULL")
+    )
