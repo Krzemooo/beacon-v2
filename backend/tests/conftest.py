@@ -76,7 +76,7 @@ async def _truncate(url: str) -> None:
     engine = create_engine(url)
     try:
         async with engine.begin() as conn:
-            await conn.execute(text("TRUNCATE sessions, events"))
+            await conn.execute(text("TRUNCATE sessions, events, enrollments, machines"))
     finally:
         await engine.dispose()
 

@@ -7,13 +7,26 @@ export function sortSessions(sessions: SessionSummary[]): SessionSummary[] {
   );
 }
 
-/** Replace the session with the same id (or add it), keeping the order. */
+/**
+ * Replace the session with the same id, or add it.
+ *
+ * Normally the list is re-sorted, so the session with the newest activity
+ * moves to the top. With `inPlace` (the pointer is over the table) an
+ * existing row is updated where it is and a new one goes on top, so a row
+ * never moves away from under a click.
+ */
 export function upsertSession(
   sessions: SessionSummary[],
   updated: SessionSummary,
+  { inPlace = false }: { inPlace?: boolean } = {},
 ): SessionSummary[] {
-  const others = sessions.filter((s) => s.session_id !== updated.session_id);
-  return sortSessions([...others, updated]);
+  const index = sessions.findIndex((s) => s.session_id === updated.session_id);
+  if (!inPlace) {
+    const others = sessions.filter((s) => s.session_id !== updated.session_id);
+    return sortSessions([...others, updated]);
+  }
+  if (index === -1) return [updated, ...sessions];
+  return sessions.map((s, i) => (i === index ? updated : s));
 }
 
 /** "12 s", "4 min", "3 h", "2 d" since an ISO timestamp. */

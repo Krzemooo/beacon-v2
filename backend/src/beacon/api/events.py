@@ -14,8 +14,11 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon import machines
 from beacon.api.deps import Db, HubDep, SettingsDep, utcnow
 from beacon.api.schemas import SessionSummary
 from beacon.domain.status import SessionStatus, status_for
@@ -68,19 +71,41 @@ class IngestEvent(BaseModel):
     transcript: list[TranscriptTurn] | None = Field(default=None, max_length=40)
 
 
-def _authorize(authorization: str | None, event: IngestEvent, ingest_secret: str) -> None:
-    """Accept only a session-bound HMAC token for exactly this event's
-    machine and session. (Per-machine tokens from enrollment come later.)"""
+async def _authorize(
+    db: AsyncSession, authorization: str | None, event: IngestEvent, ingest_secret: str
+) -> str | None:
+    """Check the credential against this event. Two kinds are accepted:
+
+    * a **session-bound HMAC token** (``v1.…``) minted from the shared ingest
+      secret: valid only for exactly this machine and session;
+    * a **machine token** (``bm_…``) from enrollment: valid only for events
+      that carry the name the machine was enrolled under.
+
+    Returns the enrolled machine's id for a machine token, else None.
+    """
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "expected a Bearer token")
-    if not hmac_tokens.looks_like_ingest_token(token):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown token type")
-    try:
-        claims = hmac_tokens.verify_token(token, ingest_secret, int(time.time()))
-        hmac_tokens.check_binding(claims, machine=event.machine, session_id=event.session_id)
-    except hmac_tokens.IngestTokenError as exc:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+
+    if hmac_tokens.looks_like_ingest_token(token):
+        try:
+            claims = hmac_tokens.verify_token(token, ingest_secret, int(time.time()))
+            hmac_tokens.check_binding(claims, machine=event.machine, session_id=event.session_id)
+        except hmac_tokens.IngestTokenError as exc:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
+        return None
+
+    machine = await machines.authenticate(db, token)
+    if machine is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown or revoked machine token")
+    if machine.name != event.machine:
+        # Said out loud because it is the classic silent failure: a machine
+        # enrolled as "studio" whose hooks report as "studio.local".
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            f"this token belongs to machine {machine.name!r}, the event says {event.machine!r}",
+        )
+    return machine.machine_id
 
 
 @router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,7 +117,15 @@ async def ingest_event(
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
     secret = settings.ingest_secret.get_secret_value() if settings.ingest_secret else ""
-    _authorize(authorization, event, secret)
+    machine_id = await _authorize(db, authorization, event, secret)
+
+    # A session belongs to the machine that first reported it. Without this
+    # check, any machine could overwrite another machine's session status.
+    owner = await db.scalar(
+        select(AgentSession.machine).where(AgentSession.session_id == event.session_id)
+    )
+    if owner is not None and owner != event.machine:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "session belongs to another machine")
 
     received_at = utcnow()
     new_status = status_for(event.hook_event_name, event.status)
@@ -157,6 +190,8 @@ async def ingest_event(
         # A duplicate. Roll back step 1 too, so a retry changes nothing.
         await db.rollback()
         return
+    if machine_id is not None:
+        await machines.touch(db, machine_id, received_at)
     await db.commit()
 
     # 3. Tell open panels. Only after the commit: never announce a state the

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, type SessionSummary } from "../api/client";
 import { StatusChip } from "../components/StatusChip";
 import { ago, sortSessions, upsertSession } from "../sessions";
@@ -15,6 +15,9 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // A ref, not state: the stream handler reads the current value without the
+  // effect having to re-subscribe whenever the pointer moves.
+  const pointerOverTable = useRef(false);
 
   // useCallback keeps the same function object between renders, so the
   // effects below that depend on it do not re-run on every render.
@@ -48,7 +51,9 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
       const { session } = JSON.parse((event as MessageEvent<string>).data) as {
         session: SessionSummary;
       };
-      setSessions((current) => upsertSession(current, session));
+      setSessions((current) =>
+        upsertSession(current, session, { inPlace: pointerOverTable.current }),
+      );
     });
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
@@ -79,30 +84,32 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
   function acknowledge(sessionId: string) {
     api
       .ack(sessionId)
-      .then((updated) => setSessions((current) => upsertSession(current, updated)))
+      .then((updated) =>
+        setSessions((current) => upsertSession(current, updated, { inPlace: true })),
+      )
       .catch(handleError);
   }
 
-  function logout() {
-    api.logout().finally(onLoggedOut);
-  }
-
   return (
-    <main>
-      <header className="bar">
-        <h1>Beacon</h1>
+    <section>
+      <div className="bar">
+        <h2>Sessions</h2>
         <span className={`connection connection-${connection}`}>{connection}</span>
         <span className="spacer" />
         {alerting > 0 && <span className="needs-you">{alerting} need you</span>}
-        <button type="button" onClick={logout}>
-          Log out
-        </button>
-      </header>
+      </div>
       {error && <p role="alert">{error}</p>}
       {sessions.length === 0 ? (
         <p className="empty">No sessions yet. Connect a machine and start Claude Code.</p>
       ) : (
-        <div className="table-wrap">
+        <div
+          className="table-wrap"
+          onMouseEnter={() => (pointerOverTable.current = true)}
+          onMouseLeave={() => {
+            pointerOverTable.current = false;
+            setSessions(sortSessions); // catch up on the order we held back
+          }}
+        >
           <table>
             <thead>
               <tr>
@@ -147,6 +154,6 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
           </table>
         </div>
       )}
-    </main>
+    </section>
   );
 }

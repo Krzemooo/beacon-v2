@@ -19,6 +19,85 @@
         "title": "AuthState",
         "type": "object"
       },
+      "EnrollRequest": {
+        "properties": {
+          "hostname": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "machine": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\-]{0,99}$",
+            "title": "Machine",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 200,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "machine"
+        ],
+        "title": "EnrollRequest",
+        "type": "object"
+      },
+      "EnrollResponse": {
+        "properties": {
+          "machine": {
+            "title": "Machine",
+            "type": "string"
+          },
+          "machine_id": {
+            "title": "Machine Id",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machine_id",
+          "machine",
+          "token"
+        ],
+        "title": "EnrollResponse",
+        "type": "object"
+      },
+      "EnrollmentCreated": {
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at",
+          "command"
+        ],
+        "title": "EnrollmentCreated",
+        "type": "object"
+      },
       "EventSummary": {
         "description": "An event as the panel shows it. tmux captures and transcripts are left\nout: they can be large and the board has no use for them yet.",
         "properties": {
@@ -270,6 +349,86 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "MachineIdentity": {
+        "properties": {
+          "machine": {
+            "title": "Machine",
+            "type": "string"
+          },
+          "machine_id": {
+            "title": "Machine Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machine_id",
+          "machine"
+        ],
+        "title": "MachineIdentity",
+        "type": "object"
+      },
+      "MachineSummary": {
+        "properties": {
+          "enrolled_at": {
+            "format": "date-time",
+            "title": "Enrolled At",
+            "type": "string"
+          },
+          "hostname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hostname"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "machine_id": {
+            "title": "Machine Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          }
+        },
+        "required": [
+          "machine_id",
+          "name",
+          "hostname",
+          "enrolled_at",
+          "last_seen_at",
+          "revoked_at"
+        ],
+        "title": "MachineSummary",
         "type": "object"
       },
       "SessionDetail": {
@@ -656,6 +815,70 @@
         ]
       }
     },
+    "/api/enroll": {
+      "post": {
+        "description": "Trade an enrollment token for this machine's own reporter token.",
+        "operationId": "enroll_api_enroll_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enroll",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
+    "/api/enrollments": {
+      "post": {
+        "description": "A single-use invitation for one machine, and the command that uses it.\n\nThe token is an argument to `sh`, not part of the URL, so it does not end\nup in proxy access logs.",
+        "operationId": "create_enrollment_api_enrollments_post",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create Enrollment",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
     "/api/events": {
       "post": {
         "operationId": "ingest_event_api_events_post",
@@ -724,6 +947,125 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/machine": {
+      "get": {
+        "description": "Who a machine token belongs to. The installer calls this to prove the\nmachine can report, without posting a fake event.",
+        "operationId": "whoami_api_machine_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineIdentity"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whoami",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
+    "/api/machines": {
+      "get": {
+        "description": "Live machines first, then revoked ones; newest enrollment first.",
+        "operationId": "list_machines_api_machines_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MachineSummary"
+                  },
+                  "title": "Response List Machines Api Machines Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Machines",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
+    "/api/machines/{machine_id}/revoke": {
+      "post": {
+        "description": "Stop accepting this machine's token. Idempotent; the first revocation\ntime is kept.",
+        "operationId": "revoke_machine_api_machines__machine_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Machine",
+        "tags": [
+          "machines"
+        ]
       }
     },
     "/api/sessions": {

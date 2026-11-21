@@ -9,7 +9,10 @@
   description rather than hiding them.
 - Backend checks before any commit: `uv run ruff check . && uv run ruff format --check . && uv run
   mypy && uv run pytest` in `backend/`. Panel: `npm run typecheck && npm test && npm run build` in
-  `frontend/`.
+  `frontend/`. Reporter: `uv run ruff check ../reporter && uv run ruff format --check ../reporter`
+  from `backend/`; it must stay stdlib-only and Python 3.9 compatible. Image: `docker/smoke-test.sh`.
+- After changing an API model: `npm run api:schema && npm run api:types` in `frontend/` (CI fails
+  on a stale generated schema).
 - Every schema change is an Alembic migration with a working `downgrade()` (a round-trip test
   enforces it).
 - Unknown `/api/*` paths must stay real 404s — see `backend/src/beacon/spa.py`.

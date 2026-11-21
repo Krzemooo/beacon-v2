@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     secret_key: SecretStr | None = None
     login_max_age_days: int = 30
 
+    # --- enrollment ---------------------------------------------------------
+    # The address machines use to reach Beacon, baked into the install
+    # command. Unset: taken from each request (the address the panel was
+    # opened at), which is right unless a proxy hides the real one.
+    public_url: str | None = None
+    # Where the reporter files served by /reporter/* live. Unset: the
+    # repository's reporter/ directory (development), /app/reporter in the image.
+    reporter_dir: Path = Path(__file__).resolve().parents[3] / "reporter"
+
     @property
     def stale_after(self) -> timedelta:
         return timedelta(seconds=self.stale_after_seconds)
