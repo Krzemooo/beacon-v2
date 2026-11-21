@@ -1,0 +1,66 @@
+"""Alembic environment: how migrations connect to the database.
+
+The URL comes from Beacon's own settings (``BEACON_DATABASE_URL``), so the
+app and its migrations can never point at different databases. A caller may
+override it with ``config.set_main_option("sqlalchemy.url", ...)`` — the test
+suite does this to aim migrations at its throwaway container.
+"""
+
+import asyncio
+from logging.config import fileConfig
+
+from alembic import context
+from sqlalchemy import pool
+from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from beacon.config import get_settings
+from beacon.db import Base
+
+config = context.config
+
+if config.config_file_name is not None and config.attributes.get("configure_logger", True):
+    fileConfig(config.config_file_name)
+
+# Autogenerate (`alembic revision --autogenerate`) compares this metadata with
+# the live database. Every model module must be imported before this line is
+# read for its tables to be seen — Phase 1 adds `import beacon.models` here.
+target_metadata = Base.metadata
+
+
+def database_url() -> str:
+    return config.get_main_option("sqlalchemy.url") or get_settings().database_url
+
+
+def run_migrations_offline() -> None:
+    """Emit SQL to stdout instead of running it (`alembic upgrade head --sql`)."""
+    context.configure(
+        url=database_url(),
+        target_metadata=target_metadata,
+        literal_binds=True,
+        dialect_opts={"paramstyle": "named"},
+    )
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def do_run_migrations(connection: Connection) -> None:
+    context.configure(connection=connection, target_metadata=target_metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+async def run_async_migrations() -> None:
+    # NullPool: a migration run is one short-lived process; no pool needed.
+    engine = create_async_engine(database_url(), poolclass=pool.NullPool)
+    async with engine.connect() as connection:
+        # Alembic's API is synchronous; run_sync bridges it onto the async
+        # connection.
+        await connection.run_sync(do_run_migrations)
+    await engine.dispose()
+
+
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    asyncio.run(run_async_migrations())
