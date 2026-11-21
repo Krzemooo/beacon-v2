@@ -25,6 +25,8 @@ jobs:
       - run: uv run mypy
       # testcontainers starts Postgres + pgvector through the runner's Docker.
       - run: uv run pytest
+      - name: The panel's copy of the API schema is up to date
+        run: uv run python -m beacon.openapi | diff -u ../frontend/src/api/openapi.json -
 
   frontend:
     runs-on: ubuntu-latest
@@ -39,6 +41,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - name: Generated API types match the committed schema
+        run: npm run api:types && git diff --exit-code src/api/schema.d.ts
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

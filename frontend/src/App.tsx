@@ -1,36 +1,44 @@
-import { useEffect, useState } from "react";
-import { fetchHealth, type Health } from "./api/health";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "./api/client";
+import { BoardView } from "./views/BoardView";
+import { LoginView } from "./views/LoginView";
+import "./styles.css";
 
-type State =
-  | { kind: "loading" }
-  | { kind: "loaded"; health: Health }
-  | { kind: "error"; message: string };
+type Screen = "loading" | "unconfigured" | "login" | "board" | { error: string };
 
 export function App() {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [screen, setScreen] = useState<Screen>("loading");
 
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchHealth(controller.signal)
-      .then((health) => setState({ kind: "loaded", health }))
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        setState({ kind: "error", message: String(error) });
-      });
-    return () => controller.abort();
+  const check = useCallback(() => {
+    api
+      .me()
+      .then((state) => {
+        if (!state.configured) setScreen("unconfigured");
+        else setScreen(state.authenticated ? "board" : "login");
+      })
+      .catch((err: unknown) => setScreen({ error: String(err) }));
   }, []);
 
-  return (
-    <main>
-      <h1>Beacon</h1>
-      {state.kind === "loading" && <p>Checking backend…</p>}
-      {state.kind === "error" && <p role="alert">Backend unreachable: {state.message}</p>}
-      {state.kind === "loaded" && (
-        <p>
-          Backend <strong>{state.health.status}</strong>, database{" "}
-          <strong>{state.health.database}</strong> · v{state.health.version}
+  useEffect(check, [check]);
+  const loggedOut = useCallback(() => setScreen("login"), []);
+
+  if (screen === "loading") return <p className="center">Loading…</p>;
+  if (screen === "login") return <LoginView onLoggedIn={check} />;
+  if (screen === "board") return <BoardView onLoggedOut={loggedOut} />;
+  if (screen === "unconfigured")
+    return (
+      <div className="center">
+        <h1>Beacon</h1>
+        <p role="alert">
+          The panel is locked because login is not configured. Set{" "}
+          <code>BEACON_PANEL_PASSWORD_HASH</code> and <code>BEACON_SECRET_KEY</code> (see{" "}
+          <code>.env.example</code>) and restart.
         </p>
-      )}
-    </main>
+      </div>
+    );
+  return (
+    <p className="center" role="alert">
+      Backend unreachable: {screen.error}
+    </p>
   );
 }
