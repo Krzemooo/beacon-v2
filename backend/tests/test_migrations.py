@@ -1,8 +1,11 @@
 import asyncio
 
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
 from sqlalchemy import text
 
-from beacon.db import create_engine
+import beacon.models  # noqa: F401  (registers the tables on Base.metadata)
+from beacon.db import Base, create_engine
 from tests.conftest import run_migrations
 
 
@@ -27,3 +30,25 @@ def test_migrations_round_trip(database_url: str) -> None:
 
     run_migrations(database_url, "head")
     assert asyncio.run(_extension_installed(database_url))
+
+
+async def _schema_drift(url: str) -> list[object]:
+    engine = create_engine(url)
+    try:
+        async with engine.connect() as conn:
+            return await conn.run_sync(
+                lambda sync_conn: compare_metadata(
+                    MigrationContext.configure(sync_conn), Base.metadata
+                )
+            )
+    finally:
+        await engine.dispose()
+
+
+def test_models_match_migrations(database_url: str) -> None:
+    """The ORM models and the migrated schema must describe the same tables.
+
+    This is what `alembic revision --autogenerate` would find; an empty diff
+    means nobody changed a model without writing its migration.
+    """
+    assert asyncio.run(_schema_drift(database_url)) == []

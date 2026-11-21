@@ -5,20 +5,33 @@ Tests run against a real Postgres with pgvector in a throwaway container
 Postgres, and differences between databases are exactly the bugs a fake hides.
 """
 
+import asyncio
+import time
+import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from sqlalchemy import text
 from testcontainers.community.postgres import PostgresContainer
 
+from beacon.auth.passwords import hash_password
 from beacon.config import Settings
+from beacon.db import create_engine
+from beacon.ingest.hmac_tokens import mint_token
 from beacon.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PGVECTOR_IMAGE = "pgvector/pgvector:pg17"
+
+INGEST_SECRET = "test-ingest-secret"
+PASSWORD = "correct horse battery staple"
 
 
 @pytest.fixture(scope="session")
@@ -41,9 +54,31 @@ def run_migrations(url: str, target: str, *, downgrade: bool = False) -> None:
         command.upgrade(cfg, target)
 
 
+@pytest.fixture(scope="session")
+def password_hash() -> str:
+    # Session-scoped: scrypt is slow on purpose, so hash once per run.
+    return hash_password(PASSWORD)
+
+
 @pytest.fixture
-def settings(database_url: str) -> Settings:
-    return Settings(database_url=database_url)
+def settings(database_url: str, password_hash: str) -> Iterator[Settings]:
+    yield Settings(
+        database_url=database_url,
+        ingest_secret=SecretStr(INGEST_SECRET),
+        panel_password_hash=SecretStr(password_hash),
+        secret_key=SecretStr("test-secret-key"),
+    )
+    # Every test starts from empty tables.
+    asyncio.run(_truncate(database_url))
+
+
+async def _truncate(url: str) -> None:
+    engine = create_engine(url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("TRUNCATE sessions, events"))
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -52,3 +87,42 @@ def client(settings: Settings) -> Iterator[TestClient]:
     # engine is created and disposed exactly as in production.
     with TestClient(create_app(settings)) as c:
         yield c
+
+
+@pytest.fixture
+def user_client(client: TestClient) -> TestClient:
+    """A client that is logged in to the panel."""
+    response = client.post("/api/auth/login", json={"password": PASSWORD})
+    assert response.status_code == 204
+    return client
+
+
+def make_event(**overrides: Any) -> dict[str, Any]:
+    """A valid POST /events body, as the v1 reporter builds it."""
+    event: dict[str, Any] = {
+        "event_id": str(uuid.uuid4()),
+        "machine": "mac-mini",
+        "tool": "claude-code",
+        "session_id": "session-1",
+        "project": "beacon",
+        "cwd": "/home/dev/beacon",
+        "hook_event_name": "UserPromptSubmit",
+        "status": "working",
+        "message": "fix the tests",
+        "permission_mode": "default",
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    event.update(overrides)
+    return event
+
+
+def auth_for(event: dict[str, Any], secret: str = INGEST_SECRET) -> dict[str, str]:
+    token = mint_token(event["machine"], event["session_id"], int(time.time()) + 300, secret)
+    return {"Authorization": f"Bearer {token}"}
+
+
+def post_event(client: TestClient, **overrides: Any) -> dict[str, Any]:
+    event = make_event(**overrides)
+    response = client.post("/events", json=event, headers=auth_for(event))
+    assert response.status_code == 204, response.text
+    return event

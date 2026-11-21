@@ -10,7 +10,7 @@ from starlette.types import Scope
 # Paths that belong to the backend. A request under one of these must never
 # fall back to index.html: an unknown API route has to be a real 404, not a
 # 200 with a page of HTML (Beacon v1 shipped exactly that bug for /install.sh).
-API_PREFIXES = ("api/",)
+API_PREFIXES = ("api/", "events")
 
 
 class SpaStaticFiles(StaticFiles):

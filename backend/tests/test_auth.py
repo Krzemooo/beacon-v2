@@ -1,0 +1,98 @@
+import time
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from beacon.auth import cookies
+from beacon.auth.passwords import hash_password, verify_password
+from beacon.auth.throttle import LOCKOUT_SECONDS, MAX_FAILURES, LoginThrottle
+from beacon.config import Settings
+from beacon.main import create_app
+from tests.conftest import PASSWORD
+
+
+def test_password_hash_round_trip() -> None:
+    encoded = hash_password("s3cret-enough")
+    assert encoded.startswith("scrypt:32768:8:1:")
+    assert verify_password("s3cret-enough", encoded)
+    assert not verify_password("wrong", encoded)
+
+
+def test_malformed_hash_is_a_mismatch_not_a_crash() -> None:
+    for broken in ["", "scrypt:1:2", "bcrypt:x:y:z:a:b", "scrypt:a:b:c:!!!:!!!"]:
+        assert not verify_password("anything", broken)
+
+
+def test_cookie_signature_and_expiry() -> None:
+    key = cookies.signing_key("secret", "hash")
+    now = int(time.time())
+    value = cookies.issue(key, now + 60)
+    assert cookies.is_valid(key, value, now)
+    assert not cookies.is_valid(key, value, now + 61)
+    assert not cookies.is_valid(cookies.signing_key("secret", "other-hash"), value, now)
+    tampered_expiry = f"{now + 9999}{value[value.index('.') :]}"
+    assert not cookies.is_valid(key, tampered_expiry, now)
+    assert not cookies.is_valid(key, "garbage", now)
+
+
+def test_throttle_locks_after_repeated_failures() -> None:
+    throttle = LoginThrottle()
+    for _ in range(MAX_FAILURES):
+        assert throttle.locked_for("ip", 100.0) == 0
+        throttle.failed("ip", 100.0)
+    assert throttle.locked_for("ip", 100.0) == LOCKOUT_SECONDS
+    assert throttle.locked_for("other-ip", 100.0) == 0
+    assert throttle.locked_for("ip", 100.0 + LOCKOUT_SECONDS) == 0
+
+
+def test_login_sets_an_httponly_cookie(client: TestClient) -> None:
+    assert client.get("/api/auth/me").json() == {"configured": True, "authenticated": False}
+
+    response = client.post("/api/auth/login", json={"password": PASSWORD})
+    assert response.status_code == 204
+    set_cookie = response.headers["set-cookie"]
+    assert "HttpOnly" in set_cookie
+    assert "SameSite=lax" in set_cookie
+    # The test client talks plain http: a Secure cookie would never come back.
+    assert "Secure" not in set_cookie
+
+    assert client.get("/api/auth/me").json()["authenticated"] is True
+    assert client.get("/api/sessions").status_code == 200
+
+
+def test_cookie_is_secure_over_https(settings: Settings) -> None:
+    with TestClient(create_app(settings), base_url="https://beacon.test") as client:
+        response = client.post("/api/auth/login", json={"password": PASSWORD})
+    assert "Secure" in response.headers["set-cookie"]
+
+
+def test_wrong_password_is_401_and_repeated_failures_429(client: TestClient) -> None:
+    for _ in range(MAX_FAILURES):
+        assert client.post("/api/auth/login", json={"password": "nope"}).status_code == 401
+    locked = client.post("/api/auth/login", json={"password": PASSWORD})
+    assert locked.status_code == 429
+    assert int(locked.headers["retry-after"]) > 0
+
+
+def test_logout_clears_the_cookie(user_client: TestClient) -> None:
+    assert user_client.post("/api/auth/logout").status_code == 204
+    assert user_client.get("/api/sessions").status_code == 401
+
+
+def test_changing_the_password_logs_everyone_out(settings: Settings) -> None:
+    with TestClient(create_app(settings)) as client:
+        client.post("/api/auth/login", json={"password": PASSWORD})
+        cookie = client.cookies[cookies.COOKIE_NAME]
+
+    new_hash = SecretStr(hash_password("a-new-password"))
+    changed = settings.model_copy(update={"panel_password_hash": new_hash})
+    with TestClient(create_app(changed)) as client:
+        client.cookies.set(cookies.COOKIE_NAME, cookie)
+        assert client.get("/api/sessions").status_code == 401
+
+
+def test_unconfigured_login_is_503(settings: Settings) -> None:
+    unconfigured = settings.model_copy(update={"secret_key": None})
+    with TestClient(create_app(unconfigured)) as client:
+        assert client.get("/api/auth/me").json() == {"configured": False, "authenticated": False}
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 503

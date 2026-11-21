@@ -50,16 +50,6 @@ jobs:
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4
-      - name: Start the stack
-        run: |
-          echo "POSTGRES_PASSWORD=ci-only-$(openssl rand -hex 8)" > .env
-          docker compose up -d --build --wait
-      - name: Health, panel, and a real 404 for an unknown API route
-        run: |
-          curl -fsS http://localhost:8000/api/health | tee /dev/stderr | grep -q '"status":"ok"'
-          curl -fsS http://localhost:8000/ | grep -q '<div id="root">'
-          curl -fsS http://localhost:8000/sessions/abc | grep -q '<div id="root">'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8000/api/nope)" = 404
-      - name: Logs on failure
-        if: failure()
-        run: docker compose logs
+      # Prints the container logs itself if a check fails.
+      - name: Start the stack and run the acceptance checks
+        run: docker/smoke-test.sh
