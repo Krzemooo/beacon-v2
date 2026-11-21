@@ -10,7 +10,10 @@ from starlette.types import Scope
 # Paths that belong to the backend. A request under one of these must never
 # fall back to index.html: an unknown API route has to be a real 404, not a
 # 200 with a page of HTML (Beacon v1 shipped exactly that bug for /install.sh).
-API_PREFIXES = ("api/",)
+API_PREFIXES = ("api/", "reporter/")
+# Single backend routes outside /api (kept at the root for v1 reporters and a
+# short install command). Matched exactly, so "/machines" stays a panel route.
+API_PATHS = frozenset({"events", "enroll", "machine", "install.sh"})
 
 
 class SpaStaticFiles(StaticFiles):
@@ -27,6 +30,6 @@ class SpaStaticFiles(StaticFiles):
         try:
             return await super().get_response(path, scope)
         except HTTPException as exc:
-            if exc.status_code != 404 or path.startswith(API_PREFIXES):
+            if exc.status_code != 404 or path in API_PATHS or path.startswith(API_PREFIXES):
                 raise
             return await super().get_response("index.html", scope)

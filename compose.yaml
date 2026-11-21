@@ -26,6 +26,14 @@ services:
     environment:
       BEACON_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-beacon}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-beacon}
       BEACON_LOG_LEVEL: ${BEACON_LOG_LEVEL:-INFO}
+      # Empty means "off": no panel login, no event ingest. See .env.example.
+      BEACON_PANEL_PASSWORD_HASH: ${BEACON_PANEL_PASSWORD_HASH:-}
+      BEACON_SECRET_KEY: ${BEACON_SECRET_KEY:-}
+      BEACON_INGEST_SECRET: ${BEACON_INGEST_SECRET:-}
+      BEACON_PUBLIC_URL: ${BEACON_PUBLIC_URL:-}
+      BEACON_STALE_AFTER_SECONDS: ${BEACON_STALE_AFTER_SECONDS:-900}
+      # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     ports:
       - "${BEACON_PORT:-8000}:8000"
 

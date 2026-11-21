@@ -1,0 +1,199 @@
+:root {
+  color-scheme: light dark;
+  --bg: #fafafa;
+  --fg: #1d1d1f;
+  --muted: #6b6b70;
+  --line: #e2e2e6;
+  --idle: #8a8a90;
+  --working: #2f7de1;
+  --waiting: #d98a00;
+  --error: #d6453d;
+  --done: #2f9e5b;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618;
+    --fg: #ececf0;
+    --muted: #9a9aa2;
+    --line: #2c2c31;
+  }
+}
+body {
+  margin: 0;
+}
+main {
+  padding: 1rem clamp(1rem, 3vw, 2rem);
+}
+.center {
+  max-width: 32rem;
+  margin: 15vh auto;
+  padding: 0 1rem;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.bar h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+.spacer {
+  flex: 1;
+}
+.connection {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.connection-live::before {
+  content: "● ";
+  color: var(--done);
+}
+.connection-reconnecting::before {
+  content: "● ";
+  color: var(--waiting);
+}
+.needs-you {
+  font-weight: 600;
+  color: var(--waiting);
+}
+.table-wrap {
+  overflow-x: auto;
+  margin-top: 1rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+th {
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+td.message {
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+tr.stale td {
+  opacity: 0.55;
+}
+tr.alerting td:first-child {
+  box-shadow: inset 3px 0 0 var(--waiting);
+}
+.chip {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  margin-right: 0.25rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  color: #fff;
+  background: var(--idle);
+}
+.chip-working {
+  background: var(--working);
+}
+.chip-waiting {
+  background: var(--waiting);
+}
+.chip-error {
+  background: var(--error);
+}
+.chip-done {
+  background: var(--done);
+}
+.chip-stale {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
+tr.alerting .chip-waiting,
+tr.alerting .chip-error {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  tr.alerting .chip {
+    animation: none;
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.empty {
+  color: var(--muted);
+  margin-top: 2rem;
+}
+.login {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 20rem;
+  margin: 15vh auto;
+  padding: 0 1rem;
+}
+.login label {
+  display: grid;
+  gap: 0.25rem;
+}
+input,
+button {
+  font: inherit;
+  padding: 0.4rem 0.7rem;
+}
+[role="alert"] {
+  color: var(--error);
+}
+nav {
+  display: flex;
+  gap: 0.25rem;
+}
+.tab {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.tab.active {
+  border-color: var(--line);
+  color: var(--fg);
+}
+section .bar {
+  margin-top: 1.25rem;
+}
+h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.enrollment {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.enrollment pre {
+  overflow-x: auto;
+  padding: 0.5rem;
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-radius: 6px;
+}
+.hint {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.danger {
+  color: var(--error);
+}

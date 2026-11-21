@@ -10,9 +10,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from beacon.api import health
+from beacon.api import auth, events, health, install, machines, sessions, stream
+from beacon.auth.throttle import LoginThrottle
 from beacon.config import Settings, get_settings
-from beacon.db import create_engine
+from beacon.db import create_engine, create_session_factory
+from beacon.hub import Hub
 from beacon.spa import SpaStaticFiles
 
 
@@ -26,13 +28,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Resources created here live on app.state for the whole process.
         app.state.settings = settings
         app.state.engine = create_engine(settings.database_url)
+        app.state.session_factory = create_session_factory(app.state.engine)
+        app.state.hub = Hub()
+        app.state.login_throttle = LoginThrottle()
         try:
             yield
         finally:
             await app.state.engine.dispose()
 
     app = FastAPI(title="Beacon", lifespan=lifespan)
-    app.include_router(health.router, prefix="/api")
+    for router in (
+        health.router,
+        auth.router,
+        sessions.router,
+        stream.router,
+        machines.panel,
+        machines.public,
+        events.router,
+    ):
+        app.include_router(router, prefix="/api")
+    # Beacon v1 reporters post to /events and /enroll at the root. Same
+    # routes, hidden from the API docs so they are not listed twice.
+    app.include_router(events.router, include_in_schema=False)
+    app.include_router(machines.public, include_in_schema=False)
+    # The install script and reporter files, at the root so the install
+    # command stays short.
+    app.include_router(install.router)
 
     # Mounted last: routes registered above win, everything else is the panel.
     if settings.static_dir is not None and settings.static_dir.is_dir():

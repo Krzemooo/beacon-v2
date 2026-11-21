@@ -6,7 +6,7 @@ suite.
 | Phase | Deliverable |
 |---|---|
 | **0. Skeleton** ✅ | uv project, FastAPI `/api/health`, Postgres + pgvector in Compose, Alembic, panel shell served by the backend, CI including an image smoke test |
-| **1. Aggregation** | Machines report Claude Code hook events; sessions and their status (`idle` / `working` / `waiting` / `error` / `done`) on a live board; staleness; acknowledge; password login |
+| **1. Aggregation** ✅ | Machines report Claude Code hook events; sessions and their status (`idle` / `working` / `waiting` / `error` / `done`) on a live board; staleness; acknowledge; password login; one-command machine enrollment |
 | **2. Board** | Tasks and assignments (leases); work handed to a session through the hook response at `Stop` / `SessionStart` |
 | **3. Chat, read-only** | Chat page with streaming answers; the AI reads sessions, transcripts and tasks through typed tools |
 | **4. Chat with actions** | Proposals, per-action policy (`auto` / `confirm` / `deny`), confirmation cards, audit log |
