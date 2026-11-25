@@ -6,12 +6,17 @@ import time
 from fastapi import APIRouter, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
-from beacon.api.deps import SettingsDep, login_key
+from beacon import audit
+from beacon.api.deps import Db, SettingsDep, login_key
 from beacon.auth import cookies
 from beacon.auth.passwords import verify_password
+from beacon.auth.principals import OWNER, Principal
 from beacon.auth.throttle import LoginThrottle
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# A failed login has no principal; the audit row still needs an actor.
+ANONYMOUS = Principal(kind="human", id="anonymous")
 
 
 class LoginRequest(BaseModel):
@@ -38,7 +43,7 @@ def me(request: Request, settings: SettingsDep) -> AuthState:
 
 @router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
 async def login(
-    body: LoginRequest, request: Request, response: Response, settings: SettingsDep
+    body: LoginRequest, request: Request, response: Response, settings: SettingsDep, db: Db
 ) -> None:
     key = login_key(settings)
     if key is None or settings.panel_password_hash is None:
@@ -62,8 +67,15 @@ async def login(
     )
     if not ok:
         throttle.failed(client, now)
+        # Who tried is unknown, so the actor is "anonymous" and the target is
+        # the client address. Throttled attempts (429 above) are not logged:
+        # a password-guessing loop would otherwise fill the table.
+        audit.record(db, ANONYMOUS, "auth.login", target=client, outcome="denied")
+        await db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "wrong password")
     throttle.succeeded(client)
+    audit.record(db, OWNER, "auth.login", target=client)
+    await db.commit()
 
     max_age = settings.login_max_age_days * 24 * 3600
     response.set_cookie(

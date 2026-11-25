@@ -76,7 +76,12 @@ async def _truncate(url: str) -> None:
     engine = create_engine(url)
     try:
         async with engine.begin() as conn:
-            await conn.execute(text("TRUNCATE sessions, events, enrollments, machines"))
+            await conn.execute(
+                text(
+                    "TRUNCATE sessions, events, enrollments, machines, projects, project_repos, "
+                    "hook_outputs, audit, jobs"
+                )
+            )
     finally:
         await engine.dispose()
 
@@ -126,3 +131,13 @@ def post_event(client: TestClient, **overrides: Any) -> dict[str, Any]:
     response = client.post("/events", json=event, headers=auth_for(event))
     assert response.status_code == 204, response.text
     return event
+
+
+def enroll_machine(client: TestClient, name: str = "mac-mini") -> str:
+    """Enroll a machine through the panel (``client`` must be logged in);
+    returns its ``bm_`` token."""
+    token = client.post("/api/enrollments").json()["token"]
+    response = client.post("/enroll", json={"token": token, "machine": name, "tool": "claude-code"})
+    assert response.status_code == 200, response.text
+    machine_token: str = response.json()["token"]
+    return machine_token
