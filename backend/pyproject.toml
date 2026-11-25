@@ -17,6 +17,8 @@ dependencies = [
 # `beacon-hash-password` on the PATH (also inside the image) makes a hash for
 # BEACON_PANEL_PASSWORD_HASH.
 beacon-hash-password = "beacon.auth.passwords:main"
+# The background worker (a second compose service from the same image).
+beacon-worker = "beacon.worker.main:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
