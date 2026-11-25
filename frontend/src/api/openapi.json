@@ -259,6 +259,32 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "HookAnswer": {
+        "description": "The 200 body. ``hook_output`` is printed by the reporter as-is, after\nchecking its shape; ``granted_tool`` is never printed.",
+        "properties": {
+          "granted_tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Granted Tool"
+          },
+          "hook_output": {
+            "additionalProperties": true,
+            "title": "Hook Output",
+            "type": "object"
+          }
+        },
+        "required": [
+          "hook_output"
+        ],
+        "title": "HookAnswer",
+        "type": "object"
+      },
       "IngestEvent": {
         "description": "The ``POST /events`` body. Unknown fields are ignored (Pydantic's\ndefault), so a newer reporter sending extra fields still works.",
         "properties": {
@@ -1347,6 +1373,22 @@
               ],
               "title": "Authorization"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-beacon-hook-output",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Beacon-Hook-Output"
+            }
           }
         ],
         "requestBody": {
@@ -1360,6 +1402,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookAnswer"
+                }
+              }
+            },
+            "description": "An answer for the hook"
+          },
           "204": {
             "description": "Successful Response"
           },

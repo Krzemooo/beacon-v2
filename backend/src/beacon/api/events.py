@@ -4,25 +4,34 @@ The request body is Beacon v1's (ADR-008) unchanged, and the route is served
 at both ``/events`` (where v1 reporters post) and ``/api/events``, so a
 machine wired to v1 reports to v2 after changing nothing but ``BEACON_URL``.
 
-Phase 1 always answers ``204 No Content``. v1 could answer ``200`` with a
-directive (work handed back to the session); that returns in Phase 2.
+The answer is ``204 No Content``, unless the reporter opted in with the
+``X-Beacon-Hook-Output`` header (a list of capabilities), the hook is one
+that can carry an answer, and some contributor had something to say: then
+``200`` with ``{"hook_output": {...}, "granted_tool"?: "..."}``. See
+``beacon/hookout/compose.py``. v1 reporters never send that header, so they
+always get 204.
 """
 
+import json
 import logging
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, HTTPException, status
+from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines, projects
 from beacon.api.deps import Db, HubDep, SettingsDep, utcnow
 from beacon.api.schemas import SessionSummary
-from beacon.auth.principals import authenticate_ingest
+from beacon.auth.principals import Principal, authenticate_ingest
+from beacon.config import Settings
 from beacon.domain.remotes import normalize_remote
 from beacon.domain.status import SessionStatus, status_for
-from beacon.models import AgentSession, Event
+from beacon.hookout.compose import HookContext, compose, parse_capabilities
+from beacon.hookout.render import can_answer, response_body
+from beacon.models import AgentSession, Event, HookOutput
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ingest"])
@@ -79,14 +88,33 @@ class IngestEvent(BaseModel):
     stop_hook_active: bool = False
 
 
-@router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
+class HookAnswer(BaseModel):
+    """The 200 body. ``hook_output`` is printed by the reporter as-is, after
+    checking its shape; ``granted_tool`` is never printed."""
+
+    hook_output: dict[str, Any]
+    granted_tool: str | None = None
+
+
+def _answer(body: str | None) -> Response:
+    if body is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(content=body, media_type="application/json")
+
+
+@router.post(
+    "/events",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={200: {"model": HookAnswer, "description": "An answer for the hook"}},
+)
 async def ingest_event(
     event: IngestEvent,
     db: Db,
     hub: HubDep,
     settings: SettingsDep,
     authorization: Annotated[str | None, Header()] = None,
-) -> None:
+    x_beacon_hook_output: Annotated[str | None, Header()] = None,
+) -> Response:
     secret = settings.ingest_secret.get_secret_value() if settings.ingest_secret else ""
     principal = await authenticate_ingest(
         db, authorization, machine=event.machine, session_id=event.session_id, ingest_secret=secret
@@ -176,11 +204,25 @@ async def ingest_event(
         .returning(Event.event_id)
     )
     if inserted is None:
-        # A duplicate. Roll back step 1 too, so a retry changes nothing.
+        # A duplicate. Roll back step 1 too, so a retry changes nothing, and
+        # replay whatever the first POST was answered: a retry must never
+        # run the contributors again (a directive would be claimed twice).
         await db.rollback()
-        return
+        stored = await db.scalar(
+            select(HookOutput.body).where(HookOutput.event_id == event.event_id)
+        )
+        return _answer(stored)
     if principal.machine_id is not None:
         await machines.touch(db, principal.machine_id, received_at)
+
+    # 3. The answer for the hook, composed and stored in the event's own
+    #    transaction: a contributor's writes (claiming a directive, say)
+    #    commit together with the stored answer, or not at all.
+    body: str | None = None
+    caps = parse_capabilities(x_beacon_hook_output)
+    if caps and can_answer(event.tool, event.hook_event_name):
+        body = await _compose_body(db, settings, principal, event, caps)
+        db.add(HookOutput(event_id=event.event_id, body=body, created_at=received_at))
     await db.commit()
 
     # 3. Tell open panels. Only after the commit: never announce a state the
@@ -188,3 +230,40 @@ async def ingest_event(
     row = await db.get_one(AgentSession, event.session_id)
     summary = SessionSummary.build(row, received_at, settings.stale_after)
     hub.publish({"type": "session", "session": summary.model_dump(mode="json")})
+    return _answer(body)
+
+
+async def _compose_body(
+    db: AsyncSession,
+    settings: Settings,
+    principal: Principal,
+    event: IngestEvent,
+    caps: frozenset[str],
+) -> str | None:
+    """The serialised answer, or None for 204."""
+    assert event.hook_event_name is not None  # can_answer() checked it
+    # populate_existing: re-read the row the upsert just changed, instead
+    # of an older copy SQLAlchemy may hold in its identity map.
+    session_row = await db.get_one(AgentSession, event.session_id, populate_existing=True)
+    ctx = HookContext(
+        db=db,
+        settings=settings,
+        principal=principal,
+        session=session_row,
+        event_id=event.event_id,
+        tool=event.tool,
+        hook=event.hook_event_name,
+        caps=caps,
+        tool_name=event.tool_name,
+        stop_hook_active=event.stop_hook_active,
+    )
+    result = await compose(ctx)
+    if result is None:
+        return None
+    response = response_body(event.tool, result)
+    # Serialised once and stored: a replay returns these exact bytes.
+    return (
+        json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+        if response is not None
+        else None
+    )

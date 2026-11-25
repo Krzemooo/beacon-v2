@@ -22,6 +22,9 @@ from beacon.domain.remotes import normalize_remote
         ("http://forge.example:3000/me/thing", "forge.example/me/thing"),
         ("  https://GitHub.com/Owner/Repo  ", "github.com/owner/repo"),
         ("github.com:owner/repo", "github.com/owner/repo"),
+        # The normalised form itself (what the panel shows and sends back).
+        ("github.com/owner/repo", "github.com/owner/repo"),
+        ("GitHub.com/Owner/Repo.git", "github.com/owner/repo"),
     ],
 )
 def test_spellings_of_one_repository(url: str, expected: str) -> None:
@@ -50,6 +53,10 @@ def test_credentials_never_survive(url: str) -> None:
         "   ",
         "/home/dev/repo",
         "../other-repo",
+        "localhost/owner/repo",
+        "repo/subdir",
+        "github.com/../etc",
+        "https://github.com/owner/./repo",
         "file:///home/dev/repo.git",
         "C:\\Users\\dev\\repo",
         "host:/srv/git/repo",
