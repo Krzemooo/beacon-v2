@@ -23,8 +23,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines, projects
-from beacon.api.deps import Db, HubDep, SettingsDep, utcnow
-from beacon.api.schemas import SessionSummary
+from beacon.api.deps import Db, SettingsDep, utcnow
+from beacon.api.sessions import announce
 from beacon.auth.principals import Principal, authenticate_ingest
 from beacon.config import Settings
 from beacon.domain.remotes import normalize_remote
@@ -110,7 +110,6 @@ def _answer(body: str | None) -> Response:
 async def ingest_event(
     event: IngestEvent,
     db: Db,
-    hub: HubDep,
     settings: SettingsDep,
     authorization: Annotated[str | None, Header()] = None,
     x_beacon_hook_output: Annotated[str | None, Header()] = None,
@@ -223,13 +222,13 @@ async def ingest_event(
     if caps and can_answer(event.tool, event.hook_event_name):
         body = await _compose_body(db, settings, principal, event, caps)
         db.add(HookOutput(event_id=event.event_id, body=body, created_at=received_at))
-    await db.commit()
 
-    # 3. Tell open panels. Only after the commit: never announce a state the
-    #    database does not hold.
-    row = await db.get_one(AgentSession, event.session_id)
-    summary = SessionSummary.build(row, received_at, settings.stale_after)
-    hub.publish({"type": "session", "session": summary.model_dump(mode="json")})
+    # 4. Tell open panels. The notification is part of this transaction, so
+    #    Postgres sends it only if the commit succeeds: a state the database
+    #    does not hold is never announced.
+    row = await db.get_one(AgentSession, event.session_id, populate_existing=True)
+    await announce(db, row, settings)
+    await db.commit()
     return _answer(body)
 
 
