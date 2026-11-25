@@ -107,6 +107,16 @@ grep -q '"additionalContext":.*This session is' "$ANSWER1"
 cmp "$ANSWER1" "$ANSWER2"
 rm -f "$ANSWER1" "$ANSWER2"
 
+step "the installed reporter prints Beacon's answer, and only on hooks that take one"
+OUT=$(echo '{"session_id":"printed-session","cwd":"/work/printed"}' |
+  HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" SessionStart)
+echo "$OUT"
+[ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ]
+printf '%s' "$OUT" | python3 -c "import json,sys; o=json.load(sys.stdin)['hookSpecificOutput']; assert o['hookEventName']=='SessionStart' and 'printed-session' in o['additionalContext']"
+OUT=$(echo '{"session_id":"printed-session","cwd":"/work/printed","tool_name":"Bash","tool_input":{}}' |
+  HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PreToolUse)
+[ -z "$OUT" ]
+
 step "the enrollment token was single use"
 TOKEN=${COMMAND##* }
 expect_code 401 -X POST "$URL/enroll" -H 'Content-Type: application/json' \
