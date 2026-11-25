@@ -51,7 +51,16 @@ Revoke the machine in the panel as well.
 | `BEACON_INGEST_SECRET` | alternative to a token: the server's shared secret (Beacon v1 setups) |
 | `BEACON_TIMEOUT` | seconds to wait for Beacon, default 2 |
 | `BEACON_TRANSCRIPT=1` | also send the last few conversation turns on Stop, Notification, PermissionRequest and failures |
+| `BEACON_GIT=0` | do not send the repository's git remote, branch and HEAD (sent by default so Beacon can group sessions by project; any user or token in the remote URL is stripped first) |
 | `BEACON_TLS_ALLOW_LEGACY_CA=1` | accept a private CA without `keyUsage` |
+
+## Git context and the cache
+
+Every event carries the working directory's `origin` remote, and `SessionStart`,
+`UserPromptSubmit` and `Stop` also carry the branch and short HEAD. The reporter runs on every
+tool call, so each `git` call is capped at 300 ms and the answers are cached per directory in
+`~/.beacon/cache.json` (remote 10 minutes, branch and HEAD 30 seconds, "not a repository" too).
+Deleting the file is always safe.
 
 ## Machines set up for Beacon v1
 

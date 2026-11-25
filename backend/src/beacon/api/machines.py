@@ -8,8 +8,9 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from beacon import machines
-from beacon.api.deps import CurrentUser, Db, SettingsDep, utcnow
+from beacon import audit, machines
+from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
+from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.models import Enrollment, Machine
 
@@ -64,7 +65,9 @@ def _summary(row: Machine) -> MachineSummary:
 
 
 @panel.post("/enrollments", response_model=EnrollmentCreated, status_code=201)
-async def create_enrollment(request: Request, db: Db, settings: SettingsDep) -> EnrollmentCreated:
+async def create_enrollment(
+    request: Request, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> EnrollmentCreated:
     """A single-use invitation for one machine, and the command that uses it.
 
     The token is an argument to `sh`, not part of the URL, so it does not end
@@ -80,6 +83,7 @@ async def create_enrollment(request: Request, db: Db, settings: SettingsDep) -> 
         expires_at=now + machines.ENROLLMENT_TTL,
     )
     db.add(enrollment)
+    audit.record(db, actor, "machine.enrollment_create", target=enrollment.enrollment_id)
     await db.commit()
     return EnrollmentCreated(
         token=token,
@@ -98,7 +102,7 @@ async def list_machines(db: Db) -> list[MachineSummary]:
 
 
 @panel.post("/machines/{machine_id}/revoke", response_model=MachineSummary)
-async def revoke_machine(machine_id: str, db: Db) -> MachineSummary:
+async def revoke_machine(machine_id: str, db: Db, actor: HumanPrincipal) -> MachineSummary:
     """Stop accepting this machine's token. Idempotent; the first revocation
     time is kept."""
     row = await db.get(Machine, machine_id)
@@ -106,6 +110,7 @@ async def revoke_machine(machine_id: str, db: Db) -> MachineSummary:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown machine")
     if row.revoked_at is None:
         row.revoked_at = utcnow()
+        audit.record(db, actor, "machine.revoke", target=machine_id, payload={"name": row.name})
         await db.commit()
     return _summary(row)
 
@@ -135,8 +140,21 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "invalid, already used or expired enrollment token"
         )
-    await db.commit()
     machine, token = redeemed
+    # The new machine is the actor: it is the one that just proved itself.
+    audit.record(
+        db,
+        Principal(
+            kind="machine",
+            id=machine.machine_id,
+            machine_id=machine.machine_id,
+            machine_name=machine.name,
+        ),
+        "machine.enroll",
+        target=machine.machine_id,
+        payload={"name": machine.name, "hostname": machine.hostname},
+    )
+    await db.commit()
     return EnrollResponse(machine_id=machine.machine_id, machine=machine.name, token=token)
 
 

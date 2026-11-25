@@ -7,15 +7,10 @@ from sqlalchemy import update
 from beacon.config import Settings
 from beacon.main import create_app
 from beacon.models import Enrollment
-from tests.conftest import make_event
+from tests.conftest import enroll_machine, make_event
 
-
-def _enroll(client: TestClient, name: str = "mac-mini") -> str:
-    token = client.post("/api/enrollments").json()["token"]
-    response = client.post("/enroll", json={"token": token, "machine": name, "tool": "claude-code"})
-    assert response.status_code == 200, response.text
-    machine_token: str = response.json()["token"]
-    return machine_token
+# Kept as a short local name; the helper lives in conftest for other test files.
+_enroll = enroll_machine
 
 
 def _post(client: TestClient, token: str, **overrides: object) -> int:

@@ -8,12 +8,14 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
-from beacon.api import auth, events, health, install, machines, sessions, stream
+from beacon.api import audit, auth, events, health, install, machines, projects, sessions, stream
 from beacon.auth.throttle import LoginThrottle
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
+from beacon.errors import DomainError
 from beacon.hub import Hub
 from beacon.spa import SpaStaticFiles
 
@@ -37,6 +39,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.engine.dispose()
 
     app = FastAPI(title="Beacon", lifespan=lifespan)
+
+    @app.exception_handler(DomainError)
+    async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        # Services raise NotFound/Conflict/...; this is the one place that
+        # turns them into HTTP, in the same {"detail": ...} shape FastAPI
+        # uses for its own errors.
+        return JSONResponse({"detail": exc.message}, status_code=exc.status_code)
+
     for router in (
         health.router,
         auth.router,
@@ -45,6 +55,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         machines.panel,
         machines.public,
         events.router,
+        audit.router,
+        projects.router,
     ):
         app.include_router(router, prefix="/api")
     # Beacon v1 reporters post to /events and /enroll at the root. Same

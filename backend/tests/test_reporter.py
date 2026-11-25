@@ -3,6 +3,8 @@ tests load it from its file and check it against the backend."""
 
 import importlib.util
 import json
+import subprocess
+import time
 from pathlib import Path
 from types import ModuleType
 
@@ -102,3 +104,107 @@ def test_env_file_merge_keeps_user_lines(reporter: ModuleType, tmp_path: Path) -
         "BEACON_MACHINE='it'\"'\"'s'\n"
     )
     assert env.stat().st_mode & 0o777 == 0o600
+
+
+# --- git context --------------------------------------------------------------
+
+GIT = [
+    "git",
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.invalid",
+    "-c",
+    "init.defaultBranch=main",
+]
+
+
+def _repo(path: Path, origin: str | None) -> Path:
+    subprocess.run([*GIT, "init", "-q", str(path)], check=True)
+    subprocess.run(
+        [*GIT, "-C", str(path), "commit", "-q", "--allow-empty", "-m", "init"], check=True
+    )
+    if origin is not None:
+        subprocess.run([*GIT, "-C", str(path), "remote", "add", "origin", origin], check=True)
+    return path
+
+
+def test_git_info_sends_the_remote_without_credentials(
+    reporter: ModuleType, tmp_path: Path
+) -> None:
+    repo = _repo(tmp_path / "repo", "https://user:tok_SECRET@github.com/Example/Demo.git")
+    cache = tmp_path / "cache.json"
+
+    info = reporter.git_info(str(repo), "SessionStart", now=1000.0, cache_path=cache)
+
+    assert info["git_remote"] == "https://github.com/Example/Demo.git"
+    assert info["git_branch"] == "main"
+    assert len(info["git_head"]) >= 7
+    assert "SECRET" not in cache.read_text()
+
+
+def test_git_info_is_cached_including_not_a_repository(
+    reporter: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path / "repo", "git@github.com:example/demo.git")
+    plain = tmp_path / "not-a-repo"
+    plain.mkdir()
+    cache = tmp_path / "cache.json"
+    reporter.git_info(str(repo), "Stop", now=1000.0, cache_path=cache)
+    assert reporter.git_info(str(plain), "Stop", now=1000.0, cache_path=cache) == {}
+
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(reporter, "run_git", lambda cwd, *args: calls.append(args))
+    # Within the TTLs nothing runs git, for the repo or for the plain dir.
+    assert reporter.git_info(str(repo), "Stop", now=1010.0, cache_path=cache)["git_remote"] == (
+        "git@github.com:example/demo.git"
+    )
+    assert reporter.git_info(str(plain), "PreToolUse", now=1010.0, cache_path=cache) == {}
+    assert calls == []
+
+    # Branch and HEAD are refreshed only on the hooks a human looks at.
+    reporter.git_info(str(repo), "PreToolUse", now=1100.0, cache_path=cache)
+    assert calls == []
+    reporter.git_info(str(repo), "UserPromptSubmit", now=1100.0, cache_path=cache)
+    assert [c[0] for c in calls] == ["rev-parse", "rev-parse"]
+
+
+def test_a_slow_git_is_abandoned(
+    reporter: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "git"
+    fake.write_text("#!/bin/sh\nsleep 5\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    started = time.monotonic()
+    info = reporter.git_info(str(tmp_path), "Stop", now=1000.0, cache_path=tmp_path / "c.json")
+    assert info == {}
+    assert time.monotonic() - started < 2
+
+
+def test_no_git_binary_and_a_corrupt_cache_are_harmless(
+    reporter: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cache.json"
+    cache.write_text("{not json")
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    assert reporter.git_info(str(tmp_path), "Stop", now=1000.0, cache_path=cache) == {}
+    assert json.loads(cache.read_text())[str(tmp_path)]["remote"] is None
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://user:tok@github.com/o/r.git", "https://github.com/o/r.git"),
+        ("https://tok@github.com:8443/o/r", "https://github.com:8443/o/r"),
+        ("ssh://git@github.com/o/r", "ssh://github.com/o/r"),
+        ("git@github.com:o/r.git", "git@github.com:o/r.git"),
+        ("https://github.com/o/r", "https://github.com/o/r"),
+        ("https://u:p@host:notaport/x", None),
+    ],
+)
+def test_strip_userinfo(reporter: ModuleType, url: str, expected: str | None) -> None:
+    assert reporter.strip_userinfo(url) == expected
