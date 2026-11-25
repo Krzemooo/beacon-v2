@@ -9,20 +9,18 @@ directive (work handed back to the session); that returns in Phase 2.
 """
 
 import logging
-import time
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
 from beacon.api.deps import Db, HubDep, SettingsDep, utcnow
 from beacon.api.schemas import SessionSummary
+from beacon.auth.principals import authenticate_ingest
 from beacon.domain.status import SessionStatus, status_for
-from beacon.ingest import hmac_tokens
 from beacon.models import AgentSession, Event
 
 log = logging.getLogger(__name__)
@@ -71,43 +69,6 @@ class IngestEvent(BaseModel):
     transcript: list[TranscriptTurn] | None = Field(default=None, max_length=40)
 
 
-async def _authorize(
-    db: AsyncSession, authorization: str | None, event: IngestEvent, ingest_secret: str
-) -> str | None:
-    """Check the credential against this event. Two kinds are accepted:
-
-    * a **session-bound HMAC token** (``v1.…``) minted from the shared ingest
-      secret: valid only for exactly this machine and session;
-    * a **machine token** (``bm_…``) from enrollment: valid only for events
-      that carry the name the machine was enrolled under.
-
-    Returns the enrolled machine's id for a machine token, else None.
-    """
-    scheme, _, token = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not token:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "expected a Bearer token")
-
-    if hmac_tokens.looks_like_ingest_token(token):
-        try:
-            claims = hmac_tokens.verify_token(token, ingest_secret, int(time.time()))
-            hmac_tokens.check_binding(claims, machine=event.machine, session_id=event.session_id)
-        except hmac_tokens.IngestTokenError as exc:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(exc)) from exc
-        return None
-
-    machine = await machines.authenticate(db, token)
-    if machine is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "unknown or revoked machine token")
-    if machine.name != event.machine:
-        # Said out loud because it is the classic silent failure: a machine
-        # enrolled as "studio" whose hooks report as "studio.local".
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            f"this token belongs to machine {machine.name!r}, the event says {event.machine!r}",
-        )
-    return machine.machine_id
-
-
 @router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
 async def ingest_event(
     event: IngestEvent,
@@ -117,7 +78,9 @@ async def ingest_event(
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
     secret = settings.ingest_secret.get_secret_value() if settings.ingest_secret else ""
-    machine_id = await _authorize(db, authorization, event, secret)
+    principal = await authenticate_ingest(
+        db, authorization, machine=event.machine, session_id=event.session_id, ingest_secret=secret
+    )
 
     # A session belongs to the machine that first reported it. Without this
     # check, any machine could overwrite another machine's session status.
@@ -190,8 +153,8 @@ async def ingest_event(
         # A duplicate. Roll back step 1 too, so a retry changes nothing.
         await db.rollback()
         return
-    if machine_id is not None:
-        await machines.touch(db, machine_id, received_at)
+    if principal.machine_id is not None:
+        await machines.touch(db, principal.machine_id, received_at)
     await db.commit()
 
     # 3. Tell open panels. Only after the commit: never announce a state the

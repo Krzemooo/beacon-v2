@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from beacon.api import auth, events, health, install, machines, sessions, stream
+from beacon.api import audit, auth, events, health, install, machines, sessions, stream
 from beacon.auth.throttle import LoginThrottle
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
@@ -45,6 +45,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         machines.panel,
         machines.public,
         events.router,
+        audit.router,
     ):
         app.include_router(router, prefix="/api")
     # Beacon v1 reporters post to /events and /enroll at the root. Same

@@ -15,6 +15,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth import cookies
+from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
 from beacon.hub import Hub
 
@@ -50,8 +51,8 @@ def login_key(settings: Settings) -> bytes | None:
     )
 
 
-def require_user(request: Request) -> None:
-    """Allow the request only with a valid login cookie.
+def require_human(request: Request) -> Principal:
+    """The panel user's principal, from a valid login cookie.
 
     503, not 401, when login is not configured at all: the fix is on the
     server, and the panel shows a different message for it.
@@ -65,6 +66,12 @@ def require_user(request: Request) -> None:
     value = request.cookies.get(cookies.COOKIE_NAME)
     if value is None or not cookies.is_valid(key, value, int(time.time())):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not logged in")
+    return OWNER
+
+
+def require_user(request: Request) -> None:
+    """``require_human`` for routes that need the check but not the value."""
+    require_human(request)
 
 
 Db = Annotated[AsyncSession, Depends(get_db)]
@@ -72,3 +79,5 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 HubDep = Annotated[Hub, Depends(get_hub)]
 # For routes that need the check but no value: `dependencies=[Depends(require_user)]`.
 CurrentUser = Depends(require_user)
+# For routes that record who did something: `actor: HumanPrincipal`.
+HumanPrincipal = Annotated[Principal, Depends(require_human)]
