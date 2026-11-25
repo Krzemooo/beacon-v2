@@ -249,12 +249,25 @@
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "worker_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worker Seen At"
           }
         },
         "required": [
           "status",
           "database",
-          "version"
+          "version",
+          "worker_seen_at"
         ],
         "title": "HealthResponse",
         "type": "object"

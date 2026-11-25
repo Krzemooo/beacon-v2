@@ -30,7 +30,10 @@ docker compose up -d
 curl http://localhost:8000/api/health
 ```
 
-Open `http://localhost:8000` and log in. Migrations run automatically on start. Without a
+Open `http://localhost:8000` and log in. Migrations run automatically when the `app` service
+starts. A second service, `worker`, runs background jobs from the same image (`beacon-worker`);
+it waits for the app and refuses to run against an older schema. `/api/health` shows when it was
+last seen (`worker_seen_at`); `docker compose exec worker beacon-worker enqueue noop` checks it. Without a
 password hash and secret key the panel stays locked (fail closed); without an ingest secret no
 machine can report.
 
@@ -62,6 +65,7 @@ uv sync
 BEACON_DATABASE_URL=postgresql+asyncpg://beacon:<password>@localhost:5432/beacon \
   uv run alembic upgrade head
 BEACON_DATABASE_URL=... uv run uvicorn --factory beacon.main:create_app --reload
+BEACON_DATABASE_URL=... uv run beacon-worker              # background jobs, in another shell
 
 # panel — http://localhost:5173, proxies /api to the backend
 cd frontend
@@ -97,8 +101,14 @@ backend/
     main.py        app factory, lifespan, router wiring
     config.py      settings from BEACON_* environment variables
     db.py          async engine, session factory, declarative base, health ping
-    models.py      ORM tables (sessions, events)
-    domain/        plain-Python rules: hook -> status, stale, alerting
+    models.py      ORM tables
+    plugins.py     the modules that register contributors, jobs and tools
+    domain/        plain-Python rules: hook -> status, stale, alerting, git remotes
+    auth/principals.py  who a request is from (human, machine, session)
+    audit.py       the append-only audit log
+    projects.py    projects, their repositories, lifecycle listeners
+    hookout/       what Beacon answers a hook: composer, renderers, contributors
+    worker/        the background worker: jobs queue, registry, built-in jobs
     ingest/        HMAC ingest tokens (compatible with the v1 reporter)
     auth/          password hashing, login cookie, login throttle
     machines.py    enrollment and per-machine tokens
@@ -110,7 +120,7 @@ backend/
 reporter/          the hook script machines run (stdlib only, Python 3.9+)
 frontend/          React panel
 docker/            container entrypoint, image smoke test
-compose.yaml       app + Postgres
+compose.yaml       app, worker and Postgres
 ```
 
 ## License

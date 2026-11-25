@@ -75,6 +75,19 @@ class Settings(BaseSettings):
     # How long stored hook answers are kept for replaying retried POSTs.
     hook_outputs_retention_days: int = 7
 
+    # --- worker -------------------------------------------------------------
+    # How long the worker sleeps when no job is due.
+    worker_poll_seconds: float = 2.0
+    # A claimed job is leased this long; a worker that dies mid-job loses it
+    # and another worker retries it after the lease runs out.
+    job_lease_seconds: float = 300
+    # Touched on every loop; `beacon-worker healthcheck` reads its age.
+    worker_heartbeat_file: Path = Path("/tmp/beacon-worker.heartbeat")
+    # Where the migrations are described, so the worker can refuse to run
+    # against an older schema. Unset: the repository's backend/alembic.ini
+    # (development); /app/alembic.ini in the image.
+    alembic_ini: Path = Path(__file__).resolve().parents[2] / "alembic.ini"
+
     @property
     def stale_after(self) -> timedelta:
         return timedelta(seconds=self.stale_after_seconds)

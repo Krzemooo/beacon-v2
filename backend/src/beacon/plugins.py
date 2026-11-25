@@ -11,7 +11,10 @@ Both the app (``create_app``) and, later, the worker call ``load()``.
 
 import importlib
 
-MODULES: tuple[str, ...] = ("beacon.hookout.contributors.project_notice",)
+MODULES: tuple[str, ...] = (
+    "beacon.hookout.contributors.project_notice",
+    "beacon.worker.builtin",
+)
 
 
 def load() -> None:
