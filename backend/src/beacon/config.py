@@ -59,6 +59,22 @@ class Settings(BaseSettings):
     # repository's reporter/ directory (development), /app/reporter in the image.
     reporter_dir: Path = Path(__file__).resolve().parents[3] / "reporter"
 
+    # --- hook output ------------------------------------------------------
+    # What Beacon may answer to a hook (POST /events with the
+    # X-Beacon-Hook-Output header). Every switch is off until turned on:
+    # text injected into a running session is the most sensitive thing
+    # Beacon does, so a fresh deployment injects nothing.
+    # Board directives (task briefs) on SessionStart / Stop / UserPromptSubmit.
+    directives_enabled: bool = False
+    # Auto-allow permission prompts for tools a task was granted.
+    permissions_enabled: bool = False
+    # The agent ledger's digest on SessionStart.
+    ledger_digest_enabled: bool = False
+    # Tell a starting session its Beacon session id and project.
+    hook_project_notice: bool = False
+    # How long stored hook answers are kept for replaying retried POSTs.
+    hook_outputs_retention_days: int = 7
+
     @property
     def stale_after(self) -> timedelta:
         return timedelta(seconds=self.stale_after_seconds)
