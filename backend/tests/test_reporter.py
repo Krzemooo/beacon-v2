@@ -1,10 +1,15 @@
 """The reporter is a standalone script (it cannot import Beacon), so these
 tests load it from its file and check it against the backend."""
 
+import http.server
 import importlib.util
 import json
+import os
 import subprocess
+import sys
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -208,3 +213,251 @@ def test_no_git_binary_and_a_corrupt_cache_are_harmless(
 )
 def test_strip_userinfo(reporter: ModuleType, url: str, expected: str | None) -> None:
     assert reporter.strip_userinfo(url) == expected
+
+
+# --- hook output: capabilities and the allowlist -------------------------------
+
+CONTEXT_ANSWER = {
+    "hook_output": {
+        "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "hello"}
+    }
+}
+ALLOW_ANSWER = {
+    "hook_output": {
+        "hookSpecificOutput": {
+            "hookEventName": "PermissionRequest",
+            "decision": {"behavior": "allow"},
+        }
+    },
+    "granted_tool": "Bash",
+}
+ALL_CAPS = ["context", "directives", "permissions"]
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({}, ["context"]),
+        ({"BEACON_HOOK_CONTEXT": "0"}, []),
+        ({"BEACON_LEDGER_DIGEST": "0"}, []),  # the older name still works
+        ({"BEACON_LEDGER_DIGEST": "0", "BEACON_HOOK_CONTEXT": "1"}, ["context"]),
+        ({"BEACON_DIRECTIVES": "1"}, ["context", "directives"]),
+        (
+            {"BEACON_DIRECTIVES": "1", "BEACON_PERMISSIONS": "true"},
+            ["context", "directives", "permissions"],
+        ),
+        ({"BEACON_PERMISSIONS": "nope"}, ["context"]),
+    ],
+)
+def test_capabilities(reporter: ModuleType, env: dict[str, str], expected: list[str]) -> None:
+    assert reporter.capabilities(env) == expected
+
+
+def _with(answer: dict, **changes: object) -> dict:
+    """A deep copy of ``answer`` with ``hookSpecificOutput`` fields changed;
+    a value of ... removes the field."""
+    copy = json.loads(json.dumps(answer))
+    specific = copy["hook_output"]["hookSpecificOutput"]
+    for key, value in changes.items():
+        if value is ...:
+            specific.pop(key)
+        else:
+            specific[key] = value
+    return copy
+
+
+@pytest.mark.parametrize("hook", ["SessionStart", "UserPromptSubmit", "Stop"])
+def test_context_is_printed_on_the_hooks_that_take_it(reporter: ModuleType, hook: str) -> None:
+    answer = _with(CONTEXT_ANSWER, hookEventName=hook)
+    assert reporter.checked_output(hook, {}, answer, ["context"]) == answer["hook_output"]
+
+
+def test_an_exact_allow_for_the_asked_tool_is_printed(reporter: ModuleType) -> None:
+    out = reporter.checked_output(
+        "PermissionRequest", {"tool_name": "Bash"}, ALLOW_ANSWER, ALL_CAPS
+    )
+    assert out == ALLOW_ANSWER["hook_output"]
+    assert "granted_tool" not in json.dumps(out)
+
+
+@pytest.mark.parametrize(
+    ("hook", "payload", "answer", "caps"),
+    [
+        # wrong or missing hookEventName
+        ("Stop", {}, CONTEXT_ANSWER, ALL_CAPS),
+        ("SessionStart", {}, _with(CONTEXT_ANSWER, hookEventName=...), ALL_CAPS),
+        # an extra key, inside or outside
+        ("SessionStart", {}, _with(CONTEXT_ANSWER, continueReasoning=True), ALL_CAPS),
+        ("SessionStart", {}, {**CONTEXT_ANSWER, "extra": 1}, ALL_CAPS),
+        (
+            "SessionStart",
+            {},
+            {"hook_output": {**CONTEXT_ANSWER["hook_output"], "decision": "block"}},
+            ALL_CAPS,
+        ),
+        # non-string, empty or too long context
+        ("SessionStart", {}, _with(CONTEXT_ANSWER, additionalContext=["x"]), ALL_CAPS),
+        ("SessionStart", {}, _with(CONTEXT_ANSWER, additionalContext=""), ALL_CAPS),
+        ("SessionStart", {}, _with(CONTEXT_ANSWER, additionalContext="x" * 10_001), ALL_CAPS),
+        # context on a hook that cannot take it
+        ("PreToolUse", {}, _with(CONTEXT_ANSWER, hookEventName="PreToolUse"), ALL_CAPS),
+        # Beacon's block shape is never printed, on Stop or elsewhere
+        ("Stop", {}, {"hook_output": {"decision": "block", "reason": "go on"}}, ALL_CAPS),
+        # context switched off locally
+        ("SessionStart", {}, CONTEXT_ANSWER, ["permissions"]),
+        # permission: wrong tool, no tool, extra decision keys, switch off
+        ("PermissionRequest", {"tool_name": "Edit"}, ALLOW_ANSWER, ALL_CAPS),
+        ("PermissionRequest", {}, ALLOW_ANSWER, ALL_CAPS),
+        (
+            "PermissionRequest",
+            {"tool_name": "Bash"},
+            {**ALLOW_ANSWER, "granted_tool": None},
+            ALL_CAPS,
+        ),
+        (
+            "PermissionRequest",
+            {"tool_name": "Bash"},
+            _with(ALLOW_ANSWER, decision={"behavior": "allow", "updatedPermissions": []}),
+            ALL_CAPS,
+        ),
+        (
+            "PermissionRequest",
+            {"tool_name": "Bash"},
+            _with(ALLOW_ANSWER, decision={"behavior": "allow", "updatedInput": {}}),
+            ALL_CAPS,
+        ),
+        (
+            "PermissionRequest",
+            {"tool_name": "Bash"},
+            _with(ALLOW_ANSWER, decision="allow"),
+            ALL_CAPS,
+        ),
+        ("PermissionRequest", {"tool_name": "Bash"}, ALLOW_ANSWER, ["context", "directives"]),
+        # a grant riding on a context answer
+        ("SessionStart", {}, {**CONTEXT_ANSWER, "granted_tool": "Bash"}, ALL_CAPS),
+        # not even an object
+        ("SessionStart", {}, ["hook_output"], ALL_CAPS),
+    ],
+)
+def test_anything_else_prints_nothing(
+    reporter: ModuleType, hook: str, payload: dict, answer: object, caps: list[str]
+) -> None:
+    assert reporter.checked_output(hook, payload, answer, caps) is None
+
+
+# --- end to end: the real script against a fake Beacon ------------------------
+
+
+class _FakeBeacon(http.server.BaseHTTPRequestHandler):
+    """Answers every POST with the server's ``answer`` and records the request."""
+
+    def do_POST(self) -> None:  # noqa: N802 (the stdlib's naming)
+        length = int(self.headers["Content-Length"])
+        self.server.seen.append(  # type: ignore[attr-defined]
+            (dict(self.headers), json.loads(self.rfile.read(length)))
+        )
+        status, body = self.server.answer  # type: ignore[attr-defined]
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        if body is not None:
+            self.wfile.write(json.dumps(body).encode())
+
+    def log_message(self, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def fake_beacon() -> Iterator[http.server.HTTPServer]:
+    server = http.server.HTTPServer(("127.0.0.1", 0), _FakeBeacon)
+    server.seen = []  # type: ignore[attr-defined]
+    server.answer = (204, None)  # type: ignore[attr-defined]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+
+
+def _run_hook(
+    server: http.server.HTTPServer, tmp_path: Path, hook: str, payload: dict, **env: str
+) -> subprocess.CompletedProcess[str]:
+    token = tmp_path / "token"
+    token.write_text("bm_test\n")
+    return subprocess.run(
+        [sys.executable, str(REPORTER), "report", "--hook-type", hook],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(tmp_path),
+            "BEACON_URL": f"http://127.0.0.1:{server.server_port}",
+            "BEACON_TOKEN_FILE": str(token),
+            "BEACON_MACHINE": "test-machine",
+            "BEACON_GIT": "0",
+            **env,
+        },
+    )
+
+
+def test_stdout_is_exactly_the_checked_answer(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, CONTEXT_ANSWER)  # type: ignore[attr-defined]
+    done = _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s", "cwd": "/w"})
+    assert done.returncode == 0
+    assert done.stdout.splitlines() == [json.dumps(CONTEXT_ANSWER["hook_output"])]
+    headers, _ = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert headers["X-Beacon-Hook-Output"] == "context"
+
+
+def test_a_forged_answer_prints_nothing(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (  # type: ignore[attr-defined]
+        200,
+        _with(CONTEXT_ANSWER, hookEventName="UserPromptSubmit"),
+    )
+    done = _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s"})
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_no_capabilities_means_no_header_and_nothing_printed(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, CONTEXT_ANSWER)  # type: ignore[attr-defined]
+    done = _run_hook(
+        fake_beacon, tmp_path, "SessionStart", {"session_id": "s"}, BEACON_HOOK_CONTEXT="0"
+    )
+    assert (done.returncode, done.stdout) == (0, "")
+    headers, _ = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert "X-Beacon-Hook-Output" not in headers
+
+
+def test_stop_reports_stop_hook_active(fake_beacon: http.server.HTTPServer, tmp_path: Path) -> None:
+    _run_hook(fake_beacon, tmp_path, "Stop", {"session_id": "s", "stop_hook_active": True})
+    _, event = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert event["stop_hook_active"] is True
+
+
+def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
+    token = tmp_path / "token"
+    token.write_text("bm_secret\n")
+    done = subprocess.run(
+        [sys.executable, str(REPORTER), "mcp-headers"],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", ""), "BEACON_TOKEN_FILE": str(token)},
+    )
+    assert done.returncode == 0
+    assert json.loads(done.stdout) == {"Authorization": "Bearer bm_secret"}
+
+    missing = subprocess.run(
+        [sys.executable, str(REPORTER), "mcp-headers"],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.environ.get("PATH", ""), "BEACON_TOKEN_FILE": str(tmp_path / "none")},
+    )
+    assert missing.returncode == 1
+    assert missing.stdout == ""

@@ -29,6 +29,11 @@ Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
     BEACON_TIMEOUT              seconds to wait for Beacon (default 2)
     BEACON_TRANSCRIPT=1         also send the last few conversation turns on
                                 the hooks where a human is likely to look
+    BEACON_HOOK_CONTEXT=0       do not accept context from Beacon (default: on;
+                                BEACON_LEDGER_DIGEST is an older name for it)
+    BEACON_DIRECTIVES=1         accept task briefs from Beacon's board
+    BEACON_PERMISSIONS=1        let Beacon auto-allow a permission prompt for
+                                a tool the current task was granted
     BEACON_GIT=0                do not send the git remote, branch and HEAD
                                 (default: sent, so Beacon can group sessions
                                 by repository)
@@ -374,9 +379,13 @@ def tls_context() -> Any:
 
 
 def _request(
-    method: str, url: str, body: dict[str, Any] | None = None, token: str | None = None
+    method: str,
+    url: str,
+    body: dict[str, Any] | None = None,
+    token: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, bytes]:
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", **(extra_headers or {})}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
@@ -403,6 +412,10 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         "permission_mode": payload.get("permission_mode"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+    if hook_type == "Stop":
+        # True when this Stop follows a Stop hook that already kept the
+        # session going; Beacon uses it to avoid continuation loops.
+        event["stop_hook_active"] = payload.get("stop_hook_active") is True
     if GIT_ENABLED:
         # Git context is a nicety; on any surprise the event goes out without it.
         with contextlib.suppress(Exception):
@@ -415,6 +428,102 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         if transcript:
             event["transcript"] = transcript
     return event
+
+
+# --- hook output: the one thing this script prints on the report path -------
+#
+# Beacon may answer an event with JSON for Claude Code (a task brief, a note,
+# a permission decision). Claude Code acts on whatever a hook prints, so this
+# is the last line of defence: the answer is checked against an allowlist of
+# exact shapes, and anything else, for any reason, prints nothing. Printing
+# nothing is always safe: Claude Code carries on as if Beacon did not exist.
+
+CONTEXT_HOOKS = frozenset(["SessionStart", "UserPromptSubmit", "Stop"])
+MAX_CONTEXT_CHARS = 10_000
+ALLOW = {
+    "hookSpecificOutput": {
+        "hookEventName": "PermissionRequest",
+        "decision": {"behavior": "allow"},
+    }
+}
+
+
+def _switch(env: Any, name: str, default: bool) -> bool:
+    value = env.get(name)
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def capabilities(env: Any = None) -> list[str]:
+    """What this machine lets Beacon do, from ~/.beacon/env.
+
+    ``context`` (notes and digests: text only) is on unless turned off;
+    ``directives`` and ``permissions`` change what a session does, so they
+    stay off until this machine's owner turns them on.
+    """
+    env = os.environ if env is None else env
+    caps = []
+    legacy = _switch(env, "BEACON_LEDGER_DIGEST", True)
+    if _switch(env, "BEACON_HOOK_CONTEXT", legacy):
+        caps.append("context")
+    if _switch(env, "BEACON_DIRECTIVES", False):
+        caps.append("directives")
+    if _switch(env, "BEACON_PERMISSIONS", False):
+        caps.append("permissions")
+    return caps
+
+
+def checked_output(
+    hook_type: str, payload: dict[str, Any], answer: Any, caps: list[str]
+) -> dict[str, Any] | None:
+    """The ``hook_output`` from Beacon's answer if it is exactly an allowed
+    shape for this hook, else None.
+
+    Every check is a refusal looking for a reason to fire (v1's stance).
+    ``json.loads`` gives back arbitrary JSON, so each value is re-checked
+    with ``isinstance`` before it is trusted.
+    """
+    if not isinstance(answer, dict) or not set(answer.keys()) <= {"hook_output", "granted_tool"}:
+        return None
+    output = answer.get("hook_output")
+    if not isinstance(output, dict):
+        return None
+
+    if hook_type == "PermissionRequest":
+        # Exactly "allow", nothing more: `updatedInput` would rewrite the
+        # command and `updatedPermissions` would write lasting allow rules.
+        if "permissions" not in caps or output != ALLOW:
+            return None
+        # Claude Code's answer names no tool, so Beacon says which tool it is
+        # granting beside it; a grant for Edit can never approve a Bash call.
+        granted = answer.get("granted_tool")
+        asked = payload.get("tool_name")
+        if not isinstance(granted, str) or not isinstance(asked, str) or granted != asked:
+            return None
+        return output
+
+    # Context: text for the session, on the hooks that accept it. Either
+    # local switch admits text (a brief is text too); the server decides
+    # which contributors ran from the same header.
+    if "context" not in caps and "directives" not in caps:
+        return None
+    if hook_type not in CONTEXT_HOOKS or "granted_tool" in answer:
+        return None
+    if set(output.keys()) != {"hookSpecificOutput"}:
+        return None
+    specific = output["hookSpecificOutput"]
+    if not isinstance(specific, dict) or set(specific.keys()) != {
+        "hookEventName",
+        "additionalContext",
+    }:
+        return None
+    text = specific["additionalContext"]
+    if specific["hookEventName"] != hook_type or not isinstance(text, str):
+        return None
+    if not text or len(text) > MAX_CONTEXT_CHARS:
+        return None
+    return output
 
 
 def cmd_report(args: argparse.Namespace) -> None:
@@ -436,7 +545,34 @@ def cmd_report(args: argparse.Namespace) -> None:
         token = mint_ingest_token(event["machine"], event["session_id"], INGEST_SECRET)
     else:
         return  # no credential at all: nothing to do
-    _request("POST", f"{args.beacon_url.rstrip('/')}/events", event, token)
+
+    caps = capabilities()
+    # Asking for an answer only when this machine will act on one: Beacon
+    # claims a task brief when it answers, so a brief sent to a reporter that
+    # then drops it would be lost.
+    headers = {"X-Beacon-Hook-Output": ",".join(caps)} if caps else None
+    status, body = _request("POST", f"{args.beacon_url.rstrip('/')}/events", event, token, headers)
+    if status != 200:
+        return  # 204: nothing to say, the common case
+
+    try:
+        output = checked_output(args.hook_type, payload, json.loads(body), caps)
+    except ValueError:
+        return
+    if output is not None:
+        # The only write to stdout on this path: Claude Code reads it as the
+        # hook's answer, so nothing else may ever be printed here.
+        print(json.dumps(output))
+
+
+def cmd_mcp_headers(args: argparse.Namespace) -> None:
+    """Print this machine's auth header as JSON, for Claude Code's MCP
+    ``headersHelper``. The token stays in ~/.beacon/token (mode 0600)
+    instead of being copied into ~/.claude.json."""
+    if not TOKEN_FILE.is_file():
+        raise InstallError(f"no machine token at {TOKEN_FILE}; enroll this machine first")
+    token = TOKEN_FILE.read_text().strip()
+    print(json.dumps({"Authorization": f"Bearer {token}"}))
 
 
 # --- install / uninstall: one-time setup, allowed to be loud -----------------
@@ -747,6 +883,11 @@ def main() -> None:
     uninstall.add_argument("--settings", default=str(DEFAULT_SETTINGS))
     uninstall.add_argument("--target-dir", default=str(DEFAULT_TARGET_DIR))
     uninstall.set_defaults(func=cmd_uninstall)
+
+    headers = sub.add_parser(
+        "mcp-headers", help="print the auth header for Beacon's MCP server (headersHelper)"
+    )
+    headers.set_defaults(func=cmd_mcp_headers)
 
     try:
         args = parser.parse_args()
