@@ -513,6 +513,19 @@ export interface components {
             version: string;
         };
         /**
+         * HookAnswer
+         * @description The 200 body. ``hook_output`` is printed by the reporter as-is, after
+         *     checking its shape; ``granted_tool`` is never printed.
+         */
+        HookAnswer: {
+            /** Granted Tool */
+            granted_tool?: string | null;
+            /** Hook Output */
+            hook_output: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * IngestEvent
          * @description The ``POST /events`` body. Unknown fields are ignored (Pydantic's
          *     default), so a newer reporter sending extra fields still works.
@@ -942,6 +955,7 @@ export interface operations {
             query?: never;
             header?: {
                 authorization?: string | null;
+                "x-beacon-hook-output"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -952,6 +966,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description An answer for the hook */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HookAnswer"];
+                };
+            };
             /** @description Successful Response */
             204: {
                 headers: {

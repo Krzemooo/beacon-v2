@@ -31,6 +31,8 @@ INGEST_SECRET=smoke-ingest-$(openssl rand -hex 8)
   echo "POSTGRES_PASSWORD=smoke-$(openssl rand -hex 8)"
   echo "BEACON_SECRET_KEY=$(openssl rand -hex 32)"
   echo "BEACON_INGEST_SECRET=$INGEST_SECRET"
+  # On here so the hook-answer path can be checked end to end.
+  echo "BEACON_HOOK_PROJECT_NOTICE=true"
 } > "$ENV_FILE"
 
 compose build app
@@ -84,6 +86,26 @@ echo '{"session_id":"enrolled-session","cwd":"/work/enrolled","tool_name":"Bash"
   HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PermissionRequest
 curl -fsS -b "$JAR" "$URL/api/sessions/enrolled-session" | grep -q '"machine":"smoke-machine"'
 curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"last_seen_at":"20'
+
+step "a hook answer: 204 without the header, 200 with it, identical on retry"
+MACHINE_TOKEN=$(cat "$FAKE_HOME/.beacon/token")
+hook_event() {  # hook_event <event_id>
+  printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"answer-session","hook_event_name":"SessionStart","status":"idle","timestamp":"%s"}' \
+    "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+post_hook() {  # post_hook <event_id> <output file> [extra curl args...]
+  local id=$1 out=$2; shift 2
+  curl -s -o "$out" -w '%{http_code}' -X POST "$URL/events" \
+    -H "Authorization: Bearer $MACHINE_TOKEN" -H 'Content-Type: application/json' \
+    "$@" -d "$(hook_event "$id")"
+}
+ANSWER1=$(mktemp); ANSWER2=$(mktemp)
+[ "$(post_hook no-header-1 /dev/null)" = 204 ]
+[ "$(post_hook with-header-1 "$ANSWER1" -H 'X-Beacon-Hook-Output: context')" = 200 ]
+grep -q '"additionalContext":.*This session is' "$ANSWER1"
+[ "$(post_hook with-header-1 "$ANSWER2" -H 'X-Beacon-Hook-Output: context')" = 200 ]
+cmp "$ANSWER1" "$ANSWER2"
+rm -f "$ANSWER1" "$ANSWER2"
 
 step "the enrollment token was single use"
 TOKEN=${COMMAND##* }

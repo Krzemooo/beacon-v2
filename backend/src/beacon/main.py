@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from beacon import plugins
 from beacon.api import audit, auth, events, health, install, machines, projects, sessions, stream
 from beacon.auth.throttle import LoginThrottle
 from beacon.config import Settings, get_settings
@@ -23,6 +24,9 @@ from beacon.spa import SpaStaticFiles
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level)
+    # Import every module that registers a hook contributor (and, later,
+    # jobs and MCP tools) before the first request.
+    plugins.load()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

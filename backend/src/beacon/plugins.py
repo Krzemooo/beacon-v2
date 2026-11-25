@@ -1,0 +1,21 @@
+"""The modules that register something (hook contributors, later jobs and MCP tools).
+
+Registration happens when a module is imported: a decorator or a
+``register(...)`` call at module level adds the item to a registry. Listing
+every such module here, and importing them all in one place, makes the set
+and its order explicit and reviewable, instead of depending on whichever
+module happened to be imported first. Each package adds one line.
+
+Both the app (``create_app``) and, later, the worker call ``load()``.
+"""
+
+import importlib
+
+MODULES: tuple[str, ...] = ("beacon.hookout.contributors.project_notice",)
+
+
+def load() -> None:
+    # Importing a module twice is a no-op (Python caches it in sys.modules),
+    # so calling load() more than once registers nothing twice.
+    for name in MODULES:
+        importlib.import_module(name)
