@@ -117,6 +117,30 @@ OUT=$(echo '{"session_id":"printed-session","cwd":"/work/printed","tool_name":"B
   HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PreToolUse)
 [ -z "$OUT" ]
 
+step "the worker runs jobs and the app sees its heartbeat"
+compose ps --format '{{.Service}} {{.Health}}' | tee /dev/stderr | grep -q '^worker healthy$'
+seen=""
+for _ in $(seq 1 30); do
+  seen=$(curl -fsS "$URL/api/health" | python3 -c "import json,sys; print(json.load(sys.stdin)['worker_seen_at'] or '')")
+  [ -n "$seen" ] && break
+  sleep 1
+done
+[ -n "$seen" ] || { echo "worker_seen_at never set" >&2; exit 1; }
+JOB=$(compose exec -T worker beacon-worker enqueue noop)
+db_query() { compose exec -T db psql -U beacon -d beacon -tAc "$1"; }
+done_job=""
+for _ in $(seq 1 10); do
+  done_job=$(db_query "SELECT finished_at IS NOT NULL FROM jobs WHERE id = $JOB")
+  [ "$done_job" = t ] && break
+  sleep 0.5
+done
+[ "$done_job" = t ] || { echo "job $JOB not finished" >&2; exit 1; }
+
+step "a stopped worker does not make the app unhealthy"
+compose stop worker
+expect_code 200 "$URL/api/health"
+compose start worker
+
 step "the enrollment token was single use"
 TOKEN=${COMMAND##* }
 expect_code 401 -X POST "$URL/enroll" -H 'Content-Type: application/json' \

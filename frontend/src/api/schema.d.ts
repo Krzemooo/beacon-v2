@@ -511,6 +511,8 @@ export interface components {
             status: "ok" | "degraded";
             /** Version */
             version: string;
+            /** Worker Seen At */
+            worker_seen_at: string | null;
         };
         /**
          * HookAnswer
