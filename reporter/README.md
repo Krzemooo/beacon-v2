@@ -52,6 +52,9 @@ Revoke the machine in the panel as well.
 | `BEACON_TIMEOUT` | seconds to wait for Beacon, default 2 |
 | `BEACON_TRANSCRIPT=1` | also send the last few conversation turns on Stop, Notification, PermissionRequest and failures |
 | `BEACON_GIT=0` | do not send the repository's git remote, branch and HEAD (sent by default so Beacon can group sessions by project; any user or token in the remote URL is stripped first) |
+| `BEACON_HOOK_CONTEXT=0` | do not accept notes and digests from Beacon (on by default: text only; `BEACON_LEDGER_DIGEST` is an older name) |
+| `BEACON_DIRECTIVES=1` | accept task briefs from Beacon's board (off by default) |
+| `BEACON_PERMISSIONS=1` | let Beacon auto-allow a permission prompt for a tool the current task was granted (off by default) |
 | `BEACON_TLS_ALLOW_LEGACY_CA=1` | accept a private CA without `keyUsage` |
 
 ## Git context and the cache
@@ -61,6 +64,32 @@ Every event carries the working directory's `origin` remote, and `SessionStart`,
 tool call, so each `git` call is capped at 300 ms and the answers are cached per directory in
 `~/.beacon/cache.json` (remote 10 minutes, branch and HEAD 30 seconds, "not a repository" too).
 Deleting the file is always safe.
+
+## Answers from Beacon
+
+The reporter tells Beacon what this machine will act on in the `X-Beacon-Hook-Output` header
+(`context`, plus `directives` and `permissions` when switched on above), and Beacon answers only
+within that. Each kind is also off on the server until its operator turns it on.
+
+Before printing an answer, the reporter checks it against an allowlist of exact shapes:
+
+- context: `{"hookSpecificOutput": {"hookEventName": <this hook>, "additionalContext": <text>}}`,
+  only on `SessionStart`, `UserPromptSubmit` and `Stop`, at most 10,000 characters;
+- a permission: exactly `{"behavior": "allow"}` for `PermissionRequest`, and only when the tool
+  Beacon says it granted is the tool this prompt is about. Never `updatedInput` or
+  `updatedPermissions`.
+
+Anything else prints nothing, and Claude Code carries on as if Beacon were not there.
+
+## Beacon's MCP server
+
+Once the server has `BEACON_MCP_ENABLED`, add it to Claude Code with this machine's token, read at
+connect time so it is never copied into `~/.claude.json`:
+
+```sh
+claude mcp add-json --scope user beacon \
+  '{"type":"http","url":"https://beacon.example/mcp","headersHelper":"python3 ~/.beacon/beacon_reporter.py mcp-headers"}'
+```
 
 ## Machines set up for Beacon v1
 
