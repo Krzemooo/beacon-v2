@@ -29,6 +29,9 @@ Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
     BEACON_TIMEOUT              seconds to wait for Beacon (default 2)
     BEACON_TRANSCRIPT=1         also send the last few conversation turns on
                                 the hooks where a human is likely to look
+    BEACON_GIT=0                do not send the git remote, branch and HEAD
+                                (default: sent, so Beacon can group sessions
+                                by repository)
     BEACON_TLS_ALLOW_LEGACY_CA=1  accept a private CA without keyUsage
                                 (Python 3.13+ refuses those by default)
 
@@ -39,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -50,6 +54,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -69,6 +74,8 @@ INGEST_SECRET = os.environ.get("BEACON_INGEST_SECRET", "")
 # clock skew between this machine and Beacon.
 INGEST_TOKEN_TTL_SECONDS = 300
 TRANSCRIPT_ENABLED = os.environ.get("BEACON_TRANSCRIPT", "") == "1"
+GIT_ENABLED = os.environ.get("BEACON_GIT", "1") != "0"
+CACHE_FILE = Path(os.environ.get("BEACON_CACHE_FILE", str(DEFAULT_TARGET_DIR / "cache.json")))
 
 
 def _float_env(name: str, default: float) -> float:
@@ -215,6 +222,128 @@ def tmux_capture() -> dict[str, str] | None:
     return {"target": pane, "capture": out.stdout[-2000:]}
 
 
+# --- git context -------------------------------------------------------------
+#
+# Beacon groups sessions by repository, so every event carries the repo's
+# remote URL, and the hooks a human looks at also carry the branch and HEAD.
+# This runs on *every* hook, including every tool call, so it must be cheap:
+# each git call is capped at 300 ms and the answers are cached per working
+# directory in ~/.beacon/cache.json (the remote for 10 minutes, branch and
+# HEAD for 30 seconds). "Not a git repository" is cached too, or a session
+# outside a repo would run git on every single tool call.
+
+GIT_TIMEOUT_SECONDS = 0.3
+REMOTE_TTL_SECONDS = 600
+HEAD_TTL_SECONDS = 30
+GIT_HEAD_HOOKS = frozenset(["SessionStart", "UserPromptSubmit", "Stop"])
+CACHE_MAX_ENTRIES = 200
+
+
+def run_git(cwd: str, *args: str) -> str | None:
+    """One git command's trimmed output, or None on any failure: no git
+    binary, not a repository, no such remote, or slower than the cap."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", cwd, *args],
+            capture_output=True,
+            text=True,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.strip() or None
+
+
+def strip_userinfo(url: str | None) -> str | None:
+    """The URL without a user or password: ``https://user:token@host/x``
+    becomes ``https://host/x``. The token would otherwise be sent to Beacon
+    and written to the cache. scp-like remotes (``git@host:x``) carry only
+    a user name, never a secret, and are returned unchanged."""
+    if not url or "://" not in url:
+        return url
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port  # raises ValueError for a malformed port
+    except ValueError:
+        return None
+    if parts.username is None and parts.password is None:
+        return url
+    host = parts.hostname or ""
+    if ":" in host:  # an IPv6 address needs its brackets back
+        host = f"[{host}]"
+    netloc = f"{host}:{port}" if port is not None else host
+    return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+
+
+def load_cache(path: Path) -> dict[str, Any]:
+    """The cache, or an empty one if it is missing or unreadable. A corrupt
+    cache only costs a few git calls, never an error."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_cache(path: Path, cache: dict[str, Any]) -> None:
+    if len(cache) > CACHE_MAX_ENTRIES:
+        # Keep the directories used most recently.
+        newest = sorted(cache.items(), key=lambda item: _number(item[1], "remote_at"), reverse=True)
+        cache = dict(newest[:CACHE_MAX_ENTRIES])
+    # contextlib.suppress(X): "run this block, and if it raises X, carry on".
+    # A read-only home only means no cache.
+    with contextlib.suppress(OSError):
+        write_atomic(path, json.dumps(cache, sort_keys=True), 0o600)
+
+
+def _number(entry: Any, key: str) -> float:
+    value = entry.get(key) if isinstance(entry, dict) else None
+    return float(value) if isinstance(value, (int, float)) else 0.0
+
+
+def git_info(
+    cwd: str | None, hook_type: str, now: float | None = None, cache_path: Path = CACHE_FILE
+) -> dict[str, str]:
+    """``git_remote`` / ``git_branch`` / ``git_head`` for this event, leaving
+    out whatever is unknown. Never raises for git or cache problems."""
+    if not cwd:
+        return {}
+    now = time.time() if now is None else now
+    cache = load_cache(cache_path)
+    entry = cache.get(cwd)
+    if not isinstance(entry, dict):
+        entry = {}
+    dirty = False
+
+    if now - _number(entry, "remote_at") >= REMOTE_TTL_SECONDS:
+        entry["remote"] = strip_userinfo(run_git(cwd, "remote", "get-url", "origin"))
+        entry["remote_at"] = now
+        dirty = True
+
+    if (
+        hook_type in GIT_HEAD_HOOKS
+        and entry.get("remote")
+        and now - _number(entry, "head_at") >= HEAD_TTL_SECONDS
+    ):
+        entry["branch"] = run_git(cwd, "rev-parse", "--abbrev-ref", "HEAD")
+        entry["head"] = run_git(cwd, "rev-parse", "--short", "HEAD")
+        entry["head_at"] = now
+        dirty = True
+
+    if dirty:
+        cache[cwd] = entry
+        save_cache(cache_path, cache)
+
+    info: dict[str, str] = {}
+    for key, field in (("remote", "git_remote"), ("branch", "git_branch"), ("head", "git_head")):
+        value = entry.get(key)
+        if isinstance(value, str) and value:
+            info[field] = value
+    return info
+
+
 def mint_ingest_token(machine: str, session_id: str, secret: str, now: float | None = None) -> str:
     """A token valid only for this machine's `session_id`, for five minutes.
 
@@ -274,6 +403,10 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         "permission_mode": payload.get("permission_mode"),
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+    if GIT_ENABLED:
+        # Git context is a nicety; on any surprise the event goes out without it.
+        with contextlib.suppress(Exception):
+            event.update(git_info(cwd, hook_type))
     tmux = tmux_capture()
     if tmux:
         event["tmux"] = tmux
