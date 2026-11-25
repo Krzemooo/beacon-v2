@@ -20,6 +20,10 @@ class SessionSummary(BaseModel):
     last_event_at: datetime
     last_event_received_at: datetime
     acked_at: datetime | None
+    project_id: str | None
+    git_remote: str | None
+    git_branch: str | None
+    git_head: str | None
     # Derived at read time, so the board and every other consumer agree.
     stale: bool
     alerting: bool
@@ -38,6 +42,10 @@ class SessionSummary(BaseModel):
             last_event_at=row.last_event_at,
             last_event_received_at=row.last_event_received_at,
             acked_at=row.acked_at,
+            project_id=row.project_id,
+            git_remote=row.git_remote,
+            git_branch=row.git_branch,
+            git_head=row.git_head,
             stale=is_stale(row.status, row.last_event_received_at, now, stale_after),
             alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
         )

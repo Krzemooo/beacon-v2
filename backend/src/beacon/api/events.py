@@ -13,13 +13,14 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from beacon import machines
+from beacon import machines, projects
 from beacon.api.deps import Db, HubDep, SettingsDep, utcnow
 from beacon.api.schemas import SessionSummary
 from beacon.auth.principals import authenticate_ingest
+from beacon.domain.remotes import normalize_remote
 from beacon.domain.status import SessionStatus, status_for
 from beacon.models import AgentSession, Event
 
@@ -67,6 +68,15 @@ class IngestEvent(BaseModel):
     timestamp: AwareDatetime
     tmux: TmuxCapture | None = None
     transcript: list[TranscriptTurn] | None = Field(default=None, max_length=40)
+    # Git context (v2 reporters). The remote may carry credentials; only its
+    # normalised form is ever stored.
+    git_remote: str | None = Field(default=None, max_length=500)
+    git_branch: str | None = Field(default=None, max_length=255)
+    git_head: str | None = Field(default=None, max_length=40)
+    # Claude Code's Stop input: true when this Stop follows a Stop hook that
+    # already kept the session going. Hook-output contributors use it to
+    # avoid loops.
+    stop_hook_active: bool = False
 
 
 @router.post("/events", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,6 +102,8 @@ async def ingest_event(
 
     received_at = utcnow()
     new_status = status_for(event.hook_event_name, event.status)
+    git_remote = normalize_remote(event.git_remote)
+    project_id = await projects.project_for_remote(db, git_remote)
 
     # 1. Create the session, or bring it up to date. The `where` makes an
     #    event that is *older* than what the session already shows (a late
@@ -107,6 +119,10 @@ async def ingest_event(
         "first_seen_at": received_at,
         "last_event_at": event.timestamp,
         "last_event_received_at": received_at,
+        "project_id": project_id,
+        "git_remote": git_remote,
+        "git_branch": event.git_branch,
+        "git_head": event.git_head,
     }
     upsert = insert(AgentSession).values(session_values)
     updated = [
@@ -117,11 +133,21 @@ async def ingest_event(
         "last_event_at",
         "last_event_received_at",
     ]
+    # `excluded` is Postgres's name for the row we tried to insert.
+    set_: dict[str, Any] = {column: upsert.excluded[column] for column in updated}
+    # Git fields: an event without git info (an older reporter, a hook that
+    # skipped the lookup) keeps what the session already has.
+    for column in ("git_remote", "git_branch", "git_head"):
+        set_[column] = func.coalesce(upsert.excluded[column], getattr(AgentSession, column))
+    # The project follows the remote: re-resolved whenever a remote is sent.
+    set_["project_id"] = case(
+        (upsert.excluded.git_remote.is_(None), AgentSession.project_id),
+        else_=upsert.excluded.project_id,
+    )
     await db.execute(
         upsert.on_conflict_do_update(
             index_elements=[AgentSession.session_id],
-            # `excluded` is Postgres's name for the row we tried to insert.
-            set_={column: upsert.excluded[column] for column in updated},
+            set_=set_,
             where=AgentSession.last_event_at <= upsert.excluded.last_event_at,
         )
     )
