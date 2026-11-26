@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import get_settings
 from beacon.models import HookOutput, Job
+from beacon.realtime.bus import notify
 from beacon.worker.registry import handler, periodic
 
 DAY = 24 * 3600
@@ -42,6 +43,13 @@ async def prune_hook_outputs(db: AsyncSession, payload: dict[str, Any]) -> None:
 @handler("noop")
 async def noop(db: AsyncSession, payload: dict[str, Any]) -> None:
     """For checking a deployment: `beacon-worker enqueue noop`."""
+
+
+@handler("ping")
+async def ping(db: AsyncSession, payload: dict[str, Any]) -> None:
+    """For checking live updates end to end: `beacon-worker enqueue ping`
+    shows up as an `event: ping` frame on every open /api/stream."""
+    await notify(db, "ping", {"sent_at": datetime.now(UTC).isoformat()})
 
 
 @handler("sleep")
