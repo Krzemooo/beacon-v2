@@ -6,8 +6,9 @@ down event ingestion. Losing an old message is harmless because each one is a
 full, current snapshot of a session, and the panel reloads the whole list
 whenever its stream reconnects.
 
-One process only. Running several uvicorn workers would need a shared channel
-(Postgres LISTEN/NOTIFY), which Beacon does not need yet.
+Nothing in Beacon publishes here directly any more: changes are announced
+with ``realtime.bus.notify`` (Postgres NOTIFY), from the app or the worker,
+and the app's one ``Listener`` publishes what it receives into this hub.
 """
 
 import asyncio

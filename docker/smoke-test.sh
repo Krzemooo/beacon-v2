@@ -13,12 +13,15 @@ JAR=$(mktemp)
 # A fake home for the reporter install, so it never touches your real
 # ~/.claude/settings.json or ~/.beacon.
 FAKE_HOME=$(mktemp -d)
+STREAM=$(mktemp)
+STREAM_PID=""
 compose() { docker compose -p beacon-smoke --env-file "$ENV_FILE" "$@"; }
 cleanup() {
   status=$?
+  [ -z "$STREAM_PID" ] || kill "$STREAM_PID" 2>/dev/null || true
   [ "$status" -eq 0 ] || compose logs --tail 100 || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$ENV_FILE" "$JAR" "$FAKE_HOME"
+  rm -rf "$ENV_FILE" "$JAR" "$FAKE_HOME" "$STREAM"
   exit "$status"
 }
 trap cleanup EXIT
@@ -135,6 +138,25 @@ for _ in $(seq 1 10); do
   sleep 0.5
 done
 [ "$done_job" = t ] || { echo "job $JOB not finished" >&2; exit 1; }
+
+step "live updates cross processes: worker and ingest reach an open panel stream"
+curl -sN -b "$JAR" "$URL/api/stream" > "$STREAM" &
+STREAM_PID=$!
+wait_for_stream() {  # wait_for_stream <grep pattern>
+  for _ in $(seq 1 20); do
+    grep -q "$1" "$STREAM" && return 0
+    sleep 0.5
+  done
+  echo "never saw '$1' on /api/stream:" >&2; cat "$STREAM" >&2; exit 1
+}
+wait_for_stream '^event: hello'
+compose exec -T worker beacon-worker enqueue ping >/dev/null
+wait_for_stream '^event: ping'
+echo '{"session_id":"live-session","cwd":"/work/live"}' |
+  BEACON_URL="$URL" BEACON_INGEST_SECRET="$INGEST_SECRET" BEACON_MACHINE=smoke-host \
+  BEACON_TOKEN_FILE=/nonexistent python3 reporter/beacon_reporter.py report --hook-type UserPromptSubmit
+wait_for_stream '"session_id":"live-session"'
+kill "$STREAM_PID"; STREAM_PID=""
 
 step "a stopped worker does not make the app unhealthy"
 compose stop worker

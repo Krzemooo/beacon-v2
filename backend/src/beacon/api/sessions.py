@@ -2,15 +2,37 @@
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.api.deps import CurrentUser, Db, HubDep, SettingsDep, utcnow
+from beacon.api.deps import CurrentUser, Db, SettingsDep, utcnow
 from beacon.api.schemas import EventSummary, SessionDetail, SessionSummary
+from beacon.config import Settings
+from beacon.hub import Message
 from beacon.models import AgentSession, Event
+from beacon.realtime.bus import notify, rehydrator
 
 # Every route in this router needs a logged-in user.
 router = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=[CurrentUser])
 
 RECENT_EVENTS = 50
+
+
+async def announce(db: AsyncSession, row: AgentSession, settings: Settings) -> None:
+    """Tell open panels about this session once the transaction commits."""
+    summary = SessionSummary.build(row, utcnow(), settings.stale_after)
+    await notify(db, "session", {"session": summary.model_dump(mode="json")}, ref=row.session_id)
+
+
+@rehydrator("session")
+async def _session_message(db: AsyncSession, session_id: str, settings: Settings) -> Message | None:
+    """Rebuild a session message too big for a notification."""
+    row = await db.get(AgentSession, session_id)
+    if row is None:
+        return None
+    summary = SessionSummary.build(row, utcnow(), settings.stale_after)
+    return {"type": "session", "session": summary.model_dump(mode="json")}
+
+
 LIST_LIMIT = 500
 
 
@@ -44,16 +66,14 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
 
 
 @router.post("/{session_id}/ack", response_model=SessionSummary)
-async def acknowledge(
-    session_id: str, db: Db, hub: HubDep, settings: SettingsDep
-) -> SessionSummary:
+async def acknowledge(session_id: str, db: Db, settings: SettingsDep) -> SessionSummary:
     """Silence this session's alert until its next event. Idempotent."""
     row = await db.get(AgentSession, session_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown session")
     now = utcnow()
     row.acked_at = now
+    await db.flush()
+    await announce(db, row, settings)
     await db.commit()
-    summary = SessionSummary.build(row, now, settings.stale_after)
-    hub.publish({"type": "session", "session": summary.model_dump(mode="json")})
-    return summary
+    return SessionSummary.build(row, now, settings.stale_after)

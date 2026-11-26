@@ -4,6 +4,8 @@ Run it with ``uvicorn --factory beacon.main:create_app``. A factory, not a
 module-level ``app``, so tests can build an app with their own settings.
 """
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,6 +20,7 @@ from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
 from beacon.hub import Hub
+from beacon.realtime.bus import Listener
 from beacon.spa import SpaStaticFiles
 
 
@@ -37,9 +40,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory = create_session_factory(app.state.engine)
         app.state.hub = Hub()
         app.state.login_throttle = LoginThrottle()
+        # Receives every NOTIFY on beacon_events (from this process or the
+        # worker) and hands it to the hub, which feeds the SSE connections.
+        app.state.listener = Listener(
+            settings.database_url, app.state.hub, app.state.session_factory, settings
+        )
+        listening = asyncio.create_task(app.state.listener.run())
         try:
             yield
         finally:
+            listening.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await listening
             await app.state.engine.dispose()
 
     app = FastAPI(title="Beacon", lifespan=lifespan)

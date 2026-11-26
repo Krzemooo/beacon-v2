@@ -47,6 +47,9 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
       setConnection("live");
       load();
     });
+    // The server lost its database LISTEN connection and got it back:
+    // the stream stayed open, but updates may have been missed in between.
+    stream.addEventListener("resync", () => load());
     stream.addEventListener("session", (event) => {
       const { session } = JSON.parse((event as MessageEvent<string>).data) as {
         session: SessionSummary;
