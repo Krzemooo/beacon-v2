@@ -1,10 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { useOutletContext } from "react-router";
+import { Link, useOutletContext } from "react-router";
 import { api, type SessionSummary } from "../api/client";
 import { StatusChip } from "../components/StatusChip";
 import type { PanelContext } from "../PanelLayout";
-import { sessionsKey, useSessions } from "../queries";
+import { sessionsKey, useProjects, useSessions } from "../queries";
 import { ago, sortSessions, upsertSession } from "../sessions";
 
 const CLOCK_MS = 5_000;
@@ -16,6 +16,9 @@ export function BoardView() {
   const queryClient = useQueryClient();
   const query = useSessions();
   const sessions = query.data ?? [];
+  // project_id -> slug, for the project links. The same ["projects"] entry the
+  // Projects page uses; until it loads rows just show the reporter's text.
+  const slugs = new Map(useProjects().data?.map((p) => [p.project_id, p.slug]));
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -55,8 +58,9 @@ export function BoardView() {
           onMouseLeave={() => {
             pointerOverTable.current = false;
             // catch up on the order we held back
-            queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-              current && sortSessions(current),
+            queryClient.setQueryData<SessionSummary[]>(
+              sessionsKey,
+              (current) => current && sortSessions(current),
             );
           }}
         >
@@ -84,7 +88,18 @@ export function BoardView() {
                     {s.stale && <span className="chip chip-stale">stale</span>}
                   </td>
                   <td>{s.machine}</td>
-                  <td title={s.cwd ?? undefined}>{s.project ?? "—"}</td>
+                  <td title={s.cwd ?? undefined}>
+                    {s.project_id && slugs.get(s.project_id) ? (
+                      <Link
+                        className="chip chip-project"
+                        to={`/projects/${slugs.get(s.project_id)}`}
+                      >
+                        {s.project ?? slugs.get(s.project_id)}
+                      </Link>
+                    ) : (
+                      (s.project ?? "—")
+                    )}
+                  </td>
                   <td className="message">{s.last_message ?? ""}</td>
                   <td>
                     <time dateTime={s.last_event_received_at}>
@@ -93,9 +108,15 @@ export function BoardView() {
                   </td>
                   <td>
                     {s.alerting && (
-                      <button type="button" onClick={() =>
-                          ack.mutate({ sessionId: s.session_id, seen: s.last_event_received_at })
-                        }>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          ack.mutate({
+                            sessionId: s.session_id,
+                            seen: s.last_event_received_at,
+                          })
+                        }
+                      >
                         Ack
                       </button>
                     )}

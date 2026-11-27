@@ -197,3 +197,44 @@ h2 {
 .danger {
   color: var(--error);
 }
+.chip-project {
+  color: inherit;
+  border: 1px solid var(--line);
+  text-decoration: none;
+}
+.chip-project:hover {
+  border-color: var(--working);
+}
+.panel {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.row-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.row-form label {
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.field-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--error);
+}
+.actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.mono {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.85rem;
+}

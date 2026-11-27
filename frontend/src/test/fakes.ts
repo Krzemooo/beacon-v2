@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
-import type { SessionSummary } from "../api/client";
+import type { Project, SessionSummary } from "../api/client";
 import { panelRoutes } from "../routes";
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
@@ -83,10 +83,32 @@ export function renderWithProviders(
   path: string,
   { onLoggedOut = () => {} }: { onLoggedOut?: () => void } = {},
 ) {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const router = createMemoryRouter(panelRoutes(onLoggedOut), { initialEntries: [path] });
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const router = createMemoryRouter(panelRoutes(onLoggedOut), {
+    initialEntries: [path],
+  });
   const view = render(
-    createElement(QueryClientProvider, { client: queryClient }, createElement(RouterProvider, { router })),
+    createElement(
+      QueryClientProvider,
+      { client: queryClient },
+      createElement(RouterProvider, { router }),
+    ),
   );
   return { ...view, queryClient, router };
+}
+
+export function project(overrides: Partial<Project> = {}): Project {
+  return {
+    project_id: "p1",
+    slug: "demo",
+    name: "Demo",
+    kb_path: null,
+    created_at: "2026-11-21T12:00:00Z",
+    archived_at: null,
+    repos: [],
+    session_count: 0,
+    ...overrides,
+  };
 }

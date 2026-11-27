@@ -1,0 +1,139 @@
+import { act, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, vi } from "vitest";
+import {
+  FakeEventSource,
+  json,
+  project,
+  renderWithProviders,
+  routeFetch,
+  session,
+} from "../test/fakes";
+
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+test("an unknown slug says so", async () => {
+  routeFetch({
+    "GET /api/projects/nope": () => json(404, { detail: "no project 'nope'" }),
+  });
+  renderWithProviders("/projects/nope");
+  expect(await screen.findByText(/No project/)).toBeInTheDocument();
+});
+
+test("shows the project's recent sessions, from the filtered list", async () => {
+  const fetchMock = routeFetch({
+    "GET /api/projects/demo": () => json(200, project({ repos: ["github.com/example/demo"] })),
+    "GET /api/sessions?project=demo": () =>
+      json(200, [session({ last_message: "in the project" })]),
+  });
+  renderWithProviders("/projects/demo");
+  expect(await screen.findByText("in the project")).toBeInTheDocument();
+  expect(screen.getByText("github.com/example/demo")).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith("/api/sessions?project=demo", expect.anything());
+});
+
+test("edits the name and clears the KB path with null", async () => {
+  let current = project({ kb_path: "notes/demo" });
+  const fetchMock = routeFetch({
+    "GET /api/projects/demo": () => json(200, current),
+    "GET /api/sessions?project=demo": () => json(200, []),
+    "PATCH /api/projects/demo": (init) => {
+      const body = JSON.parse(String(init?.body)) as {
+        name: string;
+        kb_path: string | null;
+      };
+      current = { ...current, name: body.name, kb_path: body.kb_path };
+      return json(200, current);
+    },
+  });
+  renderWithProviders("/projects/demo");
+  const kb = await screen.findByLabelText("KB path");
+  expect(kb).toHaveValue("notes/demo");
+  await userEvent.click(screen.getByRole("button", { name: "Clear KB path" }));
+  await userEvent.type(screen.getByLabelText("Name"), " 2");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByDisplayValue("Demo 2")).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects/demo",
+    expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ name: "Demo 2", kb_path: null }),
+    }),
+  );
+  expect(screen.getByLabelText("KB path")).toHaveValue("");
+});
+
+test("archives a project, then offers to unarchive it", async () => {
+  let current = project();
+  routeFetch({
+    "GET /api/projects/demo": () => json(200, current),
+    "GET /api/sessions?project=demo": () => json(200, []),
+    "POST /api/projects/demo/archive": () => {
+      current = { ...current, archived_at: "2026-11-22T00:00:00Z" };
+      return json(200, current);
+    },
+  });
+  renderWithProviders("/projects/demo");
+  await userEvent.click(await screen.findByRole("button", { name: "Archive" }));
+  expect(await screen.findByRole("button", { name: "Unarchive" })).toBeInTheDocument();
+});
+
+test("adds and removes a repository", async () => {
+  let current = project({ repos: ["github.com/example/one"] });
+  const fetchMock = routeFetch({
+    "GET /api/projects/demo": () => json(200, current),
+    "GET /api/sessions?project=demo": () => json(200, []),
+    "POST /api/projects/demo/repos": () => {
+      current = {
+        ...current,
+        repos: [...current.repos, "github.com/example/two"],
+      };
+      return json(200, current);
+    },
+    "DELETE /api/projects/demo/repos?remote=github.com%2Fexample%2Fone": () => {
+      current = { ...current, repos: ["github.com/example/two"] };
+      return json(200, current);
+    },
+  });
+  renderWithProviders("/projects/demo");
+  await userEvent.type(await screen.findByLabelText("Repository remote"), "github.com/example/two");
+  await userEvent.click(screen.getByRole("button", { name: "Add repository" }));
+  expect(await screen.findByText("github.com/example/two")).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Remove github.com/example/one" }));
+  await act(async () => {});
+  expect(screen.queryByText("github.com/example/one")).not.toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects/demo/repos?remote=github.com%2Fexample%2Fone",
+    expect.objectContaining({ method: "DELETE" }),
+  );
+});
+
+test("delete needs the slug typed, then returns to the list", async () => {
+  const fetchMock = routeFetch({
+    "GET /api/projects/demo": () => json(200, project()),
+    "GET /api/projects": () => json(200, []),
+    "GET /api/repos/unassigned": () => json(200, []),
+    "GET /api/sessions?project=demo": () => json(200, []),
+    "DELETE /api/projects/demo?confirm=demo": () => json(204, null),
+  });
+  const { router } = renderWithProviders("/projects/demo");
+  const button = await screen.findByRole("button", { name: "Delete project" });
+  expect(button).toBeDisabled();
+  await userEvent.type(screen.getByLabelText(/to delete the project for good/), "dem");
+  expect(button).toBeDisabled();
+  await userEvent.type(screen.getByLabelText(/to delete the project for good/), "o");
+  expect(button).toBeEnabled();
+  await userEvent.click(button);
+
+  expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+  expect(router.state.location.pathname).toBe("/projects");
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects/demo?confirm=demo",
+    expect.objectContaining({ method: "DELETE" }),
+  );
+});
