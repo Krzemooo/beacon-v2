@@ -5,7 +5,7 @@ as the worker or another API replica would.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -39,7 +39,7 @@ class Bench:
 
 
 @asynccontextmanager
-async def bench(settings: Settings) -> AsyncIterator[Bench]:
+async def bench(settings: Settings) -> AsyncGenerator[Bench]:
     hub = Hub()
     listener_engine = create_engine(settings.database_url)
     publisher_engine = create_engine(settings.database_url)

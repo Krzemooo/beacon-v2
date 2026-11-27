@@ -2,7 +2,7 @@
 SKIP LOCKED and lease expiry are database behaviour a fake would not have."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -26,7 +26,7 @@ plugins.load()
 
 
 @asynccontextmanager
-async def sessions(settings: Settings) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+async def sessions(settings: Settings) -> AsyncGenerator[async_sessionmaker[AsyncSession]]:
     engine = create_engine(settings.database_url)
     try:
         yield create_session_factory(engine)
