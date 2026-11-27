@@ -74,7 +74,13 @@ expect_code 204 -c "$JAR" -X POST "$URL/api/auth/login" \
 curl -fsS -b "$JAR" "$URL/api/sessions" | tee /dev/stderr | grep -q '"status":"waiting"'
 
 step "acknowledge"
-curl -fsS -b "$JAR" -X POST "$URL/api/sessions/smoke-session/ack" | grep -q '"alerting":false'
+# The ack names the event the user saw, as the panel does: the session's
+# last_event_received_at from the board.
+SEEN=$(curl -fsS -b "$JAR" "$URL/api/sessions/smoke-session" |
+  python3 -c "import json,sys; print(json.load(sys.stdin)['last_event_received_at'])")
+curl -fsS -b "$JAR" -X POST "$URL/api/sessions/smoke-session/ack" \
+  -H 'Content-Type: application/json' -d "{\"seen_event_received_at\":\"$SEEN\"}" |
+  grep -q '"alerting":false'
 
 step "enroll a machine with the install command from the panel"
 COMMAND=$(curl -fsS -b "$JAR" -X POST "$URL/api/enrollments" |

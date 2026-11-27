@@ -60,13 +60,18 @@ async def login(
             headers={"Retry-After": str(int(wait) + 1)},
         )
 
+    # Count the attempt *before* the slow check. Everything up to the first
+    # `await` runs without interruption, so check + reserve is atomic: a burst
+    # of parallel requests cannot all slip past the lockout while scrypt runs.
+    # A correct password clears the record again below.
+    throttle.failed(client, now)
+
     # scrypt takes tens of milliseconds of pure CPU. Run it in a worker
     # thread so the event loop keeps serving other requests meanwhile.
     ok = await asyncio.to_thread(
         verify_password, body.password, settings.panel_password_hash.get_secret_value()
     )
     if not ok:
-        throttle.failed(client, now)
         # Who tried is unknown, so the actor is "anonymous" and the target is
         # the client address. Throttled attempts (429 above) are not logged:
         # a password-guessing loop would otherwise fill the table.

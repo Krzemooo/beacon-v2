@@ -5,6 +5,7 @@ as the worker or another API replica would.
 """
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -120,6 +121,52 @@ def test_a_big_message_without_a_ref_is_refused() -> None:
     assert len(encode("small", {"a": 1})) < MAX_PAYLOAD_BYTES
 
 
+def _json_size(kind: str, payload: dict[str, str]) -> int:
+    return len(json.dumps({"type": kind, **payload}, separators=(",", ":")).encode())
+
+
+def _padded(size: int, filler: str) -> dict[str, str]:
+    """A payload whose encoded JSON is exactly ``size`` bytes, padded with
+    ``filler`` (non-ASCII is \\u-escaped by json.dumps; 'x' fills the remainder)."""
+    blob = ""
+    while _json_size("edge", {"blob": blob + filler}) <= size:
+        blob += filler
+    blob += "x" * (size - _json_size("edge", {"blob": blob}))
+    assert _json_size("edge", {"blob": blob}) == size
+    return {"blob": blob}
+
+
+@pytest.mark.parametrize("filler", ["x", "ź", "漢"])
+def test_a_payload_of_7999_bytes_stays_inline(filler: str) -> None:
+    payload = _padded(7999, filler)
+    assert json.loads(encode("edge", payload, ref="r")) == {"type": "edge", **payload}
+
+
+@pytest.mark.parametrize("filler", ["x", "ź", "漢"])
+def test_a_payload_of_8000_bytes_falls_back_to_a_ref(filler: str) -> None:
+    payload = _padded(8000, filler)
+    assert json.loads(encode("edge", payload, ref="r")) == {"type": "edge", "ref": "r"}
+
+
+def test_a_payload_at_the_8000_byte_boundary_is_accepted_by_postgres(settings: Settings) -> None:
+    async def rebuild(db: AsyncSession, ref: str, _: Settings) -> Message:
+        return {"type": "edge", "ref_was": ref}
+
+    async def scenario(b: Bench) -> None:
+        async with b.publisher() as db:
+            await notify(db, "edge", _padded(7999, "x"), ref="r1")
+            await notify(db, "edge", _padded(8000, "ź"), ref="r2")
+            await db.commit()
+        assert (await b.next())["type"] == "edge"
+        assert await b.next() == {"type": "edge", "ref_was": "r2"}
+
+    rehydrators["edge"] = rebuild
+    try:
+        run(settings, scenario)
+    finally:
+        rehydrators.pop("edge")
+
+
 def test_after_a_lost_connection_it_reconnects_and_sends_resync(settings: Settings) -> None:
     async def scenario(b: Bench) -> None:
         assert b.listener.connection is not None
@@ -155,3 +202,25 @@ def test_an_ingested_event_is_announced_to_every_listener(
         assert message["session"]["session_id"] == "s-live"
 
     run(settings, scenario)
+
+
+def test_a_failing_rehydrator_is_logged_and_the_listener_keeps_working(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def boom(db: AsyncSession, ref: str, _: Settings) -> Message:
+        raise RuntimeError("rehydrator exploded")
+
+    async def scenario(b: Bench) -> None:
+        async with b.publisher() as db:
+            await notify(db, "boom_kind", {"blob": "x" * 9000}, ref="r1")
+            await notify(db, "after", {"n": 1})
+            await db.commit()
+        assert await b.next() == {"type": "after", "n": 1}  # still alive
+
+    rehydrators["boom_kind"] = boom
+    try:
+        with caplog.at_level("ERROR"):
+            run(settings, scenario)
+    finally:
+        rehydrators.pop("boom_kind")
+    assert any("cannot rehydrate a boom_kind" in r.getMessage() for r in caplog.records)

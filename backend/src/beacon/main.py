@@ -20,6 +20,7 @@ from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
 from beacon.hub import Hub
+from beacon.limits import BodyLimitMiddleware
 from beacon.realtime.bus import Listener
 from beacon.spa import SpaStaticFiles
 
@@ -55,6 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.engine.dispose()
 
     app = FastAPI(title="Beacon", lifespan=lifespan)
+    app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes)
 
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:

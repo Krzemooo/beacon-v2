@@ -1,7 +1,9 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from beacon.auth import cookies
 from beacon.auth.passwords import hash_password, verify_password
@@ -74,6 +76,30 @@ def test_wrong_password_is_401_and_repeated_failures_429(client: TestClient) -> 
     assert int(locked.headers["retry-after"]) > 0
 
 
+def test_a_parallel_burst_cannot_outrun_the_lockout(client: TestClient) -> None:
+    # Every request is counted before its (slow) password check starts, so only
+    # MAX_FAILURES of a burst get as far as being verified.
+    with ThreadPoolExecutor(max_workers=3 * MAX_FAILURES) as pool:
+        futures = [
+            pool.submit(client.post, "/api/auth/login", json={"password": "nope"})
+            for _ in range(3 * MAX_FAILURES)
+        ]
+        codes = sorted(f.result().status_code for f in futures)
+    assert codes.count(401) == MAX_FAILURES
+    assert codes.count(429) == 2 * MAX_FAILURES
+    # Locked out: even the right password is refused.
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 429
+
+
+def test_a_successful_login_resets_earlier_failures(client: TestClient) -> None:
+    for _ in range(MAX_FAILURES - 1):
+        assert client.post("/api/auth/login", json={"password": "nope"}).status_code == 401
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
+    # The success left no phantom failure: a full allowance is available again.
+    for _ in range(MAX_FAILURES):
+        assert client.post("/api/auth/login", json={"password": "nope"}).status_code == 401
+
+
 def test_logout_clears_the_cookie(user_client: TestClient) -> None:
     assert user_client.post("/api/auth/logout").status_code == 204
     assert user_client.get("/api/sessions").status_code == 401
@@ -96,3 +122,57 @@ def test_unconfigured_login_is_503(settings: Settings) -> None:
     with TestClient(create_app(unconfigured)) as client:
         assert client.get("/api/auth/me").json() == {"configured": False, "authenticated": False}
         assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 503
+
+
+# What an unset variable looks like in practice: compose.yaml passes it as an
+# empty string. A key derived from empty values is one anybody can compute.
+@pytest.mark.parametrize("blank", ["", "   "])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ("BEACON_PANEL_PASSWORD_HASH", "BEACON_SECRET_KEY"),
+        ("BEACON_PANEL_PASSWORD_HASH",),
+        ("BEACON_SECRET_KEY",),
+    ],
+)
+def test_blank_login_settings_keep_the_panel_closed(
+    database_url: str,
+    password_hash: str,
+    monkeypatch: pytest.MonkeyPatch,
+    missing: tuple[str, ...],
+    blank: str,
+) -> None:
+    values = {"BEACON_PANEL_PASSWORD_HASH": password_hash, "BEACON_SECRET_KEY": "a-real-key"}
+    values.update(dict.fromkeys(missing, blank))
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    settings = Settings(database_url=database_url)
+
+    # The cookie an attacker would make from the blank values.
+    key = cookies.signing_key(values["BEACON_SECRET_KEY"], values["BEACON_PANEL_PASSWORD_HASH"])
+    with TestClient(create_app(settings)) as client:
+        client.cookies.set(cookies.COOKIE_NAME, cookies.issue(key, int(time.time()) + 60))
+        assert client.get("/api/sessions").status_code == 503
+        assert client.get("/api/auth/me").json() == {"configured": False, "authenticated": False}
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 503
+
+
+@pytest.mark.parametrize("name", ["ingest_secret", "panel_password_hash", "secret_key"])
+def test_a_blank_secret_is_unset_however_it_is_passed(name: str) -> None:
+    assert getattr(Settings.model_validate({name: "  "}), name) is None
+    assert getattr(Settings.model_validate({name: SecretStr("")}), name) is None
+
+
+def test_an_empty_variable_means_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BEACON_PUBLIC_URL", "")
+    monkeypatch.setenv("BEACON_STALE_AFTER_SECONDS", "")
+    settings = Settings()
+    assert settings.public_url is None
+    assert settings.stale_after_seconds == 900
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_hook_output_retention_must_be_at_least_a_day(days: int) -> None:
+    # 0 would make the daily prune delete every stored answer.
+    with pytest.raises(ValidationError):
+        Settings(hook_outputs_retention_days=days)

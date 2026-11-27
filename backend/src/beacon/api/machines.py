@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from beacon import audit, machines
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
@@ -22,7 +23,9 @@ public = APIRouter(tags=["machines"])
 # What a base URL may look like before it is pasted into a shell command.
 # Deliberately strict: no quotes, spaces or `$`, so the generated command and
 # install script cannot be turned into a different command.
-SAFE_URL = re.compile(r"^https?://[A-Za-z0-9.\-]+(:[0-9]+)?(/[A-Za-z0-9._~\-/]*)?$")
+SAFE_URL = re.compile(
+    r"https?://(?:[A-Za-z0-9.\-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?(?:/[A-Za-z0-9._~\-/]*)?"
+)
 # Machine names end up in event payloads, tokens (`|` is the HMAC separator)
 # and the reporter's env file.
 MACHINE_NAME = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$"
@@ -30,7 +33,7 @@ MACHINE_NAME = r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,99}$"
 
 def base_url(request: Request, settings: Settings) -> str:
     url = (settings.public_url or str(request.base_url)).rstrip("/")
-    if not SAFE_URL.match(url):
+    if not SAFE_URL.fullmatch(url):
         raise HTTPException(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             f"cannot build an install command for {url!r}; set BEACON_PUBLIC_URL",
@@ -131,30 +134,42 @@ class EnrollResponse(BaseModel):
 @public.post("/enroll", response_model=EnrollResponse)
 async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
     """Trade an enrollment token for this machine's own reporter token."""
-    redeemed = await machines.redeem_enrollment(
-        db, body.token, body.machine, body.hostname, utcnow()
-    )
-    if redeemed is None:
-        # One message for unknown, used and expired: telling them apart would
-        # only help someone guessing tokens.
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED, "invalid, already used or expired enrollment token"
+    try:
+        redeemed = await machines.redeem_enrollment(
+            db, body.token, body.machine, body.hostname, utcnow()
         )
-    machine, token = redeemed
-    # The new machine is the actor: it is the one that just proved itself.
-    audit.record(
-        db,
-        Principal(
+        if redeemed is None:
+            # One message for unknown, used and expired: telling them apart
+            # would only help someone guessing tokens.
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "invalid, already used or expired enrollment token"
+            )
+        machine, token, retired = redeemed
+        # The new machine is the actor: it is the one that just proved itself.
+        actor = Principal(
             kind="machine",
             id=machine.machine_id,
             machine_id=machine.machine_id,
             machine_name=machine.name,
-        ),
-        "machine.enroll",
-        target=machine.machine_id,
-        payload={"name": machine.name, "hostname": machine.hostname},
-    )
-    await db.commit()
+        )
+        for old_id in retired:
+            audit.record(db, actor, "machine.revoke", target=old_id, payload={"name": machine.name})
+        audit.record(
+            db,
+            actor,
+            "machine.enroll",
+            target=machine.machine_id,
+            payload={"name": machine.name, "hostname": machine.hostname},
+        )
+        await db.commit()
+    except IntegrityError:
+        # Another enrollment took the same name at the same moment (partial
+        # unique index uq_machines_live_name). Rolling back also un-uses the
+        # enrollment token, so this one can simply be tried again.
+        await db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "another machine with this name is enrolling; try again"
+        ) from None
     return EnrollResponse(machine_id=machine.machine_id, machine=machine.name, token=token)
 
 

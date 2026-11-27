@@ -1,6 +1,20 @@
 {
   "components": {
     "schemas": {
+      "AckRequest": {
+        "properties": {
+          "seen_event_received_at": {
+            "format": "date-time",
+            "title": "Seen Event Received At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seen_event_received_at"
+        ],
+        "title": "AckRequest",
+        "type": "object"
+      },
       "AuditRow": {
         "properties": {
           "action": {
@@ -346,7 +360,6 @@
           "git_remote": {
             "anyOf": [
               {
-                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -446,6 +459,7 @@
           "tool_name": {
             "anyOf": [
               {
+                "maxLength": 200,
                 "type": "string"
               },
               {
@@ -2064,7 +2078,7 @@
     },
     "/api/sessions/{session_id}/ack": {
       "post": {
-        "description": "Silence this session's alert until its next event. Idempotent.",
+        "description": "Silence this session's alert until an event newer than the one the\nuser saw. Idempotent.",
         "operationId": "acknowledge_api_sessions__session_id__ack_post",
         "parameters": [
           {
@@ -2077,6 +2091,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {

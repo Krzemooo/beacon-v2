@@ -15,7 +15,7 @@ Three properties worth knowing:
 * **At most once.** A notification sent while the listener is reconnecting
   is lost. So after every reconnect the listener publishes ``resync``, and
   panels reload what they show.
-* **Small.** Postgres caps a payload at 8,000 bytes. A bigger message is
+* **Small.** Postgres rejects a payload of 8,000 bytes or more. A bigger message is
   sent as ``{"type": kind, "ref": id}`` and the listener re-reads it with
   the kind's registered *rehydrator*.
 """
@@ -37,7 +37,9 @@ from beacon.hub import Hub, Message
 log = logging.getLogger(__name__)
 
 CHANNEL = "beacon_events"
-MAX_PAYLOAD_BYTES = 8000
+# Postgres requires a NOTIFY payload strictly shorter than 8000 bytes, so the
+# largest one that can travel inline is 7999.
+MAX_PAYLOAD_BYTES = 7999
 
 Rehydrator = Callable[[AsyncSession, str, Settings], Awaitable[Message | None]]
 rehydrators: dict[str, Rehydrator] = {}
@@ -140,8 +142,13 @@ class Listener:
         if fn is None:
             log.warning("no rehydrator for %s", message.get("type"))
             return
-        async with self.sessions() as db:
-            full = await fn(db, str(message["ref"]), self.settings)
+        try:
+            async with self.sessions() as db:
+                full = await fn(db, str(message["ref"]), self.settings)
+        except Exception:
+            # Nobody awaits this task, so an exception would vanish silently.
+            log.exception("cannot rehydrate a %s notification", message.get("type"))
+            return
         if full is not None:
             self.hub.publish(full)
 
@@ -171,19 +178,34 @@ class Listener:
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 30.0)
                 continue
+            failed = False
             try:
                 await connection.add_listener(self.channel, self._on_notification)
                 self.connection = connection
                 self.connected.set()
                 delay = 1.0
+                # ``first`` flips only after a *successful* listen. A failed
+                # first attempt therefore sends no resync (nothing was ever
+                # delivered, so nothing was missed), while any failure after
+                # a successful listen still sends one on the next success.
                 if not first:
                     # Anything sent while we were away is lost; tell panels.
                     self.hub.publish({"type": "resync"})
                 first = False
                 await self._hold(connection)
                 log.warning("LISTEN connection lost; reconnecting")
+            except Exception as exc:
+                # Without this, one failure here would end the task for good
+                # and nobody would notice until shutdown.
+                log.warning("LISTEN failed (%s); retrying in %.0f s", exc, delay)
+                failed = True
             finally:
                 self.connected.clear()
                 self.connection = None
-                if not connection.is_closed():
-                    await connection.close(timeout=2)
+                # terminate() is synchronous and cannot fail or time out, unlike
+                # close(), which re-raises when a graceful close does not work
+                # (e.g. a half-open TCP connection).
+                connection.terminate()
+            if failed:
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30.0)

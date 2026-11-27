@@ -1,10 +1,10 @@
 """In-process fan-out of live updates to connected panels.
 
 Each open panel (one SSE connection) gets its own bounded queue. Publishing
-never waits: a slow or stuck browser loses its *oldest* messages, never slows
-down event ingestion. Losing an old message is harmless because each one is a
-full, current snapshot of a session, and the panel reloads the whole list
-whenever its stream reconnects.
+never waits: a slow or stuck browser whose queue overflows has it replaced by
+a single ``resync`` message, and never slows down event ingestion. Dropping
+messages is safe only because of that ``resync``: the panel reloads the whole
+list on it (and whenever its stream reconnects).
 
 Nothing in Beacon publishes here directly any more: changes are announced
 with ``realtime.bus.notify`` (Postgres NOTIFY), from the app or the worker,
@@ -42,5 +42,12 @@ class Hub:
     def publish(self, message: Message) -> None:
         for queue in self._subscribers:
             if queue.full():
-                queue.get_nowait()  # drop the oldest
+                # The panel is too slow. Dropping just the oldest message could
+                # lose the only update of some session, so drop them all and
+                # leave one `resync`: the panel reloads everything, which
+                # makes this message redundant too, so it is not queued.
+                while not queue.empty():
+                    queue.get_nowait()
+                queue.put_nowait({"type": "resync"})
+                continue
             queue.put_nowait(message)

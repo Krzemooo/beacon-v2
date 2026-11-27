@@ -84,9 +84,9 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
     document.title = alerting > 0 ? `(${alerting}) Beacon` : "Beacon";
   }, [alerting]);
 
-  function acknowledge(sessionId: string) {
+  function acknowledge(sessionId: string, seen: string) {
     api
-      .ack(sessionId)
+      .ack(sessionId, seen)
       .then((updated) =>
         setSessions((current) => upsertSession(current, updated, { inPlace: true })),
       )
@@ -146,7 +146,7 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
                   </td>
                   <td>
                     {s.alerting && (
-                      <button type="button" onClick={() => acknowledge(s.session_id)}>
+                      <button type="button" onClick={() => acknowledge(s.session_id, s.last_event_received_at)}>
                         Ack
                       </button>
                     )}

@@ -13,7 +13,9 @@ from starlette.types import Scope
 API_PREFIXES = ("api/", "reporter/")
 # Single backend routes outside /api (kept at the root for v1 reporters and a
 # short install command). Matched exactly, so "/machines" stays a panel route.
-API_PATHS = frozenset({"events", "enroll", "machine", "install.sh"})
+# The bare "api" and "reporter" are here because Starlette strips the leading
+# slash, so "/api" arrives as "api", which API_PREFIXES (with "/") misses.
+API_PATHS = frozenset({"events", "enroll", "machine", "install.sh", "api", "reporter"})
 
 
 class SpaStaticFiles(StaticFiles):

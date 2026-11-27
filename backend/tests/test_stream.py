@@ -29,9 +29,13 @@ def test_stream_sends_hello_messages_and_heartbeats() -> None:
     assert heartbeat.startswith("event: heartbeat\n")
 
 
-def test_a_slow_subscriber_loses_the_oldest_messages() -> None:
+def test_an_overflowing_queue_is_replaced_by_a_single_resync() -> None:
     hub = Hub(queue_size=2)
     with hub.subscribe() as queue:
         for n in range(3):
             hub.publish({"n": n})
-        assert [queue.get_nowait()["n"] for _ in range(2)] == [1, 2]
+        assert queue.qsize() == 1
+        assert queue.get_nowait() == {"type": "resync"}
+        # Room again: later messages flow normally.
+        hub.publish({"n": 3})
+        assert queue.get_nowait() == {"n": 3}
