@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     # Tell a starting session its Beacon session id and project.
     hook_project_notice: bool = False
     # How long stored hook answers are kept for replaying retried POSTs.
-    hook_outputs_retention_days: int = 7
+    hook_outputs_retention_days: int = Field(default=7, ge=1)
 
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.

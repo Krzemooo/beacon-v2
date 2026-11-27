@@ -1,8 +1,9 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from beacon.auth import cookies
 from beacon.auth.passwords import hash_password, verify_password
@@ -121,3 +122,10 @@ def test_unconfigured_login_is_503(settings: Settings) -> None:
     with TestClient(create_app(unconfigured)) as client:
         assert client.get("/api/auth/me").json() == {"configured": False, "authenticated": False}
         assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 503
+
+
+@pytest.mark.parametrize("days", [0, -1])
+def test_hook_output_retention_must_be_at_least_a_day(days: int) -> None:
+    # 0 would make the daily prune delete every stored answer.
+    with pytest.raises(ValidationError):
+        Settings(hook_outputs_retention_days=days)
