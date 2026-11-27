@@ -1,4 +1,5 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -72,6 +73,30 @@ def test_wrong_password_is_401_and_repeated_failures_429(client: TestClient) -> 
     locked = client.post("/api/auth/login", json={"password": PASSWORD})
     assert locked.status_code == 429
     assert int(locked.headers["retry-after"]) > 0
+
+
+def test_a_parallel_burst_cannot_outrun_the_lockout(client: TestClient) -> None:
+    # Every request is counted before its (slow) password check starts, so only
+    # MAX_FAILURES of a burst get as far as being verified.
+    with ThreadPoolExecutor(max_workers=3 * MAX_FAILURES) as pool:
+        futures = [
+            pool.submit(client.post, "/api/auth/login", json={"password": "nope"})
+            for _ in range(3 * MAX_FAILURES)
+        ]
+        codes = sorted(f.result().status_code for f in futures)
+    assert codes.count(401) == MAX_FAILURES
+    assert codes.count(429) == 2 * MAX_FAILURES
+    # Locked out: even the right password is refused.
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 429
+
+
+def test_a_successful_login_resets_earlier_failures(client: TestClient) -> None:
+    for _ in range(MAX_FAILURES - 1):
+        assert client.post("/api/auth/login", json={"password": "nope"}).status_code == 401
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
+    # The success left no phantom failure: a full allowance is available again.
+    for _ in range(MAX_FAILURES):
+        assert client.post("/api/auth/login", json={"password": "nope"}).status_code == 401
 
 
 def test_logout_clears_the_cookie(user_client: TestClient) -> None:
