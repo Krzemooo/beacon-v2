@@ -1,9 +1,15 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ApiError, api, type Project } from "../api/client";
 import { StatusChip } from "../components/StatusChip";
-import { useProject, useProjectSessions, useRefreshProjects } from "../queries";
+import {
+  projectKey,
+  projectSessionsKey,
+  useProject,
+  useProjectSessions,
+  useRefreshProjects,
+} from "../queries";
 import { ago } from "../sessions";
 
 export function ProjectDetailView() {
@@ -58,8 +64,9 @@ function EditForm({ project }: { project: Project }) {
 
   const save = useMutation({
     // An empty field means "clear": send null, which the API distinguishes
-    // from leaving kb_path out (keep it).
-    mutationFn: () => api.updateProject(project.slug, { name, kb_path: kbPath || null }),
+    // from leaving kb_path out (keep it). `clear` saves that at once.
+    mutationFn: (clear: boolean) =>
+      api.updateProject(project.slug, clear ? { kb_path: null } : { name, kb_path: kbPath || null }),
     onSuccess: refresh,
   });
 
@@ -68,7 +75,7 @@ function EditForm({ project }: { project: Project }) {
       className="panel row-form"
       onSubmit={(event) => {
         event.preventDefault();
-        save.mutate();
+        save.mutate(false);
       }}
     >
       <label>
@@ -82,7 +89,11 @@ function EditForm({ project }: { project: Project }) {
       <button type="submit" disabled={save.isPending}>
         Save
       </button>
-      <button type="button" disabled={!kbPath} onClick={() => setKbPath("")}>
+      <button
+        type="button"
+        disabled={!project.kb_path || save.isPending}
+        onClick={() => save.mutate(true)}
+      >
         Clear KB path
       </button>
       {save.error && (
@@ -188,6 +199,7 @@ function RecentSessions({ slug }: { slug: string }) {
 function Lifecycle({ project, archived }: { project: Project; archived: boolean }) {
   const refresh = useRefreshProjects();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [typed, setTyped] = useState("");
   const toggle = useMutation({
     mutationFn: () =>
@@ -197,8 +209,12 @@ function Lifecycle({ project, archived }: { project: Project; archived: boolean 
   const remove = useMutation({
     mutationFn: () => api.deleteProject(project.slug),
     onSuccess: async () => {
-      await refresh();
+      // Leave the page and drop the deleted project's queries before the
+      // refresh: otherwise they refetch first and answer 404.
       await navigate("/projects");
+      queryClient.removeQueries({ queryKey: projectKey(project.slug) });
+      queryClient.removeQueries({ queryKey: projectSessionsKey(project.slug) });
+      await refresh();
     },
   });
   const error = toggle.error ?? remove.error;

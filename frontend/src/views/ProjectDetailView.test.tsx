@@ -36,27 +36,32 @@ test("shows the project's recent sessions, from the filtered list", async () => 
   expect(fetchMock).toHaveBeenCalledWith("/api/sessions?project=demo", expect.anything());
 });
 
-test("edits the name and clears the KB path with null", async () => {
+test("edits the name, and Clear KB path saves null at once", async () => {
   let current = project({ kb_path: "notes/demo" });
   const fetchMock = routeFetch({
     "GET /api/projects/demo": () => json(200, current),
     "GET /api/sessions?project=demo": () => json(200, []),
     "PATCH /api/projects/demo": (init) => {
-      const body = JSON.parse(String(init?.body)) as {
-        name: string;
-        kb_path: string | null;
-      };
-      current = { ...current, name: body.name, kb_path: body.kb_path };
+      const body = JSON.parse(String(init?.body)) as { name?: string; kb_path?: string | null };
+      current = { ...current, ...body };
       return json(200, current);
     },
   });
   renderWithProviders("/projects/demo");
   const kb = await screen.findByLabelText("KB path");
   expect(kb).toHaveValue("notes/demo");
+
+  // No Save needed: the button's label says it clears the path.
   await userEvent.click(screen.getByRole("button", { name: "Clear KB path" }));
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects/demo",
+    expect.objectContaining({ method: "PATCH", body: JSON.stringify({ kb_path: null }) }),
+  );
+  await vi.waitFor(() => expect(screen.getByLabelText("KB path")).toHaveValue(""));
+  expect(screen.getByRole("button", { name: "Clear KB path" })).toBeDisabled();
+
   await userEvent.type(screen.getByLabelText("Name"), " 2");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
   expect(await screen.findByDisplayValue("Demo 2")).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/projects/demo",
@@ -65,7 +70,6 @@ test("edits the name and clears the KB path with null", async () => {
       body: JSON.stringify({ name: "Demo 2", kb_path: null }),
     }),
   );
-  expect(screen.getByLabelText("KB path")).toHaveValue("");
 });
 
 test("archives a project, then offers to unarchive it", async () => {
