@@ -58,3 +58,18 @@ def test_digest_ignores_key_order_and_whitespace() -> None:
     assert audit.digest({"a": 1, "b": [1, 2]}) == audit.digest({"b": [1, 2], "a": 1})
     assert audit.digest({"a": 1}) != audit.digest({"a": 2})
     assert audit.digest(None) is None
+
+
+def test_re_enrolling_audits_the_revoked_machine(user_client: TestClient) -> None:
+    enroll_machine(user_client)
+    old_id = user_client.get("/api/machines").json()[0]["machine_id"]
+    enroll_machine(user_client)
+    new_id = next(
+        m["machine_id"] for m in user_client.get("/api/machines").json() if m["revoked_at"] is None
+    )
+
+    actions = _actions(user_client)
+    assert ("machine.revoke", "machine", new_id, "ok") in actions
+    rows = user_client.get("/api/audit").json()
+    revoke = next(r for r in rows if r["action"] == "machine.revoke")
+    assert revoke["target"] == old_id

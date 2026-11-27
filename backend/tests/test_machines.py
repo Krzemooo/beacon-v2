@@ -1,9 +1,13 @@
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
 
+from beacon import machines
+from beacon.api.machines import SAFE_URL
 from beacon.config import Settings
 from beacon.main import create_app
 from beacon.models import Enrollment
@@ -141,3 +145,54 @@ def test_install_script_and_reporter_files(client: TestClient) -> None:
 @pytest.mark.parametrize("name", ["ruff.toml", "..%2Fbackend%2Fpyproject.toml", "nope.py"])
 def test_only_the_reporter_files_are_served(client: TestClient, name: str) -> None:
     assert client.get(f"/reporter/{name}").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "url", ["http://[::1]:8000", "https://[2001:db8::1]", "http://[::ffff:10.0.0.1]:80/panel"]
+)
+def test_a_bracketed_ipv6_host_is_a_safe_url(settings: Settings, url: str) -> None:
+    configured = settings.model_copy(update={"public_url": url})
+    with TestClient(create_app(configured)) as client:
+        client.post("/api/auth/login", json={"password": "correct horse battery staple"})
+        command = client.post("/api/enrollments").json()["command"]
+    assert command.startswith(f"curl -fsSL {url}/install.sh |")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://host.example\n",
+        "http://host.example/x\nrm -rf ~",
+        "http://host.example/ x",
+        "http://host.example/'x'",
+        'http://host.example/"x"',
+        "http://host.example/$HOME",
+        "http://host.example/`id`",
+        "http://host.example/;id",
+        "http://[::1;id]:8000",
+        "http://[::1]x",
+    ],
+)
+def test_url_with_shell_metacharacters_is_refused(url: str) -> None:
+    assert SAFE_URL.fullmatch(url) is None
+
+
+def test_a_lost_enrollment_race_is_a_409_and_keeps_the_token(
+    user_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = user_client.post("/api/enrollments").json()["token"]
+    real = machines.redeem_enrollment
+
+    async def lose_the_race(*args: Any, **kwargs: Any) -> Any:
+        await real(*args, **kwargs)
+        # What Postgres raises when a concurrent redemption took the name.
+        raise IntegrityError("INSERT INTO machines", {}, Exception("uq_machines_live_name"))
+
+    monkeypatch.setattr(machines, "redeem_enrollment", lose_the_race)
+    body = {"token": token, "machine": "mac-mini"}
+    assert user_client.post("/enroll", json=body).status_code == 409
+
+    # Rolled back: the token was not consumed, and no machine was created.
+    monkeypatch.setattr(machines, "redeem_enrollment", real)
+    assert user_client.get("/api/machines").json() == []
+    assert user_client.post("/enroll", json=body).status_code == 200
