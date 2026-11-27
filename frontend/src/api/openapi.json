@@ -446,6 +446,7 @@
           "tool_name": {
             "anyOf": [
               {
+                "maxLength": 200,
                 "type": "string"
               },
               {

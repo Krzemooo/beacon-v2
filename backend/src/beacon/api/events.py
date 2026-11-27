@@ -68,7 +68,7 @@ class IngestEvent(BaseModel):
     cwd: str | None = Field(default=None, max_length=4096)
     hook_event_name: str | None = Field(default=None, max_length=64)
     # Sent only with PermissionRequest; used in Phase 2 to match a tool grant.
-    tool_name: str | None = None
+    tool_name: str | None = Field(default=None, max_length=200)
     status: SessionStatus
     message: Message = None
     permission_mode: str | None = Field(default=None, max_length=64)

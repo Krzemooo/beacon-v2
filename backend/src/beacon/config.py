@@ -12,6 +12,8 @@ from pathlib import Path
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from beacon.limits import DEFAULT_MAX_BODY_BYTES
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="BEACON_", env_file=".env", extra="ignore")
@@ -49,6 +51,11 @@ class Settings(BaseSettings):
     # Changing it logs everyone out.
     secret_key: SecretStr | None = None
     login_max_age_days: int = 30
+
+    # --- request limits -----------------------------------------------------
+    # Largest accepted request body. See beacon.limits for how the default
+    # was chosen; raise it only if legitimate requests are rejected with 413.
+    max_body_bytes: int = Field(default=DEFAULT_MAX_BODY_BYTES, gt=0)
 
     # --- enrollment ---------------------------------------------------------
     # The address machines use to reach Beacon, baked into the install
