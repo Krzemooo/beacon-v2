@@ -18,7 +18,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"]
     database: Literal["ok", "unreachable"]
     version: str
-    # When a worker last finished its heartbeat job; None if never (or the
+    # When a worker last showed a sign of life; None if never (or the
     # database is unreachable). Informational only: a stopped worker does
     # not make the app unhealthy, so Docker never restarts the app for it.
     worker_seen_at: datetime | None
@@ -51,7 +51,7 @@ async def _worker_seen_at(request: Request) -> datetime | None:
         async with asyncio.timeout(request.app.state.settings.db_health_timeout_seconds):
             async with request.app.state.engine.connect() as conn:
                 seen: datetime | None = await conn.scalar(
-                    text("SELECT max(finished_at) FROM jobs WHERE kind = 'heartbeat'")
+                    text("SELECT seen_at FROM worker_heartbeat")
                 )
                 return seen
     except Exception:

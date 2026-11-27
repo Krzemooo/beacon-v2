@@ -2,6 +2,7 @@
 
     beacon-worker                     run the worker (the compose service)
     beacon-worker enqueue KIND [JSON] add a job, e.g. `enqueue sleep '{"seconds": 5}'`
+        [--timeout SECONDS]           ... with its own limit per attempt
     beacon-worker healthcheck         exit 0 if the worker loop ran recently
 
 The worker is the same image and code as the app, started with a different
@@ -19,7 +20,9 @@ import signal
 import sys
 import time
 import traceback
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
+from typing import Any
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -29,14 +32,44 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from beacon import plugins
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
-from beacon.worker import jobs
-from beacon.worker.registry import handlers, schedule
+from beacon.worker import jobs, presence
+from beacon.worker.registry import Handler, handlers, schedule, timeouts
 
 log = logging.getLogger("beacon.worker")
+
+# The longest gap between two signs of life while a job runs. It has to stay
+# well under the 60 s that `healthcheck` accepts.
+MAX_KEEP_ALIVE_SECONDS = 15.0
+# How often at most the loop writes `worker_seen_at` to the database.
+SEEN_EVERY_SECONDS = 10.0
 
 
 class SchemaNotAtHead(Exception):
     pass
+
+
+class JobTimedOut(Exception):
+    pass
+
+
+async def call_with_timeout(
+    fn: Handler, db: AsyncSession, payload: dict[str, Any], seconds: float
+) -> None:
+    """Run a handler, cancelling it after ``seconds``.
+
+    Cancellation arrives at the handler's current ``await``, so it cannot
+    interrupt code that never awaits (``time.sleep``, a long calculation).
+    """
+    try:
+        async with asyncio.timeout(seconds) as deadline:
+            await fn(db, payload)
+    except TimeoutError:
+        if not deadline.expired():
+            raise  # the handler's own TimeoutError, not our limit
+        raise JobTimedOut(f"job exceeded its timeout of {seconds:g} s") from None
+    # A handler that catches the cancellation and returns is still too late.
+    if deadline.expired():
+        raise JobTimedOut(f"job exceeded its timeout of {seconds:g} s")
 
 
 async def check_schema(db: AsyncSession, settings: Settings) -> None:
@@ -60,6 +93,8 @@ class Worker:
         # Last slot scheduled per periodic job, so the INSERT runs once per
         # slot rather than on every loop.
         self._scheduled: dict[str, int] = {}
+        # time.monotonic() of the last `worker_seen_at` write.
+        self._seen_at = float("-inf")
 
     async def schedule_due(self, now: float | None = None) -> None:
         """Enqueue each periodic job once per time slot.
@@ -68,20 +103,27 @@ class Worker:
         table, so two workers enqueueing the same slot add one row.
         """
         now = time.time() if now is None else now
+        added: dict[str, int] = {}
         async with self.sessions() as db:
             for item in schedule.values():
                 slot = int(now // item.every_seconds)
                 if self._scheduled.get(item.name) == slot:
                     continue
                 await jobs.enqueue(db, item.name, dedupe_key=f"periodic:{item.name}:{slot}")
-                self._scheduled[item.name] = slot
+                added[item.name] = slot
             await db.commit()
+        # Remembered only after the commit: if it fails, the rows do not exist
+        # and the next loop has to try these slots again.
+        self._scheduled.update(added)
 
     async def run_once(self) -> bool:
         """Claim and run one job. False when nothing was due."""
         async with self.sessions() as db:
+            exhausted = await jobs.fail_exhausted(db)
             job = await jobs.claim(db, self.settings.job_lease_seconds)
             await db.commit()
+        for job_id, kind in exhausted:
+            log.error("job %s (%s) failed: %s", job_id, kind, jobs.LEASE_EXPIRED_ERROR)
         if job is None:
             return False
 
@@ -92,18 +134,80 @@ class Worker:
                 await db.commit()
             return True
 
+        # The job's own limit, else its kind's, else the setting.
+        timeout = job.timeout_seconds or timeouts.get(job.kind) or self.settings.job_timeout_seconds
         try:
             # The handler's writes and "finished" commit together.
-            async with self.sessions() as db:
-                await fn(db, job.payload)
-                await jobs.finish(db, job.id)
-                await db.commit()
+            async with self._keeping_alive(job), self.sessions() as db:
+                await call_with_timeout(fn, db, job.payload, timeout)
+                if await jobs.finish(db, job):
+                    await db.commit()
+                else:
+                    # Leaving the session without a commit rolls everything back.
+                    log.warning(
+                        "job %s (%s) is no longer leased to this worker; its changes are discarded",
+                        job.id,
+                        job.kind,
+                    )
         except Exception:
             log.exception("job %s (%s) failed, attempt %s", job.id, job.kind, job.attempts)
             async with self.sessions() as db:
                 await jobs.fail(db, job, traceback.format_exc(limit=5))
                 await db.commit()
         return True
+
+    # A handler runs inside the loop, so the loop cannot report or renew
+    # anything until it returns. This context manager starts a second asyncio
+    # task that does both while the body of the `async with` runs. The two
+    # tasks share one thread: the second one gets to run whenever the handler
+    # is waiting at an `await`. A handler that blocks (time.sleep, heavy CPU
+    # work) stops it too, and the healthcheck then fails, as it should.
+    @contextlib.asynccontextmanager
+    async def _keeping_alive(self, job: jobs.ClaimedJob) -> AsyncGenerator[None]:
+        done = asyncio.Event()
+        task = asyncio.create_task(self._keep_alive(job, done))
+        try:
+            yield
+        finally:
+            # Ask the task to end rather than cancel it, so a renewal in
+            # flight is not cut off halfway through its transaction.
+            done.set()
+            await task
+
+    async def _keep_alive(self, job: jobs.ClaimedJob, done: asyncio.Event) -> None:
+        lease = self.settings.job_lease_seconds
+        # A third of the lease: one failed renewal still leaves time for another.
+        interval = min(lease / 3, MAX_KEEP_ALIVE_SECONDS)
+        while True:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(done.wait(), timeout=interval)
+            if done.is_set():
+                return
+            await self.beat()
+            try:
+                async with self.sessions() as db:
+                    renewed = await jobs.renew(db, job, lease)
+                    await db.commit()
+            except Exception:
+                log.warning("cannot renew the lease of job %s", job.id, exc_info=True)
+                continue
+            if not renewed and not done.is_set():
+                log.warning("job %s (%s) is no longer leased to this worker", job.id, job.kind)
+
+    async def beat(self) -> None:
+        """Show that the worker is alive: the file for Docker's healthcheck on
+        every call, the database row for the app every few seconds."""
+        self.touch_heartbeat()
+        if time.monotonic() - self._seen_at < SEEN_EVERY_SECONDS:
+            return
+        try:
+            async with self.sessions() as db:
+                await presence.record_seen(db)
+                await db.commit()
+        except Exception:
+            log.warning("cannot record the worker heartbeat", exc_info=True)
+            return
+        self._seen_at = time.monotonic()
 
     def touch_heartbeat(self) -> None:
         try:
@@ -114,7 +218,7 @@ class Worker:
     async def run(self) -> None:
         log.info("worker started; job kinds: %s", ", ".join(sorted(handlers)))
         while not self.stopping.is_set():
-            self.touch_heartbeat()
+            await self.beat()
             try:
                 await self.schedule_due()
                 worked = await self.run_once()
@@ -152,15 +256,23 @@ async def _run(settings: Settings) -> int:
         await engine.dispose()
 
 
-async def _enqueue(settings: Settings, kind: str, payload: str | None) -> int:
+async def _enqueue(
+    settings: Settings, kind: str, payload: str | None, timeout_seconds: float | None = None
+) -> int:
     data = json.loads(payload) if payload else {}
     if not isinstance(data, dict):
         print("payload must be a JSON object", file=sys.stderr)
         return 2
+    if timeout_seconds is not None:
+        try:
+            jobs.check_timeout(timeout_seconds)
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
     engine = create_engine(settings.database_url)
     try:
         async with create_session_factory(engine)() as db:
-            job_id = await jobs.enqueue(db, kind, data)
+            job_id = await jobs.enqueue(db, kind, data, timeout_seconds=timeout_seconds)
             await db.commit()
     finally:
         await engine.dispose()
@@ -182,6 +294,7 @@ def main(argv: list[str] | None = None) -> None:
     enqueue = sub.add_parser("enqueue", help="add a job")
     enqueue.add_argument("kind")
     enqueue.add_argument("payload", nargs="?", help="JSON object")
+    enqueue.add_argument("--timeout", type=float, help="seconds one attempt may run")
     sub.add_parser("healthcheck", help="exit 0 if the worker loop ran in the last minute")
     args = parser.parse_args(argv)
 
@@ -189,7 +302,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=settings.log_level, format="%(levelname)s %(name)s: %(message)s")
     plugins.load()
     if args.command == "enqueue":
-        sys.exit(asyncio.run(_enqueue(settings, args.kind, args.payload)))
+        sys.exit(asyncio.run(_enqueue(settings, args.kind, args.payload, args.timeout)))
     if args.command == "healthcheck":
         sys.exit(healthcheck(settings))
     sys.exit(asyncio.run(_run(settings)))

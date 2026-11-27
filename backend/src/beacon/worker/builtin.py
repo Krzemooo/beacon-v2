@@ -1,4 +1,4 @@
-"""Jobs every deployment has: the heartbeat, housekeeping, and test jobs."""
+"""Jobs every deployment has: housekeeping and test jobs."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -15,13 +15,6 @@ from beacon.worker.registry import handler, periodic
 DAY = 24 * 3600
 # Finished and failed jobs are kept this long for debugging, then removed.
 JOB_RETENTION = timedelta(days=7)
-
-
-@periodic("heartbeat", every=30)
-async def heartbeat(db: AsyncSession, payload: dict[str, Any]) -> None:
-    """Does nothing: a finished heartbeat job *is* the signal. /api/health
-    reports the newest one as ``worker_seen_at``, so the app can tell
-    whether a worker is running without talking to it."""
 
 
 @periodic("prune_jobs", every=DAY)
