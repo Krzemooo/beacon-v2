@@ -346,7 +346,6 @@
           "git_remote": {
             "anyOf": [
               {
-                "maxLength": 500,
                 "type": "string"
               },
               {

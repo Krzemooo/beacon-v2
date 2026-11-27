@@ -1,13 +1,16 @@
 """Projects, their repositories, and how sessions are mapped to them."""
 
+import asyncio
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
+from beacon.db import create_engine
 from beacon.models import Project
 from tests.conftest import post_event
 
@@ -185,3 +188,25 @@ def test_a_failing_listener_rolls_the_create_back(
 
     assert listener_calls == ["fine", "boom"]
     assert [p["slug"] for p in user_client.get("/api/projects").json()] == ["fine"]
+
+
+def test_re_adding_a_repo_repairs_an_unassigned_session(
+    user_client: TestClient, settings: Any
+) -> None:
+    post_event(user_client, git_remote=TOKEN_URL)
+    project = _create(user_client)
+    user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+
+    # A session left unassigned (e.g. by a race between ingest and add_repo).
+    async def unassign() -> None:
+        engine = create_engine(settings.database_url)
+        async with engine.begin() as conn:
+            await conn.execute(text("UPDATE sessions SET project_id = NULL"))
+        await engine.dispose()
+
+    asyncio.run(unassign())
+    assert _session(user_client)["project_id"] is None
+
+    again = user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+    assert again.status_code in (200, 201)
+    assert _session(user_client)["project_id"] == project["project_id"]

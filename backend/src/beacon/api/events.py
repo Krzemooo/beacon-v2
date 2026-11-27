@@ -18,20 +18,20 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import machines, projects
+from beacon import machines
 from beacon.api.deps import Db, SettingsDep, utcnow
 from beacon.api.sessions import announce
 from beacon.auth.principals import Principal, authenticate_ingest
 from beacon.config import Settings
-from beacon.domain.remotes import normalize_remote
+from beacon.domain.remotes import MAX_LENGTH, normalize_remote
 from beacon.domain.status import SessionStatus, status_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
-from beacon.models import AgentSession, Event, HookOutput
+from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
 
 log = logging.getLogger(__name__)
 router = APIRouter(tags=["ingest"])
@@ -54,6 +54,10 @@ class TmuxCapture(BaseModel):
 class TranscriptTurn(BaseModel):
     role: str = Field(max_length=32)
     text: str = Field(max_length=4000)
+
+
+def _drop_long_remote(url: str | None) -> str | None:
+    return url if url is not None and len(url) <= MAX_LENGTH else None
 
 
 class IngestEvent(BaseModel):
@@ -79,7 +83,9 @@ class IngestEvent(BaseModel):
     transcript: list[TranscriptTurn] | None = Field(default=None, max_length=40)
     # Git context (v2 reporters). The remote may carry credentials; only its
     # normalised form is ever stored.
-    git_remote: str | None = Field(default=None, max_length=500)
+    # An over-long remote cannot be truncated (a prefix could normalise into
+    # a different, valid repo), so it counts as "no remote".
+    git_remote: Annotated[str | None, AfterValidator(_drop_long_remote)] = None
     git_branch: str | None = Field(default=None, max_length=255)
     git_head: str | None = Field(default=None, max_length=40)
     # Claude Code's Stop input: true when this Stop follows a Stop hook that
@@ -130,7 +136,16 @@ async def ingest_event(
     received_at = utcnow()
     new_status = status_for(event.hook_event_name, event.status)
     git_remote = normalize_remote(event.git_remote)
-    project_id = await projects.project_for_remote(db, git_remote)
+    # Resolved inside the upsert statement (a scalar subquery), not in a
+    # separate one: a repo added or removed in between cannot leave the
+    # session in the wrong project.
+    project_id: Any = (
+        select(ProjectRepo.project_id)
+        .where(ProjectRepo.remote_url_normalized == git_remote)
+        .scalar_subquery()
+        if git_remote is not None
+        else None
+    )
 
     # 1. Create the session, or bring it up to date. The `where` makes an
     #    event that is *older* than what the session already shows (a late
@@ -167,17 +182,31 @@ async def ingest_event(
     for column in ("git_remote", "git_branch", "git_head"):
         set_[column] = func.coalesce(upsert.excluded[column], getattr(AgentSession, column))
     # The project follows the remote: re-resolved whenever a remote is sent.
-    set_["project_id"] = case(
-        (upsert.excluded.git_remote.is_(None), AgentSession.project_id),
-        else_=upsert.excluded.project_id,
-    )
-    await db.execute(
+    if git_remote is not None:
+        set_["project_id"] = project_id
+    else:
+        set_["project_id"] = AgentSession.project_id
+    claimed = await db.scalar(
         upsert.on_conflict_do_update(
             index_elements=[AgentSession.session_id],
             set_=set_,
-            where=AgentSession.last_event_at <= upsert.excluded.last_event_at,
-        )
+            # Not an older event, and only the machine that owns the session:
+            # the owner check above is a separate statement, so two machines
+            # posting the first event of one session can race past it.
+            where=and_(
+                AgentSession.last_event_at <= upsert.excluded.last_event_at,
+                AgentSession.machine == upsert.excluded.machine,
+            ),
+        ).returning(AgentSession.session_id)
     )
+    if claimed is None:
+        # Nothing written: either a stale event (fine, it is still stored
+        # below) or another machine owns the session.
+        owner = await db.scalar(
+            select(AgentSession.machine).where(AgentSession.session_id == event.session_id)
+        )
+        if owner != event.machine:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "session belongs to another machine")
 
     # 2. Store the event, unless this event_id was stored before (a retried
     #    POST). RETURNING gives back the id only if a row was really inserted.
@@ -207,10 +236,20 @@ async def ingest_event(
         # replay whatever the first POST was answered: a retry must never
         # run the contributors again (a directive would be claimed twice).
         await db.rollback()
-        stored = await db.scalar(
-            select(HookOutput.body).where(HookOutput.event_id == event.event_id)
-        )
-        return _answer(stored)
+        # Only the same session on the same machine may replay: an event_id
+        # reused by someone else must not leak the stored answer.
+        stored_event = (
+            await db.execute(
+                select(Event.session_id, Event.machine, HookOutput.body)
+                .outerjoin(HookOutput, HookOutput.event_id == Event.event_id)
+                .where(Event.event_id == event.event_id)
+            )
+        ).one()
+        if (stored_event.session_id, stored_event.machine) != (event.session_id, event.machine):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "event_id already used by another session"
+            )
+        return _answer(stored_event.body)
     if principal.machine_id is not None:
         await machines.touch(db, principal.machine_id, received_at)
 
