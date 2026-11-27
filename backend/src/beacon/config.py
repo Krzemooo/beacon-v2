@@ -89,6 +89,13 @@ class Settings(BaseSettings):
     # How long stored hook answers are kept for replaying retried POSTs.
     hook_outputs_retention_days: int = Field(default=7, ge=1)
 
+    # --- MCP ------------------------------------------------------------------
+    # Serve Beacon's MCP tools at /mcp. On by default, unlike the hook
+    # switches above: every call still needs an enrolled machine's token (or
+    # one of that machine's sessions), so a deployment with no machines
+    # exposes nothing. Set to false to make /mcp a plain 404.
+    mcp_enabled: bool = True
+
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = 2.0

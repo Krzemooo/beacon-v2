@@ -10,12 +10,14 @@ from starlette.types import Scope
 # Paths that belong to the backend. A request under one of these must never
 # fall back to index.html: an unknown API route has to be a real 404, not a
 # 200 with a page of HTML (Beacon v1 shipped exactly that bug for /install.sh).
-API_PREFIXES = ("api/", "reporter/")
-# Single backend routes outside /api (kept at the root for v1 reporters and a
-# short install command). Matched exactly, so "/machines" stays a panel route.
+API_PREFIXES = ("api/", "reporter/", "mcp/")
+# Single backend routes outside /api (kept at the root for v1 reporters, a
+# short install command, and the MCP endpoint). Matched exactly, so
+# "/machines" stays a panel route. "mcp" is here for when MCP is turned off:
+# the route is then not registered at all and /mcp must still be a 404.
 # The bare "api" and "reporter" are here because Starlette strips the leading
 # slash, so "/api" arrives as "api", which API_PREFIXES (with "/") misses.
-API_PATHS = frozenset({"events", "enroll", "machine", "install.sh", "api", "reporter"})
+API_PATHS = frozenset({"events", "enroll", "machine", "install.sh", "api", "reporter", "mcp"})
 
 
 class SpaStaticFiles(StaticFiles):
@@ -29,9 +31,14 @@ class SpaStaticFiles(StaticFiles):
         super().__init__(directory=directory, html=True)
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        if path in API_PATHS or path.startswith(API_PREFIXES):
+            # A backend path that no route matched: 404 for every method.
+            # Checked first because StaticFiles would answer a POST with 405,
+            # and an MCP client posting to a disabled /mcp should see 404.
+            raise HTTPException(status_code=404)
         try:
             return await super().get_response(path, scope)
         except HTTPException as exc:
-            if exc.status_code != 404 or path in API_PATHS or path.startswith(API_PREFIXES):
+            if exc.status_code != 404:
                 raise
             return await super().get_response("index.html", scope)
