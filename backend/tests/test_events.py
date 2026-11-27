@@ -1,9 +1,15 @@
+import asyncio
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
+from beacon.api import events
 from beacon.config import Settings
+from beacon.db import create_engine
 from beacon.main import create_app
 from tests.conftest import auth_for, make_event, post_event
 
@@ -115,3 +121,100 @@ def test_ingest_publishes_the_session_to_open_panels(user_client: TestClient) ->
     assert message["type"] == "session"
     assert message["session"]["status"] == "waiting"
     assert message["session"]["alerting"] is True
+
+
+def _run_sql(settings: Settings, statement: str) -> None:
+    """Run SQL on its own connection and commit: a write by "someone else"
+    in the middle of a request. A thread, because the request's event loop
+    is already running and ``asyncio.run`` cannot nest."""
+
+    async def go() -> None:
+        engine = create_engine(settings.database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(statement))
+        finally:
+            await engine.dispose()
+
+    thread = threading.Thread(target=lambda: asyncio.run(go()))
+    thread.start()
+    thread.join()
+
+
+def _once_before_upsert(monkeypatch: pytest.MonkeyPatch, action: Callable[[], None]) -> None:
+    """Run ``action`` once, after the owner check and before the upsert
+    (normalize_remote is called between them)."""
+    real = events.normalize_remote
+    calls: list[None] = []
+
+    def wrapper(url: str | None) -> str | None:
+        if not calls:
+            calls.append(None)
+            action()
+        return real(url)
+
+    monkeypatch.setattr(events, "normalize_remote", wrapper)
+
+
+def test_two_machines_racing_for_a_new_session_cannot_overwrite_each_other(
+    user_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Machine "other" wins the race: its row appears after our owner check.
+    # Its last_event_at is old, so only the machine condition can stop us.
+    _once_before_upsert(
+        monkeypatch,
+        lambda: _run_sql(
+            settings,
+            "INSERT INTO sessions (session_id, machine, tool, status, last_message, "
+            "first_seen_at, last_event_at, last_event_received_at) VALUES "
+            "('session-1', 'other', 'claude-code', 'idle', 'theirs', now(), "
+            "'2000-01-01', now())",
+        ),
+    )
+    event = make_event(message="mine")
+    response = user_client.post("/events", json=event, headers=auth_for(event))
+    assert response.status_code == 403
+
+    session = _session(user_client)
+    assert (session["machine"], session["status"], session["last_message"]) == (
+        "other",
+        "idle",
+        "theirs",
+    )
+    assert session["recent_events"] == []  # nothing of ours was stored
+
+
+def test_an_event_id_cannot_replay_another_sessions_answer(user_client: TestClient) -> None:
+    first = make_event(session_id="session-a")
+    assert user_client.post("/events", json=first, headers=auth_for(first)).status_code == 204
+
+    clash = make_event(session_id="session-b", event_id=first["event_id"])
+    response = user_client.post("/events", json=clash, headers=auth_for(clash))
+    assert response.status_code == 409
+    assert user_client.get("/api/sessions/session-b").status_code == 404
+
+    other_machine = make_event(machine="other", event_id=first["event_id"], session_id="session-a")
+    response = user_client.post("/events", json=other_machine, headers=auth_for(other_machine))
+    assert response.status_code in (403, 409)
+
+
+def test_a_project_added_during_ingest_is_still_applied(
+    user_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = user_client.post("/api/projects", json={"slug": "demo", "name": "Demo"}).json()
+    _once_before_upsert(
+        monkeypatch,
+        lambda: _run_sql(
+            settings,
+            "INSERT INTO project_repos (remote_url_normalized, project_id, added_at) "
+            f"VALUES ('github.com/ex/demo', '{project['project_id']}', now())",
+        ),
+    )
+    post_event(user_client, git_remote="https://github.com/ex/demo.git")
+    assert _session(user_client)["project_id"] == project["project_id"]
+
+
+def test_an_overlong_git_remote_is_ignored_not_rejected(user_client: TestClient) -> None:
+    # Truncating could turn it into a different, valid-looking repository.
+    post_event(user_client, git_remote="https://github.com/ex/" + "a" * 600)
+    assert _session(user_client)["git_remote"] is None

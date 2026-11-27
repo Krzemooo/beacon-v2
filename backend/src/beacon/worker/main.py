@@ -191,8 +191,13 @@ class Worker:
             except Exception:
                 log.warning("cannot renew the lease of job %s", job.id, exc_info=True)
                 continue
-            if not renewed and not done.is_set():
-                log.warning("job %s (%s) is no longer leased to this worker", job.id, job.kind)
+            if not renewed:
+                # Stop renewing: it can never succeed again. This also happens
+                # on a normal finish (a renewal that waited for finish()'s row
+                # lock sees the job done), so it is not a warning here; the
+                # worker warns when its own finish() finds the lease lost.
+                log.info("job %s (%s): lease renewal stopped", job.id, job.kind)
+                return
 
     async def beat(self) -> None:
         """Show that the worker is alive: the file for Docker's healthcheck on

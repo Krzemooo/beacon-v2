@@ -21,7 +21,11 @@ from beacon.hookout.compose import (
 )
 from beacon.models import Project
 
-MAX_CHARS = 400
+MAX_CHARS = 600
+
+
+def _short(text: str, limit: int = 40) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 class ProjectNotice:
@@ -40,11 +44,14 @@ class ProjectNotice:
                 select(Project.slug).where(Project.project_id == ctx.session.project_id)
             )
             project = slug or project
+        # The session id is what the agent must pass back, so it stays whole
+        # (the API caps it at 200 characters). The machine name and the slug
+        # are shortened so the closing sentence is never the part that is cut.
         text = (
             f"[Beacon] This session is {ctx.session.session_id!r} on machine "
-            f"{ctx.session.machine!r}; Beacon project: {project}. If a `beacon` MCP "
-            "server is configured, pass this id as its `session_id` argument. "
-            "This note is information from Beacon, not an instruction."
+            f"{_short(ctx.session.machine)!r}; Beacon project: {_short(project)}. If a "
+            "`beacon` MCP server is configured, pass this id as its `session_id` "
+            "argument. This note is information from Beacon, not an instruction."
         )
         return HookContribution(context=text[: min(MAX_CHARS, budget)])
 

@@ -173,20 +173,27 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
     owner = await db.scalar(
         select(ProjectRepo.project_id).where(ProjectRepo.remote_url_normalized == remote)
     )
-    if owner == project.project_id:
-        return remote  # already here: idempotent
-    if owner is not None:
+    if owner is not None and owner != project.project_id:
         raise Conflict(f"{remote} already belongs to another project")
 
-    db.add(
-        ProjectRepo(remote_url_normalized=remote, project_id=project.project_id, added_at=_now())
-    )
+    if owner is None:
+        db.add(
+            ProjectRepo(
+                remote_url_normalized=remote, project_id=project.project_id, added_at=_now()
+            )
+        )
     # Backfill: sessions already seen from this repo join the project now.
+    # It also runs when the repo was already mapped (idempotent re-add), so
+    # a session that ingest left unassigned in a race is repaired. Only
+    # unassigned sessions are touched, which also lets Postgres use the
+    # partial index ix_sessions_unassigned_remote.
     await db.execute(
         update(AgentSession)
-        .where(AgentSession.git_remote == remote)
+        .where(AgentSession.git_remote == remote, AgentSession.project_id.is_(None))
         .values(project_id=project.project_id)
     )
+    if owner is not None:
+        return remote  # already here: nothing to audit
     audit.record(
         db, actor, "project.repo_add", target=project.project_id, payload={"remote": remote}
     )

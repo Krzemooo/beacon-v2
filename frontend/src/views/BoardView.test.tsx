@@ -50,7 +50,12 @@ test("ack silences an alerting session", async () => {
   const row = (await screen.findByText("waiting")).closest("tr")!;
   await userEvent.click(within(row).getByRole("button", { name: "Ack" }));
 
-  expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/ack", expect.anything());
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/sessions/s1/ack",
+    expect.objectContaining({
+      body: JSON.stringify({ seen_event_received_at: alerting.last_event_received_at }),
+    }),
+  );
   expect(within(row).queryByRole("button", { name: "Ack" })).not.toBeInTheDocument();
 });
 

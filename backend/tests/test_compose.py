@@ -132,7 +132,7 @@ def test_budget_is_per_tool_and_shrinks(client: TestClient, settings: Settings) 
     second = Fake("second", slot=20, returns=_text("b" * 5000))
     result, _ = run(settings, [big, second], tool="codex")
     assert big.budgets == [8000]
-    assert second.budgets == [8000 - 5000]
+    assert second.budgets == [8000 - 5000 - 2]  # minus the "\n\n" separator
     assert result is not None and len(result.context or "") == 8000  # hard-truncated
 
 

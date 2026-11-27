@@ -53,12 +53,12 @@ def new_id() -> str:
 
 async def redeem_enrollment(
     db: AsyncSession, token: str, name: str, hostname: str | None, now: datetime
-) -> tuple[Machine, str] | None:
+) -> tuple[Machine, str, list[str]] | None:
     """Use up an enrollment token and create the machine it was for.
 
-    Returns the new machine and its token (the only time the token exists in
-    clear), or None if the token is unknown, used or expired. The caller
-    commits.
+    Returns the new machine, its token (the only time the token exists in
+    clear) and the ids of the live machines of the same name it retired, or
+    None if the token is unknown, used or expired. The caller commits.
     """
     # One atomic UPDATE claims the token: two simultaneous redemptions of the
     # same token cannot both succeed, because only one of them finds the row
@@ -78,10 +78,13 @@ async def redeem_enrollment(
 
     # Re-installing a machine reuses its name: retire the old credential
     # rather than refusing, so "run the install command again" always works.
-    await db.execute(
-        update(Machine)
-        .where(Machine.name == name, Machine.revoked_at.is_(None))
-        .values(revoked_at=now)
+    retired = list(
+        await db.scalars(
+            update(Machine)
+            .where(Machine.name == name, Machine.revoked_at.is_(None))
+            .values(revoked_at=now)
+            .returning(Machine.machine_id)
+        )
     )
     token_clear = new_token(MACHINE_PREFIX)
     machine = Machine(
@@ -98,7 +101,7 @@ async def redeem_enrollment(
         .where(Enrollment.enrollment_id == enrollment_id)
         .values(machine_id=machine.machine_id)
     )
-    return machine, token_clear
+    return machine, token_clear, retired
 
 
 async def authenticate(db: AsyncSession, token: str) -> Machine | None:

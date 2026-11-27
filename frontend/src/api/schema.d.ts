@@ -379,7 +379,8 @@ export interface paths {
         put?: never;
         /**
          * Acknowledge
-         * @description Silence this session's alert until its next event. Idempotent.
+         * @description Silence this session's alert until an event newer than the one the
+         *     user saw. Idempotent.
          */
         post: operations["acknowledge_api_sessions__session_id__ack_post"];
         delete?: never;
@@ -409,6 +410,14 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AckRequest */
+        AckRequest: {
+            /**
+             * Seen Event Received At
+             * Format: date-time
+             */
+            seen_event_received_at: string;
+        };
         /** AuditRow */
         AuditRow: {
             /** Action */
@@ -1457,7 +1466,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AckRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

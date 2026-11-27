@@ -2,7 +2,7 @@ import asyncio
 
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
-from sqlalchemy import text
+from sqlalchemy import CheckConstraint, text
 from sqlalchemy.exc import DBAPIError
 
 import beacon.models  # noqa: F401  (registers the tables on Base.metadata)
@@ -85,3 +85,35 @@ def test_audit_is_append_only(database_url: str) -> None:
     errors = asyncio.run(_try_to_rewrite_audit(database_url))
     assert len(errors) == 2
     assert all("audit is append-only" in e for e in errors)
+
+
+async def _check_constraint_names(url: str) -> set[tuple[str, str]]:
+    engine = create_engine(url)
+    try:
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text(
+                    "SELECT conrelid::regclass::text, conname FROM pg_constraint "
+                    "WHERE contype = 'c' AND connamespace = current_schema()::regnamespace"
+                )
+            )
+            return {(row[0], row[1]) for row in result}
+    finally:
+        await engine.dispose()
+
+
+def test_check_constraint_names_match_models(database_url: str) -> None:
+    """Every named CHECK in the models exists in the database under that exact name.
+
+    Alembic autogenerate does not compare CHECK constraints, so a wrongly
+    prefixed name (a missing op.f() in a migration) would go unnoticed.
+    """
+    expected = {
+        (table.name, str(constraint.name))
+        for table in Base.metadata.tables.values()
+        for constraint in table.constraints
+        if isinstance(constraint, CheckConstraint) and constraint.name is not None
+    }
+    assert expected
+    actual = asyncio.run(_check_constraint_names(database_url))
+    assert expected <= actual, f"missing: {expected - actual}"

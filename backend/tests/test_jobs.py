@@ -493,3 +493,26 @@ def test_the_loop_stops_on_request(settings: Settings, tmp_path: Path) -> None:
         await asyncio.wait_for(task, timeout=3)
 
     run(settings, work)
+
+
+def test_the_keep_alive_stops_at_the_first_lost_lease(
+    settings: Settings, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    configured = settings.model_copy(
+        update={"worker_heartbeat_file": tmp_path / "hb", "job_lease_seconds": 0.3}
+    )
+
+    async def work(factory: async_sessionmaker[AsyncSession]) -> None:
+        await add(factory, "noop")
+        async with factory() as db:
+            job = await jobs.claim(db, 60)
+            assert job is not None
+            await jobs.finish(db, job)  # the lease is gone: renew() will say False
+            await db.commit()
+        # Without the early return this would loop (renewing every 0.1 s)
+        # until the timeout; the loop must end by itself instead.
+        await asyncio.wait_for(Worker(factory, configured)._keep_alive(job, asyncio.Event()), 3)
+
+    with caplog.at_level("WARNING"):
+        run(configured, work)
+    assert not [r for r in caplog.records if "no longer leased" in r.getMessage()]
