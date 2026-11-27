@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from beacon.config import Settings
@@ -43,3 +44,14 @@ def test_api_routes_still_win_over_the_panel(settings: Settings, tmp_path: Path)
 
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+@pytest.mark.parametrize("path", ["/api", "/reporter", "/api/", "/reporter/"])
+def test_the_bare_api_and_reporter_paths_are_real_404s(
+    settings: Settings, tmp_path: Path, path: str
+) -> None:
+    with _client(settings, tmp_path) as client:
+        response = client.get(path)
+
+    assert response.status_code == 404
+    assert "<title>" not in response.text
