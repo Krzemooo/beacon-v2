@@ -124,6 +124,53 @@ def test_unconfigured_login_is_503(settings: Settings) -> None:
         assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 503
 
 
+# What an unset variable looks like in practice: compose.yaml passes it as an
+# empty string. A key derived from empty values is one anybody can compute.
+@pytest.mark.parametrize("blank", ["", "   "])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        ("BEACON_PANEL_PASSWORD_HASH", "BEACON_SECRET_KEY"),
+        ("BEACON_PANEL_PASSWORD_HASH",),
+        ("BEACON_SECRET_KEY",),
+    ],
+)
+def test_blank_login_settings_keep_the_panel_closed(
+    database_url: str,
+    password_hash: str,
+    monkeypatch: pytest.MonkeyPatch,
+    missing: tuple[str, ...],
+    blank: str,
+) -> None:
+    values = {"BEACON_PANEL_PASSWORD_HASH": password_hash, "BEACON_SECRET_KEY": "a-real-key"}
+    values.update(dict.fromkeys(missing, blank))
+    for name, value in values.items():
+        monkeypatch.setenv(name, value)
+    settings = Settings(database_url=database_url)
+
+    # The cookie an attacker would make from the blank values.
+    key = cookies.signing_key(values["BEACON_SECRET_KEY"], values["BEACON_PANEL_PASSWORD_HASH"])
+    with TestClient(create_app(settings)) as client:
+        client.cookies.set(cookies.COOKIE_NAME, cookies.issue(key, int(time.time()) + 60))
+        assert client.get("/api/sessions").status_code == 503
+        assert client.get("/api/auth/me").json() == {"configured": False, "authenticated": False}
+        assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 503
+
+
+@pytest.mark.parametrize("name", ["ingest_secret", "panel_password_hash", "secret_key"])
+def test_a_blank_secret_is_unset_however_it_is_passed(name: str) -> None:
+    assert getattr(Settings.model_validate({name: "  "}), name) is None
+    assert getattr(Settings.model_validate({name: SecretStr("")}), name) is None
+
+
+def test_an_empty_variable_means_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BEACON_PUBLIC_URL", "")
+    monkeypatch.setenv("BEACON_STALE_AFTER_SECONDS", "")
+    settings = Settings()
+    assert settings.public_url is None
+    assert settings.stale_after_seconds == 900
+
+
 @pytest.mark.parametrize("days", [0, -1])
 def test_hook_output_retention_must_be_at_least_a_day(days: int) -> None:
     # 0 would make the daily prune delete every stored answer.

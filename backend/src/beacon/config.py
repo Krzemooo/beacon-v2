@@ -9,14 +9,21 @@ from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="BEACON_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="BEACON_",
+        env_file=".env",
+        extra="ignore",
+        # compose.yaml passes a variable you did not set as an empty string.
+        # Read that as "not set", so the default below applies.
+        env_ignore_empty=True,
+    )
 
     # SQLAlchemy URL. The "+asyncpg" part selects the async driver; Alembic
     # uses the same URL, so there is exactly one place to configure the DB.
@@ -99,6 +106,18 @@ class Settings(BaseSettings):
     # against an older schema. Unset: the repository's backend/alembic.ini
     # (development); /app/alembic.ini in the image.
     alembic_ini: Path = Path(__file__).resolve().parents[2] / "alembic.ini"
+
+    # Code that checks a secret asks "is it None?", so a blank one must become
+    # None: a key made from an empty string is one anybody can compute.
+    # `env_ignore_empty` does not cover blanks made of spaces, or values passed
+    # to Settings(...) directly. A "field validator" runs on each listed field
+    # after pydantic has converted it to its type.
+    @field_validator("ingest_secret", "panel_password_hash", "secret_key")
+    @classmethod
+    def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None or not value.get_secret_value().strip():
+            return None
+        return value
 
     @property
     def stale_after(self) -> timedelta:
