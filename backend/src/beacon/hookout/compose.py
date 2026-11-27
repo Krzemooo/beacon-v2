@@ -190,7 +190,8 @@ async def compose(
             or not contributor.enabled(ctx.settings)
         ):
             continue
-        remaining = budget - len("\n\n".join(sections))
+        # The sections are joined with "\n\n"; the separator takes budget too.
+        remaining = budget - len("\n\n".join(sections)) - (2 if sections else 0)
         if ctx.hook != "PermissionRequest" and remaining <= 0:
             break
         contribution = await _run_one(contributor, ctx, remaining)

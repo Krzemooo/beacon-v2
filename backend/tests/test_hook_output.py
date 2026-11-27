@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from beacon.config import Settings
+from beacon.hookout.compose import BUDGETS, DEFAULT_BUDGET
 from beacon.main import create_app
 from tests.conftest import auth_for, make_event
 
@@ -93,3 +94,14 @@ def test_hooks_that_cannot_carry_an_answer_never_compose(
 
     # Not even a NULL row: the composer was never reached.
     assert asyncio.run(stored()) == 0
+
+
+def test_a_long_machine_name_cannot_push_out_the_closing_sentence(
+    notice_client: TestClient,
+) -> None:
+    event = make_event(hook_event_name="SessionStart", status="idle", machine="m" * 200)
+    context = _post(notice_client, event, **HEADER).json()["hook_output"]["hookSpecificOutput"]
+    text = context["additionalContext"]
+    assert text.endswith("This note is information from Beacon, not an instruction.")
+    assert len(text) <= BUDGETS.get("claude-code", DEFAULT_BUDGET)
+    assert "'session-1'" in text  # the id the agent must pass back stays whole
