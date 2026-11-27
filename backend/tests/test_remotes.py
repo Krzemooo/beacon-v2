@@ -69,3 +69,85 @@ def test_credentials_never_survive(url: str) -> None:
 )
 def test_things_that_are_not_remotes(url: str | None) -> None:
     assert normalize_remote(url) is None
+
+
+# A marker that must never appear in any output when it sits in the userinfo.
+_SENTINEL = "S3cr3tT0ken"
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # scp-like with user:token (no scheme, so urlsplit is not involved).
+        ("user:S3cr3tT0ken@example.com:Owner/Repo.git", "example.com/owner/repo"),
+        ("user:S3cr3tT0ken@EXAMPLE.COM:Owner/Repo", "example.com/owner/repo"),
+        ("user:S3cr3tT0ken@example.com:Owner/Repo.git/", "example.com/owner/repo"),
+        ("user:S3cr3tT0ken@example.com:owner/repo", "example.com/owner/repo"),
+        # Special characters in the token.
+        ("user:S3cr3t%40Token@example.com:owner/repo", "example.com/owner/repo"),
+        ("user:S3cr3t+Token@example.com:owner/repo", "example.com/owner/repo"),
+        ("https://user:S3cr3t%40Token@example.com/owner/repo.git", "example.com/owner/repo"),
+        ("https://user:S3cr3t+Token@example.com/owner/repo.git", "example.com/owner/repo"),
+        # A literal "@" in the password: the host is what follows the LAST "@".
+        ("https://user:S3cr3t@Token@example.com/owner/repo", "example.com/owner/repo"),
+        # Scheme forms, uppercase host, port, trailing ".git" and slash.
+        ("https://user:S3cr3tT0ken@EXAMPLE.com/Owner/Repo.git/", "example.com/owner/repo"),
+        ("ssh://user:S3cr3tT0ken@example.com:2222/owner/repo", "example.com/owner/repo"),
+        ("ssh://user:S3cr3tT0ken@Example.COM:2222/Owner/Repo.git", "example.com/owner/repo"),
+        ("git+ssh://user:S3cr3tT0ken@example.com/group/sub/proj.git", "example.com/group/sub/proj"),
+        # Whitespace and newlines around the input (e.g. a pasted config value).
+        ("  user:S3cr3tT0ken@example.com:owner/repo.git\n", "example.com/owner/repo"),
+        ("\thttps://user:S3cr3tT0ken@example.com/owner/repo\r\n", "example.com/owner/repo"),
+        # User without a password.
+        ("git@example.com:owner/repo", "example.com/owner/repo"),
+        ("git@EXAMPLE.com:Owner/Repo.git", "example.com/owner/repo"),
+    ],
+)
+def test_userinfo_is_stripped_in_every_spelling(url: str, expected: str) -> None:
+    normalized = normalize_remote(url)
+    assert normalized == expected
+    # The user and the secret are gone, not merely rearranged.
+    for leaked in ("user", "git@", "s3cr3t", "token", "@", ":"):
+        assert leaked not in normalized
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # A "/" in the password makes the URL ambiguous: refuse, do not guess
+        # (guessing would put part of the secret into the stored name).
+        "https://user:S3cr3t/Token@example.com/owner/repo",
+        "user:S3cr3t/Token@example.com:owner/repo",
+        # A literal "@" in an scp-like password is just as ambiguous.
+        "user:S3cr3t@Token@example.com:owner/repo",
+        # Nothing but credentials.
+        "https://user:S3cr3tT0ken@",
+        "user:S3cr3tT0ken@",
+    ],
+)
+def test_ambiguous_credentials_give_none(url: str) -> None:
+    assert normalize_remote(url) is None
+
+
+@pytest.mark.parametrize("scheme", ["https", "http", "ssh", "git+ssh", "ssh+git", "git", ""])
+@pytest.mark.parametrize(
+    "secret", [_SENTINEL, f"{_SENTINEL}%40x", f"{_SENTINEL}+x", f"x@{_SENTINEL}", f"{_SENTINEL}/x"]
+)
+@pytest.mark.parametrize("user", ["git", "user", "u%40x", "a.b"])
+@pytest.mark.parametrize("suffix", ["", ".git", "/", ".git/"])
+def test_sentinel_secret_never_appears_in_output(
+    scheme: str, secret: str, user: str, suffix: str
+) -> None:
+    host_path = "Example.com" + (":2222" if scheme and scheme != "git" else "")
+    if scheme:
+        url = f"{scheme}://{user}:{secret}@{host_path}/Owner/Repo{suffix}"
+    else:
+        url = f"{user}:{secret}@Example.com:Owner/Repo{suffix}"
+    normalized = normalize_remote(url)
+    # A "/" or "@" inside the secret makes the URL ambiguous (None); every
+    # other secret must give the clean name. Never a name carrying the secret.
+    ambiguous = "/" in secret or "@" in secret and not scheme
+    if ambiguous:
+        assert normalized is None
+    else:
+        assert normalized == "example.com/owner/repo"
