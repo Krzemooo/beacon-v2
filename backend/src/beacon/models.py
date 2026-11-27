@@ -13,6 +13,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Identity,
     Index,
@@ -251,6 +252,8 @@ class Job(Base):
     run_after: Mapped[datetime] = mapped_column(Timestamp)
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     max_attempts: Mapped[int] = mapped_column(Integer, server_default=text("5"))
+    # How long one attempt may run. NULL: the kind's default, else the setting.
+    timeout_seconds: Mapped[float | None] = mapped_column(Float)
     # A claimed job is locked until this time; past it, another worker may retry it.
     locked_until: Mapped[datetime | None] = mapped_column(Timestamp)
     last_error: Mapped[str | None] = mapped_column(Text)
@@ -265,4 +268,20 @@ class Job(Base):
             "run_after",
             postgresql_where=text("finished_at IS NULL AND failed_at IS NULL"),
         ),
+        CheckConstraint("timeout_seconds > 0", name="timeout_positive"),
     )
+
+
+class WorkerHeartbeat(Base):
+    """When a worker last showed a sign of life: one row, overwritten.
+
+    The workers write it directly, not through the jobs queue, so it stays
+    fresh while a long job keeps the queue waiting.
+    """
+
+    __tablename__ = "worker_heartbeat"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    seen_at: Mapped[datetime] = mapped_column(Timestamp)
+
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)

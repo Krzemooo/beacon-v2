@@ -33,7 +33,9 @@ curl http://localhost:8000/api/health
 Open `http://localhost:8000` and log in. Migrations run automatically when the `app` service
 starts. A second service, `worker`, runs background jobs from the same image (`beacon-worker`);
 it waits for the app and refuses to run against an older schema. `/api/health` shows when it was
-last seen (`worker_seen_at`); `docker compose exec worker beacon-worker enqueue noop` checks it. Without a
+last seen (`worker_seen_at`); `docker compose exec worker beacon-worker enqueue noop` checks it. A job
+attempt is cancelled after `BEACON_JOB_TIMEOUT_SECONDS` (300) unless the job or its kind sets its own
+limit (`enqueue ... --timeout 30`). Without a
 password hash and secret key the panel stays locked (fail closed); without an ingest secret no
 machine can report.
 
