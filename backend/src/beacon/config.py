@@ -9,7 +9,7 @@ from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -78,10 +78,15 @@ class Settings(BaseSettings):
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = 2.0
-    # A claimed job is leased this long; a worker that dies mid-job loses it
-    # and another worker retries it after the lease runs out.
+    # A claimed job is leased this long, renewed while it runs; a worker that
+    # dies mid-job loses it and another worker retries it after the lease runs
+    # out.
     job_lease_seconds: float = 300
-    # Touched on every loop; `beacon-worker healthcheck` reads its age.
+    # How long one attempt of a job may run, unless the job or its kind says
+    # otherwise.
+    job_timeout_seconds: float = Field(default=300, gt=0)
+    # Touched on every loop and while a job runs; `beacon-worker healthcheck`
+    # reads its age.
     worker_heartbeat_file: Path = Path("/tmp/beacon-worker.heartbeat")
     # Where the migrations are described, so the worker can refuse to run
     # against an older schema. Unset: the repository's backend/alembic.ini
