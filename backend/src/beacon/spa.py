@@ -10,7 +10,10 @@ from starlette.types import Scope
 # Paths that belong to the backend. A request under one of these must never
 # fall back to index.html: an unknown API route has to be a real 404, not a
 # 200 with a page of HTML (Beacon v1 shipped exactly that bug for /install.sh).
-API_PREFIXES = ("api/", "reporter/", "mcp/")
+# ".well-known/" too: after a 401, an MCP client such as Claude Code looks
+# for OAuth metadata there. A 404 tells it Beacon has none; index.html with a
+# 200 would look like a malformed answer.
+API_PREFIXES = ("api/", "reporter/", "mcp/", ".well-known/")
 # Single backend routes outside /api (kept at the root for v1 reporters, a
 # short install command, and the MCP endpoint). Matched exactly, so
 # "/machines" stays a panel route. "mcp" is here for when MCP is turned off:
