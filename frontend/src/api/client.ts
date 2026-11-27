@@ -42,9 +42,12 @@ export const api = {
     request<void>("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
   sessions: () => request<SessionSummary[]>("/api/sessions"),
-  ack: (sessionId: string) =>
+  // `seen` is the last_event_received_at the panel displayed: the server
+  // silences only events up to it, never one that arrived meanwhile.
+  ack: (sessionId: string, seen: string) =>
     request<SessionSummary>(`/api/sessions/${encodeURIComponent(sessionId)}/ack`, {
       method: "POST",
+      body: JSON.stringify({ seen_event_received_at: seen }),
     }),
   machines: () => request<MachineSummary[]>("/api/machines"),
   enroll: () => request<EnrollmentCreated>("/api/enrollments", { method: "POST" }),

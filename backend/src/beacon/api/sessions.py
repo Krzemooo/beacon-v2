@@ -1,6 +1,7 @@
 """The board: list sessions, look at one, acknowledge its alert."""
 
 from fastapi import APIRouter, HTTPException, status
+from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,14 +66,28 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
     )
 
 
+class AckRequest(BaseModel):
+    # The `last_event_received_at` the panel was showing when the user
+    # clicked. Acknowledging "now" instead could also silence an event that
+    # arrived after the panel drew the row.
+    seen_event_received_at: AwareDatetime
+
+
 @router.post("/{session_id}/ack", response_model=SessionSummary)
-async def acknowledge(session_id: str, db: Db, settings: SettingsDep) -> SessionSummary:
-    """Silence this session's alert until its next event. Idempotent."""
+async def acknowledge(
+    session_id: str, body: AckRequest, db: Db, settings: SettingsDep
+) -> SessionSummary:
+    """Silence this session's alert until an event newer than the one the
+    user saw. Idempotent."""
     row = await db.get(AgentSession, session_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown session")
     now = utcnow()
-    row.acked_at = now
+    # Never in the future (that would silence events not yet received), and
+    # never moving an earlier acknowledgement backwards.
+    acked_at = min(body.seen_event_received_at, now)
+    if row.acked_at is None or row.acked_at < acked_at:
+        row.acked_at = acked_at
     await db.flush()
     await announce(db, row, settings)
     await db.commit()
