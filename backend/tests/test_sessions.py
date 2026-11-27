@@ -82,3 +82,19 @@ def test_ack_is_clamped_to_now_and_never_moves_back(user_client: TestClient) -> 
     assert future["acked_at"] < "2999"
     earlier = user_client.post("/api/sessions/session-1/ack", json=ACK_BODY).json()
     assert earlier["acked_at"] == future["acked_at"]
+
+
+def test_the_list_can_be_filtered_by_project(user_client: TestClient) -> None:
+    post_event(user_client, session_id="in", git_remote="github.com/example/demo")
+    post_event(user_client, session_id="out", git_remote="github.com/example/other")
+    user_client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
+    user_client.post("/api/projects/demo/repos", json={"remote_url": "github.com/example/demo"})
+
+    filtered = user_client.get("/api/sessions", params={"project": "demo"}).json()
+    assert [s["session_id"] for s in filtered] == ["in"]
+    # No parameter: unchanged behaviour.
+    assert len(user_client.get("/api/sessions").json()) == 2
+
+
+def test_filtering_by_an_unknown_project_is_404(user_client: TestClient) -> None:
+    assert user_client.get("/api/sessions", params={"project": "nope"}).status_code == 404

@@ -340,7 +340,7 @@ export interface paths {
         };
         /**
          * List Sessions
-         * @description Newest activity first.
+         * @description Newest activity first; ``?project=<slug>`` keeps one project's sessions.
          */
         get: operations["list_sessions_api_sessions_get"];
         put?: never;
@@ -1408,7 +1408,9 @@ export interface operations {
     };
     list_sessions_api_sessions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                project?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1422,6 +1424,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
