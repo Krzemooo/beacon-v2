@@ -7,7 +7,7 @@ module-level ``app``, so tests can build an app with their own settings.
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -32,7 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     plugins.load()
 
     @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # Runs once at startup (before the yield) and once at shutdown (after).
         # Resources created here live on app.state for the whole process.
         app.state.settings = settings

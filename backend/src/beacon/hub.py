@@ -12,7 +12,7 @@ and the app's one ``Listener`` publishes what it receives into this hub.
 """
 
 import asyncio
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -31,7 +31,7 @@ class Hub:
     # `yield` runs on entry, the `finally` on exit, even if the client
     # disconnects with an exception. That guarantees the queue is removed.
     @contextmanager
-    def subscribe(self) -> Iterator[asyncio.Queue[Message]]:
+    def subscribe(self) -> Generator[asyncio.Queue[Message]]:
         queue: asyncio.Queue[Message] = asyncio.Queue(maxsize=self._queue_size)
         self._subscribers.add(queue)
         try:
