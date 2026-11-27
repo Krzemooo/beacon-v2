@@ -1,8 +1,7 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
-import { FakeEventSource, json, routeFetch, session } from "../test/fakes";
-import { BoardView } from "./BoardView";
+import { FakeEventSource, json, renderWithProviders, routeFetch, session } from "../test/fakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -12,7 +11,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test("lists sessions once the stream says hello", async () => {
   routeFetch({ "GET /api/sessions": () => json(200, [session({ project: "mopla" })]) });
-  render(<BoardView onLoggedOut={() => {}} />);
+  renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
   expect(await screen.findByText("mopla")).toBeInTheDocument();
   expect(screen.getByText("live")).toBeInTheDocument();
@@ -20,7 +19,7 @@ test("lists sessions once the stream says hello", async () => {
 
 test("a streamed session update replaces its row", async () => {
   routeFetch({ "GET /api/sessions": () => json(200, [session()]) });
-  render(<BoardView onLoggedOut={() => {}} />);
+  renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
   await screen.findByText("working");
 
@@ -44,7 +43,7 @@ test("ack silences an alerting session", async () => {
     "GET /api/sessions": () => json(200, [alerting]),
     "POST /api/sessions/s1/ack": () => json(200, { ...alerting, alerting: false }),
   });
-  render(<BoardView onLoggedOut={() => {}} />);
+  renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
 
   const row = (await screen.findByText("waiting")).closest("tr")!;
@@ -59,17 +58,12 @@ test("ack silences an alerting session", async () => {
   expect(within(row).queryByRole("button", { name: "Ack" })).not.toBeInTheDocument();
 });
 
-test("an expired login goes back to the login screen", async () => {
-  routeFetch({ "GET /api/sessions": () => json(401, { detail: "not logged in" }) });
-  const onLoggedOut = vi.fn();
-  render(<BoardView onLoggedOut={onLoggedOut} />);
-  act(() => FakeEventSource.latest().emit("hello", {}));
-  await vi.waitFor(() => expect(onLoggedOut).toHaveBeenCalled());
-});
+// An expired login (401) is handled once for every query and mutation by the
+// QueryCache in App; see "a 401 from a query shows the login screen" in App.test.tsx.
 
 test("closes the stream when the board goes away", () => {
   routeFetch({});
-  const { unmount } = render(<BoardView onLoggedOut={() => {}} />);
+  const { unmount } = renderWithProviders("/sessions");
   unmount();
   expect(FakeEventSource.latest().closed).toBe(true);
 });

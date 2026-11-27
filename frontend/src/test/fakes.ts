@@ -1,5 +1,11 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
+import { createElement } from "react";
+import { createMemoryRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
 import type { SessionSummary } from "../api/client";
+import { panelRoutes } from "../routes";
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
 export class FakeEventSource {
@@ -67,4 +73,20 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     alerting: false,
     ...overrides,
   };
+}
+
+/**
+ * Render the panel (layout and routes) at `path`, with a fresh query cache
+ * (no retries, so a failing request fails at once) and an in-memory router.
+ */
+export function renderWithProviders(
+  path: string,
+  { onLoggedOut = () => {} }: { onLoggedOut?: () => void } = {},
+) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(panelRoutes(onLoggedOut), { initialEntries: [path] });
+  const view = render(
+    createElement(QueryClientProvider, { client: queryClient }, createElement(RouterProvider, { router })),
+  );
+  return { ...view, queryClient, router };
 }

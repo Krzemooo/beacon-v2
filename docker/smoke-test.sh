@@ -56,7 +56,10 @@ expect_code() {  # expect_code <code> <curl args...>
 step "health, panel, SPA fallback, real 404 for unknown API routes"
 curl -fsS "$URL/api/health" | grep -q '"status":"ok"'
 curl -fsS "$URL/" | grep -q '<div id="root">'
-curl -fsS "$URL/sessions/abc" | grep -q '<div id="root">'
+# Deep links into the routed panel serve index.html; React Router does the rest.
+for path in sessions machines projects/some-slug; do
+  curl -fsS "$URL/$path" | grep -q '<div id="root">'
+done
 expect_code 404 "$URL/api/nope"
 
 step "the board is closed without a login"
