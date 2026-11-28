@@ -36,6 +36,10 @@
             "title": "Assignment Id",
             "type": "string"
           },
+          "brief_pending": {
+            "title": "Brief Pending",
+            "type": "boolean"
+          },
           "claimed_at": {
             "format": "date-time",
             "title": "Claimed At",
@@ -110,7 +114,8 @@
           "delivered_at",
           "released_at",
           "outcome",
-          "lease_expires_at"
+          "lease_expires_at",
+          "brief_pending"
         ],
         "title": "AssignmentOut",
         "type": "object"
@@ -2818,7 +2823,7 @@
     },
     "/api/tasks": {
       "get": {
-        "description": "Priority descending, then oldest first. Three queries in total,\nhowever many tasks there are (never one per task).",
+        "description": "Priority descending, then oldest first. Four queries in total,\nhowever many tasks there are (never one per task).",
         "operationId": "list_tasks_api_tasks_get",
         "parameters": [
           {

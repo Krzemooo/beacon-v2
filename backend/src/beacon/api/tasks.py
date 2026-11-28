@@ -18,12 +18,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
-from beacon.board import service
+from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
+from beacon.board import directives, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import NotFound
-from beacon.models import AgentSession, Assignment, Task
+from beacon.models import AgentSession, Assignment, Directive, Task
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
 
@@ -40,6 +40,9 @@ class AssignmentOut(BaseModel):
     # Derived, for a live lease only: when the sweep will take the task
     # back if the session stays quiet.
     lease_expires_at: datetime | None
+    # True while the brief waits for a hook that can carry it (an idle
+    # session gets it only at its next SessionStart or Stop).
+    brief_pending: bool
 
 
 class TaskSummary(BaseModel):
@@ -78,23 +81,53 @@ class AssignRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
 
 
-def assignment_out(
-    row: Assignment, last_event_received_at: datetime | None, stale_after: timedelta
-) -> AssignmentOut:
-    expires = None
-    if row.released_at is None and last_event_received_at is not None:
-        expires = service.lease_expires_at(row.claimed_at, last_event_received_at, stale_after)
-    return AssignmentOut(
-        assignment_id=row.assignment_id,
-        task_id=row.task_id,
-        session_id=row.session_id,
-        machine=row.machine,
-        claimed_at=row.claimed_at,
-        delivered_at=row.delivered_at,
-        released_at=row.released_at,
-        outcome=row.outcome,
-        lease_expires_at=expires,
-    )
+async def assignment_outs(
+    db: AsyncSession, rows: Sequence[Assignment], stale_after: timedelta
+) -> list[AssignmentOut]:
+    """``rows`` as the API shows them, with the derived fields. Two queries
+    for any number of rows: the sessions' last event, and which live
+    leases still have a brief waiting to be delivered."""
+    live = [row for row in rows if row.released_at is None]
+    seen: dict[str, datetime] = {}
+    pending: set[str] = set()
+    if live:
+        seen_rows = await db.execute(
+            select(AgentSession.session_id, AgentSession.last_event_received_at).where(
+                AgentSession.session_id.in_([row.session_id for row in live])
+            )
+        )
+        seen = {session_id: at for session_id, at in seen_rows}
+        pending_ids = await db.scalars(
+            select(Directive.assignment_id).where(
+                Directive.assignment_id.in_([row.assignment_id for row in live]),
+                Directive.kind == directives.Kind.ASSIGN_TASK,
+                Directive.delivered_at.is_(None),
+                Directive.cancelled_at.is_(None),
+                Directive.expires_at > utcnow(),
+            )
+        )
+        pending = {a for a in pending_ids if a is not None}
+    out = []
+    for row in rows:
+        last = seen.get(row.session_id)
+        expires = None
+        if row.released_at is None and last is not None:
+            expires = service.lease_expires_at(row.claimed_at, last, stale_after)
+        out.append(
+            AssignmentOut(
+                assignment_id=row.assignment_id,
+                task_id=row.task_id,
+                session_id=row.session_id,
+                machine=row.machine,
+                claimed_at=row.claimed_at,
+                delivered_at=row.delivered_at,
+                released_at=row.released_at,
+                outcome=row.outcome,
+                lease_expires_at=expires,
+                brief_pending=row.assignment_id in pending,
+            )
+        )
+    return out
 
 
 def _summary_fields(task: Task, assignment: AssignmentOut | None) -> dict[str, object]:
@@ -117,15 +150,6 @@ def _summary_fields(task: Task, assignment: AssignmentOut | None) -> dict[str, o
     }
 
 
-async def _last_seen(db: AsyncSession, session_ids: Sequence[str]) -> dict[str, datetime]:
-    rows = await db.execute(
-        select(AgentSession.session_id, AgentSession.last_event_received_at).where(
-            AgentSession.session_id.in_(session_ids)
-        )
-    )
-    return {session_id: seen for session_id, seen in rows}
-
-
 async def task_detail(db: AsyncSession, task_id: str, stale_after: timedelta) -> TaskDetail:
     # populate_existing: what the database holds now, not a copy cached
     # earlier in this request.
@@ -135,8 +159,7 @@ async def task_detail(db: AsyncSession, task_id: str, stale_after: timedelta) ->
     live = await service.live_assignment(db, task_id)
     assignment = None
     if live is not None:
-        seen = await _last_seen(db, [live.session_id])
-        assignment = assignment_out(live, seen.get(live.session_id), stale_after)
+        [assignment] = await assignment_outs(db, [live], stale_after)
     return TaskDetail(
         **_summary_fields(task, assignment),
         brief=task.brief,
@@ -154,22 +177,15 @@ async def list_tasks(
     machine: Annotated[str | None, Query(max_length=200)] = None,
     session_id: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[TaskSummary]:
-    """Priority descending, then oldest first. Three queries in total,
+    """Priority descending, then oldest first. Four queries in total,
     however many tasks there are (never one per task)."""
     tasks, live = await service.list_tasks(
         db, status=status, project_id=project_id, machine=machine, session_id=session_id
     )
-    seen = await _last_seen(db, [a.session_id for a in live.values()])
-    out = []
-    for task in tasks:
-        lease = live.get(task.task_id)
-        assignment = (
-            assignment_out(lease, seen.get(lease.session_id), settings.stale_after)
-            if lease is not None
-            else None
-        )
-        out.append(TaskSummary(**_summary_fields(task, assignment)))
-    return out
+    outs = {
+        a.task_id: a for a in await assignment_outs(db, list(live.values()), settings.stale_after)
+    }
+    return [TaskSummary(**_summary_fields(task, outs.get(task.task_id))) for task in tasks]
 
 
 @router.post("", response_model=TaskDetail, status_code=status.HTTP_201_CREATED)
@@ -234,5 +250,4 @@ async def list_assignments(task_id: str, db: Db, settings: SettingsDep) -> list[
             .order_by(Assignment.claimed_at.desc())
         )
     ).all()
-    seen = await _last_seen(db, [a.session_id for a in rows if a.released_at is None])
-    return [assignment_out(a, seen.get(a.session_id), settings.stale_after) for a in rows]
+    return await assignment_outs(db, rows, settings.stale_after)

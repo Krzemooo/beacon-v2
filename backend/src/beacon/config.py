@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     directives_enabled: bool = False
     # Auto-allow permission prompts for tools a task was granted.
     permissions_enabled: bool = False
+    # How long an undelivered Board directive (a brief) waits for a hook
+    # that can carry it before it expires.
+    directive_ttl_seconds: int = Field(default=3600, ge=60)
     # The agent ledger's digest on SessionStart.
     ledger_digest_enabled: bool = False
     # Tell a starting session its Beacon session id and project.

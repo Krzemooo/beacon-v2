@@ -415,7 +415,7 @@ export interface paths {
         };
         /**
          * List Tasks
-         * @description Priority descending, then oldest first. Three queries in total,
+         * @description Priority descending, then oldest first. Four queries in total,
          *     however many tasks there are (never one per task).
          */
         get: operations["list_tasks_api_tasks_get"];
@@ -538,6 +538,8 @@ export interface components {
         AssignmentOut: {
             /** Assignment Id */
             assignment_id: string;
+            /** Brief Pending */
+            brief_pending: boolean;
             /**
              * Claimed At
              * Format: date-time

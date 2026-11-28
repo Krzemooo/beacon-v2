@@ -28,8 +28,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
-from beacon.auth.principals import Principal
-from beacon.board import grants
+from beacon.auth.principals import SYSTEM, Principal
+from beacon.board import directives, grants
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus, is_stale
 from beacon.domain.tasks import (
@@ -40,7 +40,7 @@ from beacon.domain.tasks import (
     TaskStatus,
 )
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound
-from beacon.models import AgentSession, Assignment, Project, Task
+from beacon.models import AgentSession, Assignment, Directive, Project, Task
 from beacon.realtime.bus import notify
 
 MAX_TITLE = 200
@@ -384,8 +384,33 @@ async def _on_assigned(
     settings: Settings,
     now: datetime,
 ) -> None:
-    """What else an assignment creates (a brief to deliver, tool grants).
-    Filled in by the directive and grant steps."""
+    """What else an assignment creates: the brief to deliver (when
+    directives are on) and the tool grants (when the task has an allowlist)."""
+    # A withdrawal still waiting from an earlier attempt of this task on this
+    # session would now contradict the new brief.
+    await directives.cancel(
+        db,
+        now=now,
+        task_id=task.task_id,
+        session_id=assignment.session_id,
+        kinds=[directives.Kind.WITHDRAW_TASK],
+    )
+    await directives.queue(
+        db,
+        actor,
+        directives.Kind.ASSIGN_TASK,
+        {
+            "task_id": task.task_id,
+            "title": task.title,
+            "brief": task.brief,
+            "acceptance": task.acceptance,
+        },
+        session_id=assignment.session_id,
+        task_id=task.task_id,
+        assignment_id=assignment.assignment_id,
+        settings=settings,
+        now=now,
+    )
 
 
 async def end_attempt(
@@ -429,7 +454,24 @@ async def _on_released(
     tell_session: bool,
     settings: Settings,
 ) -> None:
-    """Revoke grants and withdraw briefs. Filled in by the directive and grant steps."""
+    """End what hung off the lease: a brief not yet delivered is cancelled;
+    one already delivered gets a ``withdraw_task`` when ``tell_session``."""
+    now = assignment.released_at or utcnow()
+    await directives.cancel(
+        db, now=now, assignment_id=assignment.assignment_id, kinds=[directives.Kind.ASSIGN_TASK]
+    )
+    if tell_session and assignment.delivered_at is not None:
+        await directives.queue(
+            db,
+            actor,
+            directives.Kind.WITHDRAW_TASK,
+            {"task_id": task.task_id, "title": task.title, "reason": assignment.outcome},
+            session_id=assignment.session_id,
+            task_id=task.task_id,
+            assignment_id=assignment.assignment_id,
+            settings=settings,
+            now=now,
+        )
 
 
 async def release_task(
@@ -629,3 +671,53 @@ async def list_tasks(
         select(Assignment).where(Assignment.task_id.in_(ids), Assignment.released_at.is_(None))
     )
     return tasks, {a.task_id: a for a in live}
+
+
+async def deliver_next_directive(
+    db: AsyncSession, session_id: str, hook: str, event_id: str
+) -> Directive | None:
+    """Claim the next directive ``hook`` can carry to this session, or None.
+
+    Called by the directives contributor, inside the event's transaction. A
+    brief is delivered only while its lease is live (checked under the
+    task's lock, like every other write). Delivering it records
+    ``assignments.delivered_at`` and moves the task ``assigned ->
+    in_progress``, with ``system`` as the actor.
+    """
+    now = utcnow()
+    directive = await directives.next_for(db, session_id, hook, now)
+    if directive is None:
+        return None
+    task = lease = None
+    if directive.kind == directives.Kind.ASSIGN_TASK:
+        if directive.task_id is None or directive.assignment_id is None:
+            return None
+        task = await _lock_task(db, directive.task_id)
+        lease = await db.scalar(
+            select(Assignment)
+            .where(
+                Assignment.assignment_id == directive.assignment_id,
+                Assignment.session_id == session_id,
+                Assignment.released_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if lease is None or task.status not in HELD_TASK_STATUSES:
+            return None  # the lease ended meanwhile; nothing to deliver
+    if not await directives.claim(db, directive.directive_id, event_id, now):
+        return None
+    if task is not None and lease is not None:
+        lease.delivered_at = now
+        if task.status is TaskStatus.ASSIGNED:
+            task.status = TaskStatus.IN_PROGRESS
+        task.updated_at = now
+        await db.flush()
+        audit.record(
+            db,
+            SYSTEM,
+            "task.deliver",
+            target=task.task_id,
+            payload={"session_id": session_id, "event_id": event_id},
+        )
+        await announce(db, task)
+    return directive

@@ -12,6 +12,7 @@ Both the app (``create_app``) and, later, the worker call ``load()``.
 import importlib
 
 MODULES: tuple[str, ...] = (
+    "beacon.board.hookout",
     "beacon.hookout.contributors.project_notice",
     "beacon.mcp.tools.core",
     "beacon.worker.builtin",
