@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus
 from beacon.kb import frontmatter, paths, sanitize, secrets
+from beacon.kb import panel_url as kb_panel_url
 from beacon.ledger import queries
 from beacon.ledger.queries import Entry, ReadAudience
 from beacon.models import AgentSession, KbPage, Project
@@ -270,7 +271,7 @@ async def build(
                 key=lambda s: (s.machine, s.tool, s.branch or ""),
             )
         ),
-        panel_url=settings.public_url.rstrip("/") if settings.public_url else None,
+        panel_url=kb_panel_url(settings),
     )
     return page, withheld.count
 

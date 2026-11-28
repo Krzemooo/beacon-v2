@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
+from beacon.kb import panel_url as kb_panel_url
 from beacon.kb import sanitize
 from beacon.kb.render_digest import (
     KB_AUDIENCE,
@@ -160,6 +161,6 @@ async def build(
         slug=project.slug,
         day=day,
         lines=lines,
-        panel_url=settings.public_url.rstrip("/") if settings.public_url else None,
+        panel_url=kb_panel_url(settings),
     )
     return page, withheld.count

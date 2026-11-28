@@ -156,6 +156,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/adr-requests/{request_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Adr Request */
+        post: operations["retry_adr_request_api_kb_adr_requests__request_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/kb/status": {
         parameters: {
             query?: never;
@@ -449,6 +466,27 @@ export interface paths {
         put?: never;
         /** Archive Project */
         post: operations["archive_project_api_projects__slug__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/decisions/{seq}/adr-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Adr Preview
+         * @description The ADR page accepting decision ``seq`` would create (409 when the KB
+         *     link is off, the project has no KB path, or the entry is private).
+         */
+        get: operations["adr_preview_api_projects__slug__decisions__seq__adr_preview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -917,6 +955,45 @@ export interface components {
              * Format: date-time
              */
             seen_event_received_at: string;
+        };
+        /** AdrPreview */
+        AdrPreview: {
+            /** Markdown */
+            markdown: string;
+            /** Number */
+            number: number;
+            /** Path */
+            path: string;
+            /** Template Path */
+            template_path: string | null;
+        };
+        /** AdrRequestOut */
+        AdrRequestOut: {
+            /** Adr Number */
+            adr_number: number | null;
+            /** Attempts */
+            attempts: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Done At */
+            done_at: string | null;
+            /** Entry Id */
+            entry_id: string;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: number;
+            /** Kb Ref */
+            kb_ref: string | null;
+            /** Ledger Seq */
+            ledger_seq: number;
+            /** State */
+            state: string;
+            /** Subject */
+            subject: string;
         };
         /** AppendOut */
         AppendOut: {
@@ -2087,6 +2164,37 @@ export interface operations {
             };
         };
     };
+    retry_adr_request_api_kb_adr_requests__request_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrRequestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     kb_status_api_kb_status_get: {
         parameters: {
             query?: never;
@@ -2699,6 +2807,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adr_preview_api_projects__slug__decisions__seq__adr_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrPreview"];
                 };
             };
             /** @description Validation Error */

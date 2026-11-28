@@ -260,18 +260,12 @@ def test_rejecting_a_beacon_adr_takes_the_decision_out_of_force(
 
     async def accept_and_map(db: AsyncSession) -> None:
         project = await db.get_one(Project, demo)
-        accepted = await review.accept(db, OWNER, project, proposal.entry.id)
-        db.add(
-            KbAdrRequest(
-                project_id=demo,
-                ledger_seq=accepted.entry.seq,
-                entry_id=accepted.entry.id,
-                subject="db/engine",
-                state="created",
-                kb_ref=ADR,
-                created_at=NOW,
-            )
-        )
+        await review.accept(db, OWNER, project, proposal.entry.id)
+        # The acceptance queued an ADR request (the project is linked);
+        # pretend the job created the ADR at ADR.
+        request = await db.scalar(select(KbAdrRequest))
+        assert request is not None
+        request.state, request.kb_ref = "created", ADR
         await append.set_kb_ref(db, demo, "db/engine", ADR)
 
     run_db(settings, accept_and_map)

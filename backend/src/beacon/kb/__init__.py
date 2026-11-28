@@ -48,3 +48,8 @@ def build_kb(
     if settings.kb_write_url is None:
         return ReadOnlyKb(reader)
     return SplitKb(reader, _adapter(settings.kb_write_url, transport))
+
+
+def panel_url(settings: Settings) -> str | None:
+    """The panel's address for links in KB pages, if it is configured."""
+    return settings.public_url.rstrip("/") if settings.public_url else None
