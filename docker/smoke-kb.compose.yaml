@@ -1,0 +1,21 @@
+# Used only by docker/smoke-test.sh: a fake KB (docker/smoke-fake-kb.py) next
+# to the smoke stack, so the KB link is checked against the real image
+# without any real knowledge base.
+services:
+  fakekb:
+    image: beacon:local
+    command: ["python", "/smoke/fake_kb.py"]
+    environment:
+      FAKE_SEARCH_TOKEN: ${BEACON_KB_SEARCH_TOKEN:-}
+    volumes:
+      - ./docker/smoke-fake-kb.py:/smoke/fake_kb.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  app:
+    depends_on:
+      fakekb:
+        condition: service_healthy
