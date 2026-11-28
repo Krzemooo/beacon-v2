@@ -141,6 +141,28 @@ export interface paths {
         patch: operations["update_conversation_api_chat_conversations__conversation_id__patch"];
         trace?: never;
     };
+    "/api/chat/conversations/{conversation_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Message
+         * @description Send a message; the answer streams back as Server-Sent Events:
+         *     ``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,
+         *     ``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST).
+         */
+        post: operations["post_message_api_chat_conversations__conversation_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/enroll": {
         parameters: {
             query?: never;
@@ -1705,6 +1727,11 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
         };
+        /** MessageIn */
+        MessageIn: {
+            /** Content */
+            content: string;
+        };
         /** MessageOut */
         MessageOut: {
             /** Completion Tokens */
@@ -2529,6 +2556,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConversationOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_message_api_chat_conversations__conversation_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageIn"];
+            };
+        };
+        responses: {
+            /** @description The turn, as SSE. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": unknown;
+                };
+            };
+            /** @description A turn is already running in this conversation. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

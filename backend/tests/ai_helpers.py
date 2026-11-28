@@ -5,6 +5,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai.tools import read
@@ -74,3 +75,12 @@ def run_tool(settings: Settings, name: str, arguments: str = "{}") -> read.ToolO
         return await read.run(ctx, read.READ_TOOLS[name], arguments)
 
     return run_db(settings, go)
+
+
+def execute(settings: Settings, sql: str, **params: Any) -> None:
+    """Run one statement that returns no rows (an UPDATE behind the API's back)."""
+
+    async def go(db: AsyncSession) -> None:
+        await db.execute(text(sql), params)
+
+    run_db(settings, go)

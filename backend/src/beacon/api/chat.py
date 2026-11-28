@@ -5,22 +5,27 @@ conversation is part of the audit trail of the proposals it made); the rows
 themselves are only ever removed by deleting them in SQL, which cascades.
 """
 
+from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from beacon.ai import store
+from beacon.ai.runner import ChatRunner, TurnHandle
 from beacon.api.deps import CurrentUser, Db, SettingsDep
+from beacon.api.stream import sse_frame
 from beacon.config import Settings
-from beacon.errors import Unprocessable
+from beacon.errors import Conflict, Unprocessable
 from beacon.models import ChatMessage, Conversation, Proposal
 
 router = APIRouter(prefix="/chat", tags=["chat"], dependencies=[CurrentUser])
 
 MAX_TITLE = 200
+MAX_MESSAGE = 8_000
 
 
 class ConversationOut(BaseModel):
@@ -198,6 +203,79 @@ async def update_conversation(
     await store.announce(db, conversation_id)
     await db.commit()
     return ConversationOut.build(row)
+
+
+class MessageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: Annotated[str, Field(min_length=1, max_length=MAX_MESSAGE)]
+
+
+def model_for(conversation: Conversation, settings: Settings) -> str:
+    """The conversation's model if it is still offered, else the default."""
+    if conversation.model in settings.ai_model_list:
+        return conversation.model
+    assert settings.ai_model is not None  # checked by the caller (ai_enabled)
+    return settings.ai_model
+
+
+async def _frames(handle: TurnHandle) -> AsyncIterator[str]:
+    """The response body: the turn's events as SSE frames, until it ends.
+
+    If the client goes away, Starlette cancels this generator; ``finally``
+    then tells the turn to stop (it keeps running in its own task until it
+    has saved what it has)."""
+    finished = False
+    try:
+        while True:
+            event = await handle.queue.get()
+            if event is None:
+                finished = True
+                return
+            yield sse_frame(event.kind, event.data)
+    finally:
+        if not finished:
+            handle.cancel.set()
+
+
+async def _single(event: str, data: dict[str, Any]) -> AsyncIterator[str]:
+    yield sse_frame(event, data)
+
+
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"text/event-stream": {}}, "description": "The turn, as SSE."},
+        409: {"description": "A turn is already running in this conversation."},
+    },
+)
+async def post_message(
+    conversation_id: str, body: MessageIn, request: Request, db: Db, settings: SettingsDep
+) -> StreamingResponse:
+    """Send a message; the answer streams back as Server-Sent Events:
+    ``status``, ``delta``, ``tool_call``, ``tool_result``, ``proposal``,
+    ``done``, ``error``. Read it with ``fetch`` (EventSource cannot POST)."""
+    conversation = await store.get_conversation(db, conversation_id)
+    if conversation.archived_at is not None:
+        raise Conflict("this conversation is archived")
+    if not settings.ai_enabled:
+        detail = "AI is not configured (BEACON_AI_BASE_URL is not set)"
+        return StreamingResponse(
+            _single("status", {"state": "unconfigured", "detail": detail}),
+            media_type="text/event-stream",
+            headers=SSE_HEADERS,
+        )
+    model = model_for(conversation, settings)
+    # End the read: the turn uses sessions of its own. (A rollback expires
+    # the loaded rows, so everything needed from them is read before.)
+    await db.rollback()
+    runner: ChatRunner = request.app.state.chat
+    handle = await runner.start(conversation_id, model, body.content)
+    return StreamingResponse(_frames(handle), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 @router.delete(

@@ -17,6 +17,7 @@ from starlette.routing import Route
 
 from beacon import plugins
 from beacon.ai.client import AiClient
+from beacon.ai.runner import ChatRunner
 from beacon.api import (
     ai_status,
     audit,
@@ -82,6 +83,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # The model endpoint's client; builds nothing until the first call,
         # so with AI off it is inert.
         app.state.ai = AiClient(settings)
+        # Runs chat turns in background tasks (see ai/runner.py).
+        app.state.chat = ChatRunner(
+            app.state.engine, app.state.session_factory, app.state.ai, settings
+        )
         await _reconcile_ledger(app)
         # Receives every NOTIFY on beacon_events (from this process or the
         # worker) and hands it to the hub, which feeds the SSE connections.
@@ -100,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             listening.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await listening
+            await app.state.chat.shutdown()
             await app.state.ai.close()
             await app.state.engine.dispose()
 
