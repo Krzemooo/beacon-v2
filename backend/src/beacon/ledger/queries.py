@@ -249,6 +249,42 @@ async def recorded_between(
     return await _fetch(db, sql, params)
 
 
+async def verdicts(
+    db: AsyncSession,
+    project_id: str,
+    proposal_ids: Sequence[str],
+    *,
+    audience: ReadAudience | None,
+    up_to_seq: int,
+) -> dict[str, Entry]:
+    """For each proposal id, the human's verdict on it (the ``accepted`` or
+    ``rejected`` entry that supersedes it) recorded up to ``up_to_seq``.
+    A proposal still waiting has no key. Only one verdict per proposal is
+    possible (review refuses a second), but the newest wins anyway."""
+    if not proposal_ids:
+        return {}
+    where = (
+        "e.supersedes && CAST(:ids AS text[]) AND e.status IN ('accepted', 'rejected') "
+        "AND e.trust = 'human' AND e.seq <= :upto"
+    )
+    sql = (
+        f"SELECT * FROM ({_entries_sql(where, ephemeral=False)}) t "
+        f"WHERE {_hidden_filter(False)} ORDER BY t.seq"
+    )
+    params = {
+        "pid": project_id,
+        "vis": visibilities(audience),
+        "ids": list(proposal_ids),
+        "upto": up_to_seq,
+    }
+    found: dict[str, Entry] = {}
+    for verdict in await _fetch(db, sql, params):
+        for target in verdict.supersedes:
+            if target in proposal_ids:
+                found[target] = verdict
+    return found
+
+
 async def count_after(
     db: AsyncSession,
     project_id: str,

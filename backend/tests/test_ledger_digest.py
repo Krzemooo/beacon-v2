@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
-from beacon.ledger import append, digest
+from beacon.ledger import append, digest, review
 from beacon.ledger.digest import FENCE_BEGIN, FENCE_END, DigestInputs, DigestLine, render_digest
 from beacon.main import create_app
 from beacon.models import Project
@@ -127,6 +127,32 @@ def test_a_thousand_entries_from_the_database(settings: Settings) -> None:
     assert len(result.text) <= 10_000
     assert "[#1000 finding · trust=human · panel] note 999" in result.text
     assert "older entries omitted" in result.text
+
+
+def test_a_decided_proposal_shows_its_verdict_in_the_tail(settings: Settings) -> None:
+    """Ledger follow-up: "new since your last read" used to show a proposal
+    that had been accepted or rejected meanwhile as `proposed`."""
+    from tests.ledger_helpers import add, agent, make_project
+
+    pid = make_project(settings)
+    session = agent(settings, pid)
+    kept = add(settings, session, pid, type="decision", subject="db/pool", summary="Pool 8")
+    dropped = add(settings, session, pid, type="decision", subject="db/cache", summary="No cache")
+    add(settings, session, pid, type="convention", subject="style/x", summary="Tabs")
+
+    async def decide_and_digest(db: AsyncSession) -> str:
+        project = await db.get_one(Project, pid)
+        await review.accept(db, OWNER, project, kept.entry.id)
+        await review.reject(db, OWNER, project, dropped.entry.id)
+        result = await digest.build_digest(db, project, audience="cloud", budget=10_000)
+        return result.text
+
+    text = run_db(settings, decide_and_digest)
+    tail = text.split("New since", 1)[1]
+    assert "[#1 decision/accepted by #4 " in tail
+    assert "[#2 decision/rejected by #5 " in tail
+    assert "[#3 convention/proposed " in text  # still waiting: unchanged
+    assert "decision/proposed" not in tail
 
 
 # --- through the hook ------------------------------------------------------------
