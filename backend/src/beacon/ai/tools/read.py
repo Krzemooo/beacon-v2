@@ -272,6 +272,15 @@ async def get_session(ctx: ToolContext, args: GetSessionArgs) -> ToolOutput:
     row = await ctx.db.get(AgentSession, args.session_id)
     if row is None:
         raise ToolRefused(f"no session {args.session_id!r}; list_sessions shows the ids")
+    facts = await session_with_events(ctx, row)
+    return untrusted(
+        facts.as_dict(), f"{row.session_id}: {row.status.value}, {len(facts.events)} events"
+    )
+
+
+async def session_with_events(ctx: ToolContext, row: AgentSession) -> SessionFacts:
+    """A session's facts with its last events (``get_session``, and the
+    one-line alert summary in ``ai/alerts.py``)."""
     # Named columns, never the row: tmux and transcripts stay out.
     events = await ctx.db.execute(
         select(
@@ -281,7 +290,7 @@ async def get_session(ctx: ToolContext, args: GetSessionArgs) -> ToolOutput:
             Event.permission_mode,
             Event.received_at,
         )
-        .where(Event.session_id == args.session_id)
+        .where(Event.session_id == row.session_id)
         .order_by(desc(Event.received_at))
         .limit(fence.MAX_EVENTS)
     )
@@ -295,8 +304,7 @@ async def get_session(ctx: ToolContext, args: GetSessionArgs) -> ToolOutput:
         )
         for e in events
     )
-    data = session_facts(row, ctx, facts).as_dict()
-    return untrusted(data, f"{row.session_id}: {row.status.value}, {len(facts)} events")
+    return session_facts(row, ctx, facts)
 
 
 class TranscriptArgs(Args):
