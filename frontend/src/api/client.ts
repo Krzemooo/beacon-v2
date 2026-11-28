@@ -9,6 +9,13 @@ export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
 export type Project = components["schemas"]["ProjectOut"];
 export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
 export type AuditRow = components["schemas"]["AuditRow"];
+export type TaskSummary = components["schemas"]["TaskSummary"];
+export type TaskDetail = components["schemas"]["TaskDetail"];
+export type TaskStatus = components["schemas"]["TaskStatus"];
+export type TaskSpec = components["schemas"]["TaskSpec"];
+export type TaskPatch = components["schemas"]["TaskPatch"];
+export type Assignment = components["schemas"]["AssignmentOut"];
+export type Grant = components["schemas"]["GrantOut"];
 
 export class ApiError extends Error {
   constructor(
@@ -99,6 +106,40 @@ export const api = {
       { method: "DELETE" },
     ),
   unassignedRepos: () => request<UnassignedRepo[]>("/api/repos/unassigned"),
+  tasks: () => request<TaskSummary[]>("/api/tasks"),
+  task: (taskId: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`),
+  taskAssignments: (taskId: string) =>
+    request<Assignment[]>(`/api/tasks/${encodeURIComponent(taskId)}/assignments`),
+  createTask: (body: TaskSpec) =>
+    request<TaskDetail>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
+  // Only the fields present change; `null` clears an optional one.
+  updateTask: (taskId: string, body: TaskPatch) =>
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  setTaskStatus: (taskId: string, status: TaskStatus, result?: string) =>
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
+      method: "POST",
+      body: JSON.stringify(result === undefined ? { status } : { status, result }),
+    }),
+  assignTask: (taskId: string, sessionId: string) =>
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/assign`, {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId }),
+    }),
+  releaseTask: (taskId: string) =>
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/release`, { method: "POST" }),
+  grantTool: (taskId: string, tool: string) =>
+    request<Grant>(`/api/tasks/${encodeURIComponent(taskId)}/grants`, {
+      method: "POST",
+      body: JSON.stringify({ tool }),
+    }),
+  revokeGrant: (taskId: string, grantId: string) =>
+    request<void>(
+      `/api/tasks/${encodeURIComponent(taskId)}/grants/${encodeURIComponent(grantId)}`,
+      { method: "DELETE" },
+    ),
   audit: (beforeId?: number) =>
     request<AuditRow[]>(
       `/api/audit?limit=${AUDIT_PAGE}${beforeId ? `&before_id=${beforeId}` : ""}`,

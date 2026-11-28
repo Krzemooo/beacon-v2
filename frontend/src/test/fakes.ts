@@ -4,7 +4,7 @@ import { createElement } from "react";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
-import type { Project, SessionSummary } from "../api/client";
+import type { Assignment, Project, SessionSummary, TaskDetail } from "../api/client";
 import { panelRoutes } from "../routes";
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
@@ -97,6 +97,47 @@ export function renderWithProviders(
     ),
   );
   return { ...view, queryClient, router };
+}
+
+export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
+  return {
+    task_id: "t1",
+    title: "Fix the flaky test",
+    project_id: null,
+    machine: null,
+    status: "queued",
+    priority: 0,
+    depends_on: null,
+    attempts: 0,
+    max_attempts: 3,
+    permitted_tools: null,
+    created_at: "2026-11-21T12:00:00Z",
+    updated_at: "2026-11-21T12:00:00Z",
+    created_by_kind: "human",
+    created_by_id: "owner",
+    assignment: null,
+    brief: "Find out why test_x fails.",
+    acceptance: null,
+    result: null,
+    grants: [],
+    ...overrides,
+  };
+}
+
+export function lease(overrides: Partial<Assignment> = {}): Assignment {
+  return {
+    assignment_id: "a1",
+    task_id: "t1",
+    session_id: "s1",
+    machine: "mac-mini",
+    claimed_at: "2026-11-21T12:00:00Z",
+    delivered_at: null,
+    released_at: null,
+    outcome: null,
+    lease_expires_at: "2026-11-21T12:15:00Z",
+    brief_pending: true,
+    ...overrides,
+  };
 }
 
 export function project(overrides: Partial<Project> = {}): Project {

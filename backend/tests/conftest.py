@@ -79,7 +79,8 @@ async def _truncate(url: str) -> None:
             await conn.execute(
                 text(
                     "TRUNCATE sessions, events, enrollments, machines, projects, project_repos, "
-                    "hook_outputs, audit, jobs, worker_heartbeat"
+                    "hook_outputs, audit, jobs, worker_heartbeat, tasks, assignments, directives, "
+                    "tool_grants"
                 )
             )
     finally:

@@ -238,3 +238,141 @@ h2 {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
   font-size: 0.85rem;
 }
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 1rem;
+  align-items: start;
+}
+.column h3 {
+  display: inline;
+  margin: 0;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.column > h3 {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+.column summary {
+  cursor: pointer;
+  margin-bottom: 0.5rem;
+}
+.card {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.card button {
+  justify-self: start;
+}
+.card-title a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+.card-title a:hover {
+  text-decoration: underline;
+}
+.card-meta,
+.card-session {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.card-session .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 12rem;
+}
+/* Task status: outlined, so it never reads as a session status chip. */
+.task-chip {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line);
+}
+.task-in_progress,
+.task-assigned {
+  border-color: var(--working);
+}
+.task-blocked,
+.task-review {
+  border-color: var(--waiting);
+}
+.task-failed {
+  border-color: var(--error);
+}
+.task-done {
+  border-color: var(--done);
+}
+.chip-task,
+.chip-tool {
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  text-decoration: none;
+}
+.chip-remove {
+  padding: 0 0.2rem;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.task-form {
+  display: grid;
+  gap: 0.6rem;
+}
+.task-form > label {
+  display: grid;
+  gap: 0.15rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+textarea,
+select {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+}
+.tools {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.tools legend {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 1rem 0 0;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+}
+pre.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  margin: 0.5rem 0;
+}
+.session-picks {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}

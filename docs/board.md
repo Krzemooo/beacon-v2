@@ -1,0 +1,136 @@
+# The task board: design and safety notes
+
+The board moves Beacon from watching coding-agent sessions to handing them work. You create a
+task, lease it to one running session, and the task's brief reaches that session through the
+answer to one of its own hooks. The session reports back through one MCP tool. Everything here
+works without AI: a human drives it from the panel.
+
+Code: `backend/src/beacon/board/`, `backend/src/beacon/domain/tasks.py`, `api/tasks.py`, the panel's
+`views/Tasks*.tsx`.
+
+## Two status axes
+
+A **session's** status (`idle`, `working`, `waiting`, ...) is derived from its hooks: what the
+agent process is doing right now. Beacon never chooses it.
+
+A **task's** status is chosen: how the work is going.
+
+```
+queued -> assigned -> in_progress -> review -> done
+             |  \        |   ^          |
+             |   \       v   |          v
+             |    -> blocked          queued (rework) / failed / cancelled
+             v
+          queued (released) / failed / cancelled          failed -> queued (retry)
+```
+
+A session can be `working` on a task that is `blocked`, and an `idle` session says nothing about
+whether its task is `done`. The panel always shows the two as separate badges.
+
+`assigned`, `in_progress` and `blocked` are the **held** states: exactly the states in which a
+session holds a lease. Leaving them ends the attempt, and the attempt's outcome says why
+(`released`, `review`, `done`, `failed`, `cancelled`, `lease_expired`, `session_ended`,
+`undelivered`). `review` is not held: a reviewed task must not be requeued just because its
+session went quiet afterwards.
+
+## Leases
+
+An assignment is a lease, not a column on the task. A session dying mid-task is the normal case; a
+lease lapses, a foreign key just dangles. The lease history is also what `attempts` counts.
+
+- **Claiming is atomic.** `UPDATE tasks ... WHERE task_id = :id AND status = 'queued'` must return
+  one row, inside a savepoint with the assignment insert. Two partial unique indexes back it: one
+  live lease per task, one live task per session (so a tool grant can never be ambiguous).
+- **Expiry is computed, never stored:** `greatest(claimed_at, session.last_event_received_at) +
+  stale_after`. A session that keeps reporting keeps its task, and "gone dark" has one definition,
+  the same as the sessions board's `stale`.
+- **The lease sweep** is a worker job (`lease_sweep`, every 60 s), so it runs while the app is down.
+  It releases leases of ended and quiet sessions, refunds the attempt when the brief never arrived,
+  and requeues the task or fails it when the attempts are used up. It uses
+  `FOR UPDATE ... SKIP LOCKED`, so two sweepers release each lease once and a sweep never waits.
+- **Lock order.** Every writer locks the task row first, then touches the lease, grants and briefs.
+- **Ownership on every write.** Delivering a brief, answering a permission request and
+  `task_report` all re-check, under the task's lock, that the lease is still live and still this
+  session's. A session that lost its lease cannot report.
+
+## Briefs reach a session as data
+
+A brief is text a human wrote, injected into an agent's context. That is the most sensitive thing
+Beacon does, so:
+
+- **A closed vocabulary with no commands.** The outbox (`directives`) has two kinds, `assign_task`
+  and `withdraw_task`. Each payload is rebuilt field by field before it is stored. There is no
+  `run_command`, behind any flag: the worst a compromised Beacon can do here is put text in front
+  of an agent that still has its own permission prompts. The database's CHECK constraint refuses
+  any other kind.
+- **Framed and attributed.** The rendered text says it comes from the Beacon board, that the
+  fenced part is the operator's brief passed on as data, and that it changes neither the session's
+  instructions nor its permissions. The fence's delimiter contains the directive's random id, and
+  the delimiter is removed from the brief, so text inside the brief cannot close the fence. A long
+  brief is cut, never the framing.
+- **Delivered at most once per event.** The claim is a conditional UPDATE that records the event
+  that carried it (`delivered_event_id`, unique), inside the event's own transaction, together
+  with the stored hook answer. A retried POST replays the stored bytes.
+- **Only to a reporter that will act on it.** The reporter lists its capabilities in
+  `X-Beacon-Hook-Output`; without `directives` nothing is claimed.
+- **Only on hooks that can carry it.** A brief on `SessionStart` or `Stop`; a withdrawal only on
+  `UserPromptSubmit`, never on `Stop` (that would restart an idle session only to tell it to stop).
+- **The Stop loop guard.** On `Stop`, a brief keeps the session going (`additionalContext`, the same
+  mechanism and the same 8-continuation cap as `decision: "block"`). It is exclusive: nothing else
+  rides along. And a `Stop` with `stop_hook_active` (one a hook already continued) never carries a
+  brief, so one brief can never chain straight into the next.
+- **Off means nothing is queued.** With `BEACON_DIRECTIVES_ENABLED` off, assigning stores no brief,
+  so turning the switch on later does not release a backlog.
+
+An idle session that already stopped receives its brief only at its next `SessionStart` or
+`Stop`. The panel shows "brief pending"; if nobody picks it up within
+`BEACON_DIRECTIVE_TTL_SECONDS`, or the session goes quiet first, the sweep releases the task as
+`undelivered` and refunds the attempt.
+
+## Tool grants
+
+A grant lets a session skip Claude Code's permission prompt for one tool. That bypasses the only
+human checkpoint the session has, so it is kept as narrow as possible:
+
+- **Allow only.** There is no remote deny; without a grant the human is asked, which is the safe
+  default.
+- **Exact tool names.** A task's `permitted_tools` is a list of plain identifiers (`Bash`, `Edit`,
+  `mcp__server__tool`). `*`, `all`, globs and Claude Code's `Bash(...)` rule syntax are refused;
+  matching is exact, case-sensitive string equality.
+- **Tied to one live lease, with a TTL.** Rows in `tool_grants`: 30 minutes from the assignment,
+  or at most 10 minutes from an **Allow** click (`answer_permission`). Releasing, reporting, the
+  sweep, or removing the tool from the task ends a grant at once.
+- **Only a human grants.** Setting `permitted_tools` and `answer_permission` refuse every other
+  actor; a later chat action passes the approving human (ADR-037 keeps `answer_permission` off
+  `auto`).
+- **Read, never consumed.** The `PermissionRequest` hook fires once per tool call; one query checks
+  lease, task, allowlist and grant every time.
+- **Two switches each side.** `BEACON_PERMISSIONS_ENABLED` on the server, `BEACON_PERMISSIONS=1` on
+  the machine. They are not the brief switches: sending text and skipping a prompt are different
+  powers.
+- **The reporter's last guard.** The answer is `{"behavior": "allow"}` and nothing else (no
+  `updatedInput`, no `updatedPermissions`). The granted tool travels beside the answer, and the
+  reporter prints the allow only if it equals the hook's own `tool_name`. A grant for `Edit` can
+  never approve a `Bash` call, even if the server were wrong.
+
+`answer_permission` cannot answer the prompt already on screen: that hook returned within seconds.
+It lets the session's next requests for that tool through.
+
+## Why workers get one MCP tool
+
+Beacon v1 kept worker sessions blind to the board: a session that could list tasks could also see
+everyone else's work. v2 adds exactly one tool, `task_report`, and keeps that property:
+
+- it needs the session principal (an enrolled machine's token plus one of that machine's own
+  sessions), derived by the server;
+- it takes no task id: it acts on the caller's own live lease and nothing else;
+- `done` always lands in `review`, so a human judges the result against the task's acceptance
+  criteria;
+- the result is untrusted text: the panel shows it as plain text, never as markup;
+- every call is audited.
+
+## Audit
+
+Every write is one `audit` row stamped with its principal: `task.create`, `task.update`,
+`task.assign`, `task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.report`
+(the session), `task.deliver` and `task.sweep` (`system`).

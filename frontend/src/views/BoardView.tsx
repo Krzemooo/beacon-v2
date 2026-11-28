@@ -6,6 +6,7 @@ import { StatusChip } from "../components/StatusChip";
 import type { PanelContext } from "../PanelLayout";
 import { sessionsKey, useProjects, useSessions } from "../queries";
 import { ago, sortSessions, upsertSession } from "../sessions";
+import { tasksBySession, useTasks } from "../tasks";
 
 const CLOCK_MS = 5_000;
 
@@ -19,6 +20,8 @@ export function BoardView() {
   // project_id -> slug, for the project links. The same ["projects"] entry the
   // Projects page uses; until it loads rows just show the reporter's text.
   const slugs = new Map(useProjects().data?.map((p) => [p.project_id, p.slug]));
+  // session_id -> the task it holds, for the "task:" chip.
+  const held = tasksBySession(useTasks().data ?? []);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -100,7 +103,14 @@ export function BoardView() {
                       (s.project ?? "—")
                     )}
                   </td>
-                  <td className="message">{s.last_message ?? ""}</td>
+                  <td className="message">
+                    {held.has(s.session_id) && (
+                      <Link className="chip chip-task" to={`/tasks/${held.get(s.session_id)!.task_id}`}>
+                        task: {held.get(s.session_id)!.title}
+                      </Link>
+                    )}
+                    {s.last_message ?? ""}
+                  </td>
                   <td>
                     <time dateTime={s.last_event_received_at}>
                       {ago(s.last_event_received_at, now)}

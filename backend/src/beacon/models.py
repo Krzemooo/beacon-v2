@@ -27,6 +27,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from beacon.db import Base
 from beacon.domain.status import SessionStatus
+from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 
 # Stored as short text ("idle", "working", ...) with a CHECK constraint, not
 # as a native Postgres ENUM type: adding a value to a native enum needs
@@ -35,6 +36,15 @@ from beacon.domain.status import SessionStatus
 session_status = Enum(
     SessionStatus,
     name="session_status",
+    native_enum=False,
+    create_constraint=True,
+    length=16,
+    values_callable=lambda enum: [member.value for member in enum],
+)
+
+task_status = Enum(
+    TaskStatus,
+    name="task_status",
     native_enum=False,
     create_constraint=True,
     length=16,
@@ -285,3 +295,179 @@ class WorkerHeartbeat(Base):
     seen_at: Mapped[datetime] = mapped_column(Timestamp)
 
     __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+
+# --- the Board (tasks, leases, directives, tool grants) -----------------------
+
+# The actor kinds of PLAN-004 §2.3, the same list as the audit table's CHECK.
+ACTOR_KINDS_SQL = (
+    "('human', 'machine', 'session', 'orchestrator', 'policy', 'agent_conn', 'system')"
+)
+
+
+def _in(values: list[str]) -> str:
+    return "(" + ", ".join(f"'{value}'" for value in values) + ")"
+
+
+class Task(Base):
+    """A piece of work on the board, waiting for or held by a session."""
+
+    __tablename__ = "tasks"
+
+    task_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    # At most 6,000 characters, so a framed brief fits Claude Code's
+    # 10,000-character context budget.
+    brief: Mapped[str] = mapped_column(Text)
+    # Only sessions of this project may take the task (None: any project).
+    project_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("projects.project_id", ondelete="SET NULL")
+    )
+    # Only sessions on this machine (its name, as in sessions.machine).
+    machine: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[TaskStatus] = mapped_column(task_status)
+    priority: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # RESTRICT: a task others depend on cannot disappear under them.
+    depends_on: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("tasks.task_id", ondelete="RESTRICT")
+    )
+    acceptance: Mapped[str | None] = mapped_column(Text)
+    # How many times the task was assigned (an undelivered brief is refunded).
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    max_attempts: Mapped[int] = mapped_column(Integer, server_default=text("3"))
+    # The tool allowlist: a sorted list of exact tool names, or None. [] and
+    # None differ: [] means someone decided to grant nothing.
+    permitted_tools: Mapped[list[str] | None] = mapped_column(JSONB)
+    result: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp)
+    created_by_kind: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[str] = mapped_column(Text)
+
+    __table_args__ = (
+        # The board's order: best work first, then FIFO.
+        Index("ix_tasks_board", "status", text("priority DESC"), "created_at"),
+        CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
+        CheckConstraint("attempts >= 0", name="attempts_not_negative"),
+        CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
+    )
+
+
+class Assignment(Base):
+    """One attempt: a task leased to one session. ``released_at IS NULL``
+    is what "live" means.
+
+    There is no stored lease expiry: it is computed as
+    ``greatest(claimed_at, session.last_event_received_at) + stale_after``,
+    so a session that keeps reporting keeps its lease.
+    """
+
+    __tablename__ = "assignments"
+
+    assignment_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[str] = mapped_column(Text, ForeignKey("tasks.task_id", ondelete="CASCADE"))
+    session_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("sessions.session_id", ondelete="CASCADE")
+    )
+    machine: Mapped[str] = mapped_column(Text)
+    claimed_at: Mapped[datetime] = mapped_column(Timestamp)
+    # When the brief reached the session (None while it is pending, and
+    # always None when directives are switched off).
+    delivered_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    outcome: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        Index("ix_assignments_task_id", "task_id"),
+        # At most one live lease per task, and at most one live task per
+        # session: the database enforces both, so two concurrent assigns
+        # cannot both win, and a tool grant is never ambiguous.
+        Index(
+            "uq_assignments_live_task",
+            "task_id",
+            unique=True,
+            postgresql_where=text("released_at IS NULL"),
+        ),
+        Index(
+            "uq_assignments_live_session",
+            "session_id",
+            unique=True,
+            postgresql_where=text("released_at IS NULL"),
+        ),
+        CheckConstraint(f"outcome IN {_in([o.value for o in AssignmentOutcome])}", name="outcome"),
+    )
+
+
+class Directive(Base):
+    """The outbox: one message for one session, delivered at most once, on
+    the response to one of its hooks."""
+
+    __tablename__ = "directives"
+
+    directive_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    session_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("sessions.session_id", ondelete="CASCADE")
+    )
+    task_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("tasks.task_id", ondelete="CASCADE")
+    )
+    assignment_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("assignments.assignment_id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    # Rebuilt by the kind's validator: only the fields the kind defines.
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    created_by_kind: Mapped[str] = mapped_column(Text)
+    created_by_id: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    delivered_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # Unique: one event carries at most one directive, and a retried event
+    # finds the directive it already carried.
+    delivered_event_id: Mapped[str | None] = mapped_column(Text, unique=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        # Keeps the lookup on every carrying hook cheap: only pending rows.
+        Index(
+            "ix_directives_pending",
+            "session_id",
+            "created_at",
+            postgresql_where=text("delivered_at IS NULL AND cancelled_at IS NULL"),
+        ),
+        Index("ix_directives_task_id", "task_id"),
+        CheckConstraint("kind IN ('assign_task', 'withdraw_task')", name="kind"),
+        CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
+    )
+
+
+class ToolGrant(Base):
+    """Permission for a session to skip the prompt for one named tool, for
+    a short time, while it holds one particular assignment. Allow-only."""
+
+    __tablename__ = "tool_grants"
+
+    grant_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    assignment_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("assignments.assignment_id", ondelete="CASCADE")
+    )
+    tool: Mapped[str] = mapped_column(Text)
+    granted_at: Mapped[datetime] = mapped_column(Timestamp)
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    granted_by_kind: Mapped[str] = mapped_column(Text)
+    granted_by_id: Mapped[str] = mapped_column(Text)
+    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # Why it exists: created with the assignment, or by answer_permission.
+    reason: Mapped[str] = mapped_column(Text)
+
+    __table_args__ = (
+        Index(
+            "ix_tool_grants_live",
+            "assignment_id",
+            "tool",
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        CheckConstraint("reason IN ('assignment', 'answer_permission')", name="reason"),
+        CheckConstraint("expires_at > granted_at", name="expires_after_granted"),
+        CheckConstraint(f"granted_by_kind IN {ACTOR_KINDS_SQL}", name="granted_by_kind"),
+    )

@@ -36,6 +36,9 @@ INGEST_SECRET=smoke-ingest-$(openssl rand -hex 8)
   echo "BEACON_INGEST_SECRET=$INGEST_SECRET"
   # On here so the hook-answer path can be checked end to end.
   echo "BEACON_HOOK_PROJECT_NOTICE=true"
+  # On so the board's brief and grant can be checked against the real image.
+  echo "BEACON_DIRECTIVES_ENABLED=true"
+  echo "BEACON_PERMISSIONS_ENABLED=true"
 } > "$ENV_FILE"
 
 compose build app
@@ -202,6 +205,39 @@ curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"project.repo_add"'
 # The assignment reached the open stream as a session frame with a project.
 wait_for_stream '"session_id":"project-session".*"project_id":"[0-9a-f]'
 kill "$STREAM_PID"; STREAM_PID=""
+
+step "the task board: closed without a login, migration applied"
+expect_code 401 "$URL/api/tasks"
+[ "$(db_query "SELECT version_num FROM alembic_version")" = 0007 ]
+
+step "the task board: create, assign, brief on Stop, grant on PermissionRequest, report"
+board_event() {  # board_event <event_id> <hook> [extra json fields]
+  printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"answer-session","hook_event_name":"%s","status":"idle","timestamp":"%s"%s}' \
+    "$1" "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${3:-}"
+}
+post_board() {  # post_board <event_id> <hook> <capabilities> <output file> [extra json fields]
+  curl -s -o "$4" -w '%{http_code}' -X POST "$URL/events" \
+    -H "Authorization: Bearer $MACHINE_TOKEN" -H 'Content-Type: application/json' \
+    -H "X-Beacon-Hook-Output: $3" -d "$(board_event "$1" "$2" "${5:-}")"
+}
+TASK=$(curl -fsS -b "$JAR" -X POST "$URL/api/tasks" -H 'Content-Type: application/json' \
+  -d '{"title":"Smoke task","brief":"Say hello.","permitted_tools":["Bash"]}' |
+  python3 -c "import json,sys; print(json.load(sys.stdin)['task_id'])")
+curl -fsS -b "$JAR" -X POST "$URL/api/tasks/$TASK/assign" -H 'Content-Type: application/json' \
+  -d '{"session_id":"answer-session"}' | grep -q '"status":"assigned"'
+BRIEF=$(mktemp)
+[ "$(post_board board-stop-1 Stop context,directives "$BRIEF")" = 200 ]
+grep -q 'BEACON-BRIEF-' "$BRIEF"
+grep -q 'Say hello.' "$BRIEF"
+curl -fsS -b "$JAR" "$URL/api/tasks/$TASK" | grep -q '"status":"in_progress"'
+[ "$(post_board board-perm-1 PermissionRequest permissions "$BRIEF" ',"tool_name":"Bash"')" = 200 ]
+grep -q '"granted_tool":"Bash"' "$BRIEF"
+[ "$(post_board board-perm-2 PermissionRequest permissions /dev/null ',"tool_name":"Edit"')" = 204 ]
+rm -f "$BRIEF"
+REPORT='{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"task_report","arguments":{"outcome":"done","result":"hello"}}}'
+mcp "$REPORT" -H 'X-Beacon-Session: answer-session' | tee /dev/stderr | grep -q '"status":"review"'
+curl -fsS -b "$JAR" "$URL/api/tasks/$TASK" | grep -q '"status":"review"'
+curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"task.report"'
 
 step "a stopped worker does not make the app unhealthy"
 compose stop worker

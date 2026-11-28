@@ -1,0 +1,13 @@
+"""The Board: tasks queued for sessions, leased to one session at a time.
+
+* ``service.py``: every write (create, assign, release, status, report,
+  answer_permission), with its rules and audit rows. HTTP routes, the MCP
+  tool, the worker and (later) chat actions all call it.
+* ``directives.py``: the outbox, how a brief reaches a running session.
+* ``grants.py``: tool grants, allow-only and short-lived.
+* ``hookout.py``: the two hook-response contributors.
+* ``sweep.py``: the lease sweep job.
+* ``mcp_tools.py``: the ``task_report`` MCP tool.
+
+Design and safety notes: ``docs/board.md``.
+"""
