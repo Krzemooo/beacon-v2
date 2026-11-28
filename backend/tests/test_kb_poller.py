@@ -58,8 +58,12 @@ def test_poll_is_scheduled_only_with_a_kb(database_url: str) -> None:
     plugins.load()
     off = Settings(database_url=database_url)
     on = Settings(database_url=database_url, kb_url="http://kb.example:3000/.fs")
+    writes = Settings(database_url=database_url, kb_url=on.kb_url, kb_write_url=on.kb_url)
     assert not schedule["kb.poll"].when(off)
     assert schedule["kb.poll"].when(on)
+    # The writer needs the write URL as well.
+    assert not schedule["kb.write"].when(on)
+    assert schedule["kb.write"].when(writes)
 
 
 def test_first_poll_indexes_linked_pages_only(settings: Settings, fake: FakeKb) -> None:
