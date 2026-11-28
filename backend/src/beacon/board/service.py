@@ -22,7 +22,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -103,8 +103,12 @@ class TaskPatch(BaseModel):
     """Only the fields present change; ``null`` clears an optional field.
 
     There is no ``status`` here on purpose: a transition has rules and side
-    effects that a title edit must never trigger by accident.
+    effects that a title edit must never trigger by accident. Unknown fields
+    are refused (422), so ``{"status": "done"}`` fails loudly instead of
+    being silently ignored.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     title: Title | None = None
     brief: Brief | None = None
