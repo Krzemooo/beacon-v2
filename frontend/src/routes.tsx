@@ -2,6 +2,7 @@ import { Navigate, type RouteObject } from "react-router";
 import { NotFound, PanelLayout } from "./PanelLayout";
 import { BoardView } from "./views/BoardView";
 import { AuditView } from "./views/AuditView";
+import { ChatView } from "./views/ChatView";
 import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
@@ -27,6 +28,8 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/projects", element: <ProjectsView /> },
         { path: "/projects/:slug", element: <ProjectDetailView /> },
         { path: "/review", element: <ReviewQueue /> },
+        // One optional segment: starting a conversation keeps the page mounted.
+        { path: "/chat/:conversationId?", element: <ChatView /> },
         { path: "/audit", element: <AuditView /> },
         { path: "/settings", element: <SettingsView /> },
         { path: "*", element: <NotFound /> },
