@@ -7,7 +7,7 @@ and checked on a running container on its own, but nothing is announced until al
 |---|---|---|
 | **Foundations** | Schema, machine identity and audit log, projects and repository mapping, background worker and live updates across processes, hook answers, MCP endpoint, routed panel with Projects and Audit pages | In progress, nearly done |
 | **Board** | Tasks and assignments (leases); work handed to a session through the hook response at `Stop` / `SessionStart` | Planned |
-| **Agent ledger** | A per-project record of what agents did and decided, kept alongside the sessions | Planned |
+| **Agent ledger** | A per-project, append-only record of what agents found and decided, for agents of any vendor: REST, `beacon-log` CLI and MCP tools, budgeted digests at session start, human review of proposals ([`ledger.md`](ledger.md)) | In review |
 | **KB link** | Connect a project to a knowledge base: show, search and link its pages | Planned |
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector | Planned |
 | **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions | Planned |

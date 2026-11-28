@@ -4,6 +4,10 @@
     beacon-worker enqueue KIND [JSON] add a job, e.g. `enqueue sleep '{"seconds": 5}'`
         [--timeout SECONDS]           ... with its own limit per attempt
     beacon-worker healthcheck         exit 0 if the worker loop ran recently
+    beacon-worker run-once KIND [JSON] run one job right here, now, and commit
+        [--now DATE]                  ... as if it were DATE (jobs that read
+                                      `now` from their payload, e.g. the
+                                      ledger's partition job)
 
 The worker is the same image and code as the app, started with a different
 command. It never migrates the database (only the app does, at start); it
@@ -285,6 +289,37 @@ async def _enqueue(
     return 0
 
 
+async def _run_once(settings: Settings, kind: str, payload: str | None, now: str | None) -> int:
+    """Run one handler in this process, outside the queue: for operators
+    checking a job, and for acceptance checks that need a chosen date."""
+    data = json.loads(payload) if payload else {}
+    if not isinstance(data, dict):
+        print("payload must be a JSON object", file=sys.stderr)
+        return 2
+    if now is not None:
+        data["now"] = now
+    fn = handlers.get(kind)
+    if fn is None:
+        print(
+            f"no handler for job kind {kind!r}; known: {', '.join(sorted(handlers))}",
+            file=sys.stderr,
+        )
+        return 2
+    engine = create_engine(settings.database_url)
+    try:
+        async with create_session_factory(engine)() as db:
+            await check_schema(db, settings)
+            await fn(db, data)
+            await db.commit()
+    except SchemaNotAtHead as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    finally:
+        await engine.dispose()
+    print(f"{kind}: done")
+    return 0
+
+
 def healthcheck(settings: Settings, max_age_seconds: float = 60) -> int:
     try:
         age = time.time() - settings.worker_heartbeat_file.stat().st_mtime
@@ -301,6 +336,10 @@ def main(argv: list[str] | None = None) -> None:
     enqueue.add_argument("payload", nargs="?", help="JSON object")
     enqueue.add_argument("--timeout", type=float, help="seconds one attempt may run")
     sub.add_parser("healthcheck", help="exit 0 if the worker loop ran in the last minute")
+    run_once = sub.add_parser("run-once", help="run one job now, in this process")
+    run_once.add_argument("kind")
+    run_once.add_argument("payload", nargs="?", help="JSON object")
+    run_once.add_argument("--now", help="the date (or ISO datetime) the job should assume")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -310,4 +349,6 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(asyncio.run(_enqueue(settings, args.kind, args.payload, args.timeout)))
     if args.command == "healthcheck":
         sys.exit(healthcheck(settings))
+    if args.command == "run-once":
+        sys.exit(asyncio.run(_run_once(settings, args.kind, args.payload, args.now)))
     sys.exit(asyncio.run(_run(settings)))

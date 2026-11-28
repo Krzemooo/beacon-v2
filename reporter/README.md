@@ -113,6 +113,34 @@ curl -s https://beacon.example/mcp -H "Authorization: $H" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"beacon_whoami","arguments":{}}}'
 ```
 
+## The ledger CLI (`beacon-log`)
+
+`install` also puts `beacon_log.py` and its shim `beacon-log.sh` in `~/.beacon`. They let any agent
+or script write to and read from a project's agent ledger (design: `docs/ledger.md`). Like the
+reporter it is standard library only (Python 3.9+), and it uses the same `~/.beacon/env` and
+token. Unlike the reporter it fails loudly: a refused entry is a non-zero exit code and a message.
+
+```sh
+L=~/.beacon/beacon-log.sh
+$L append finding "The cache key ignores the locale" --session <beacon-session-id>
+$L append decision "Pool size 8" --subject db/pool --body "Benchmarked at 8 and 16."
+$L digest --session <id>              # the digest for this session's project
+$L tail --session <id> --types decision,question
+```
+
+The session id is the one Beacon gives the session (it is in the digest header); `BEACON_SESSION_ID`
+works instead of `--session`. Entries always go to that session's project. A decision is stored
+as a proposal until a human accepts it in the panel. Text that looks like a secret is refused.
+`BEACON_LOG_TIMEOUT` (seconds, default 10) bounds each request.
+
+A model without tools is wrapped instead (the wrapper contract in `docs/ledger.md`):
+
+```sh
+$L digest --tool local-llm --start-session --audience lan 2>session.txt >digest.txt
+# ... run the model with digest.txt before the prompt, its answer in answer.txt ...
+$L append --from-model-output answer.txt --session "$(sed -n 's/^beacon-session-id: //p' session.txt)"
+```
+
 ## Machines set up for Beacon v1
 
 The event format and the HMAC tokens from the shared `BEACON_INGEST_SECRET` are unchanged. A v1

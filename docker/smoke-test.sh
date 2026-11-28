@@ -39,6 +39,8 @@ INGEST_SECRET=smoke-ingest-$(openssl rand -hex 8)
   # On so the board's brief and grant can be checked against the real image.
   echo "BEACON_DIRECTIVES_ENABLED=true"
   echo "BEACON_PERMISSIONS_ENABLED=true"
+  # And the ledger digest in the SessionStart answer.
+  echo "BEACON_LEDGER_DIGEST_ENABLED=true"
 } > "$ENV_FILE"
 
 compose build app
@@ -208,7 +210,7 @@ kill "$STREAM_PID"; STREAM_PID=""
 
 step "the task board: closed without a login, migration applied"
 expect_code 401 "$URL/api/tasks"
-[ "$(db_query "SELECT version_num FROM alembic_version")" = 0007 ]
+[ "$(db_query "SELECT to_regclass('tasks') IS NOT NULL")" = t ]
 
 step "the task board: create, assign, brief on Stop, grant on PermissionRequest, report"
 board_event() {  # board_event <event_id> <hook> [extra json fields]
@@ -238,6 +240,70 @@ REPORT='{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"task_rep
 mcp "$REPORT" -H 'X-Beacon-Session: answer-session' | tee /dev/stderr | grep -q '"status":"review"'
 curl -fsS -b "$JAR" "$URL/api/tasks/$TASK" | grep -q '"status":"review"'
 curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"task.report"'
+
+step "the ledger: migration applied, the project has its partitions"
+expect_code 401 "$URL/api/ledger/review"
+[ "$(db_query "SELECT version_num FROM alembic_version")" = 0008 ]
+[ "$(db_query "SELECT count(*) FROM pg_inherits WHERE inhparent = 'ledger'::regclass")" = 1 ]
+
+step "the ledger: the installed beacon-log appends as its session, to its session's project"
+LOG="$FAKE_HOME/.beacon/beacon-log.sh"
+test -x "$LOG"
+beacon_log() { HOME="$FAKE_HOME" BEACON_SESSION_ID=project-session "$LOG" "$@"; }
+beacon_log append finding "The smoke cache ignores the locale" | grep -q '^#1 '
+DECISION=$(beacon_log append decision "Pool size 8" --subject db/pool | awk '{print $2}')
+# A secret is refused before it is stored, and the CLI says so.
+! beacon_log append finding "token ghp_$(printf 'a1%.0s' $(seq 1 20))" 2>/dev/null
+[ "$(db_query "SELECT count(*) FROM ledger WHERE summary LIKE '%ghp_%'")" = 0 ]
+# Same id twice: stored once (201, then 200). A session without its header: 401.
+ENTRY_ID=01JZZZZZZZZZZZZZZZZZZZZZZZ
+ledger_post() {  # ledger_post [extra curl args...]
+  curl -s -o /dev/null -w '%{http_code}' -X POST "$URL/api/ledger/entries" \
+    -H "Authorization: Bearer $MACHINE_TOKEN" -H 'Content-Type: application/json' "$@" \
+    -d "{\"id\":\"$ENTRY_ID\",\"type\":\"question\",\"summary\":\"Who owns the cron job?\"}"
+}
+[ "$(ledger_post -H 'X-Beacon-Session: project-session')" = 201 ]
+[ "$(ledger_post -H 'X-Beacon-Session: project-session')" = 200 ]
+[ "$(ledger_post)" = 401 ]
+[ "$(db_query "SELECT count(*) FROM ledger")" = 3 ]
+# Append-only is the database's rule, not just the API's.
+! db_query "UPDATE ledger SET summary = 'edited'" 2>/dev/null
+
+step "the ledger: digests, fenced, by CLI and in the SessionStart hook answer"
+DIGEST=$(beacon_log digest --no-advance)
+echo "$DIGEST"
+printf '%s' "$DIGEST" | grep -q '^Beacon ledger · project smoke'
+printf '%s' "$DIGEST" | grep -q '^<<<BEGIN BEACON LEDGER DATA'
+printf '%s' "$DIGEST" | grep -q 'db/pool: Pool size 8'
+HOOK=$(mktemp)
+curl -fsS -o "$HOOK" -X POST "$URL/events" -H "Authorization: Bearer $MACHINE_TOKEN" \
+  -H 'Content-Type: application/json' -H 'X-Beacon-Hook-Output: context' \
+  -d "$(post_repo_event ledger-start-1)"
+grep -q 'BEGIN BEACON LEDGER DATA' "$HOOK"
+grep -q 'Who owns the cron job?' "$HOOK"
+rm -f "$HOOK"
+
+step "the ledger: a human accepts the proposal; quarantine hides a session"
+curl -fsS -b "$JAR" "$URL/api/ledger/review" | grep -q "\"id\":\"$DECISION\""
+curl -fsS -b "$JAR" -X POST "$URL/api/projects/smoke/ledger/entries/$DECISION/accept" \
+  -H 'Content-Type: application/json' -d '{"reason":"benchmarked"}' | grep -q '"status":"accepted"'
+expect_code 401 -X POST "$URL/api/projects/smoke/ledger/entries/$DECISION/accept" \
+  -H "Authorization: Bearer $MACHINE_TOKEN" -H 'X-Beacon-Session: project-session' \
+  -H 'Content-Type: application/json' -d '{}'
+[ "$(curl -fsS -b "$JAR" "$URL/api/ledger/review")" = '[]' ]
+curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"ledger.accept"'
+QUARANTINE=$(curl -fsS -b "$JAR" -X POST "$URL/api/ledger/quarantine" \
+  -H 'Content-Type: application/json' \
+  -d '{"project":"smoke","source_kind":"session","source_id":"project-session","reason":"smoke"}' |
+  python3 -c "import json,sys; print(json.load(sys.stdin)['quarantine_id'])")
+! curl -fsS -b "$JAR" "$URL/api/projects/smoke/ledger/digest" | grep -q 'smoke cache'
+curl -fsS -b "$JAR" -X DELETE "$URL/api/ledger/quarantine/$QUARANTINE" | grep -q '"lifted_at":"20'
+curl -fsS -b "$JAR" "$URL/api/projects/smoke/ledger/digest" | grep -q 'smoke cache'
+
+step "the ledger: partition maintenance runs in the worker with a chosen clock"
+compose exec -T worker beacon-worker run-once ledger.partitions --now 2030-01-01
+[ "$(db_query "SELECT to_regclass('ephemeral_d_20300108') IS NOT NULL")" = t ]
+curl -fsS -b "$JAR" "$URL/api/ledger/health" | grep -q '"default_partition_rows":0'
 
 step "a stopped worker does not make the app unhealthy"
 compose stop worker

@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../api/client";
+import { QuarantineButton } from "../components/QuarantineButton";
 import { machinesKey, useMachines } from "../queries";
 import { ago } from "../sessions";
 
@@ -79,6 +80,7 @@ export function MachinesView() {
                 <th>Hostname</th>
                 <th>Enrolled</th>
                 <th>Last report</th>
+                <th>Ledger</th>
                 <th />
               </tr>
             </thead>
@@ -89,6 +91,9 @@ export function MachinesView() {
                   <td>{m.hostname ?? "—"}</td>
                   <td>{ago(m.enrolled_at)} ago</td>
                   <td>{m.last_seen_at ? `${ago(m.last_seen_at)} ago` : "never"}</td>
+                  <td>
+                    <QuarantineButton kind="machine" id={m.machine_id} label={m.name} />
+                  </td>
                   <td>
                     {m.revoked_at ? (
                       "revoked"

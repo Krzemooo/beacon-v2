@@ -19,6 +19,7 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 from testcontainers.community.postgres import PostgresContainer
 
 from beacon.auth.passwords import hash_password
@@ -76,15 +77,32 @@ async def _truncate(url: str) -> None:
     engine = create_engine(url)
     try:
         async with engine.begin() as conn:
+            # Per-project ledger partitions are tables: TRUNCATE would empty
+            # them but leave them behind, and hundreds of leftover partitions
+            # slow every later query's planning. Drop them.
+            await drop_project_partitions(conn)
             await conn.execute(
                 text(
                     "TRUNCATE sessions, events, enrollments, machines, projects, project_repos, "
                     "hook_outputs, audit, jobs, worker_heartbeat, tasks, assignments, directives, "
-                    "tool_grants"
+                    "tool_grants, ledger_counters, ledger, ephemeral, ledger_current, "
+                    "ledger_cursors, ledger_retracted, ledger_quarantine"
                 )
             )
     finally:
         await engine.dispose()
+
+
+async def drop_project_partitions(conn: AsyncConnection) -> None:
+    names = await conn.scalars(
+        text(
+            "SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+            "WHERE i.inhparent IN ('ledger'::regclass, 'ledger_current'::regclass)"
+        )
+    )
+    for name in list(names):
+        # The names come from pg_class and match ledger(_current)_p_<n>.
+        await conn.exec_driver_sql(f'DROP TABLE "{name}"')
 
 
 @pytest.fixture

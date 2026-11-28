@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 import beacon.models  # noqa: F401  (imported for its side effect: registers the tables)
 from beacon.config import get_settings
 from beacon.db import Base
+from beacon.partitions import include_name
 
 config = context.config
 
@@ -40,13 +41,18 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        include_name=include_name,
     )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def do_run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # include_name: runtime partitions (one per project, one per day) are
+    # data, not schema; autogenerate must not offer to drop them.
+    context.configure(
+        connection=connection, target_metadata=target_metadata, include_name=include_name
+    )
     with context.begin_transaction():
         context.run_migrations()
 

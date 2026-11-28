@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api, type Project } from "../api/client";
 import { StatusChip } from "../components/StatusChip";
 import {
@@ -11,6 +11,20 @@ import {
   useRefreshProjects,
 } from "../queries";
 import { ago } from "../sessions";
+import { CurrentTab } from "./project/CurrentTab";
+import { DigestPreview } from "./project/DigestPreview";
+import { LedgerTab } from "./project/LedgerTab";
+import { ReviewQueue } from "./project/ReviewQueue";
+
+// The page's tabs, kept in the URL (?tab=ledger) so a link opens the right one.
+const TABS = [
+  ["overview", "Overview"],
+  ["ledger", "Ledger"],
+  ["current", "Current"],
+  ["review", "Review"],
+  ["digest", "Digest"],
+] as const;
+type Tab = (typeof TABS)[number][0];
 
 export function ProjectDetailView() {
   const { slug = "" } = useParams();
@@ -33,6 +47,9 @@ export function ProjectDetailView() {
 function ProjectDetail({ project }: { project: Project }) {
   const { slug } = project;
   const archived = project.archived_at !== null;
+  const [params, setParams] = useSearchParams();
+  const wanted = params.get("tab");
+  const tab: Tab = TABS.some(([id]) => id === wanted) ? (wanted as Tab) : "overview";
 
   return (
     <section>
@@ -43,11 +60,31 @@ function ProjectDetail({ project }: { project: Project }) {
         </h2>
         <span className="mono">{slug}</span>
       </div>
-      {/* Later packages add tabs (ledger, KB, ...) here; for now the page is one column. */}
-      <EditForm project={project} />
-      <Repos project={project} />
-      <RecentSessions slug={slug} />
-      <Lifecycle project={project} archived={archived} />
+      <nav aria-label="Project sections">
+        {TABS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={tab === id ? "tab active" : "tab"}
+            aria-current={tab === id ? "page" : undefined}
+            onClick={() => setParams(id === "overview" ? {} : { tab: id })}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {tab === "overview" && (
+        <>
+          <EditForm project={project} />
+          <Repos project={project} />
+          <RecentSessions slug={slug} />
+          <Lifecycle project={project} archived={archived} />
+        </>
+      )}
+      {tab === "ledger" && <LedgerTab slug={slug} archived={archived} />}
+      {tab === "current" && <CurrentTab slug={slug} />}
+      {tab === "review" && <ReviewQueue slug={slug} />}
+      {tab === "digest" && <DigestPreview slug={slug} />}
     </section>
   );
 }

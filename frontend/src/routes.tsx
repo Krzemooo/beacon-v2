@@ -5,6 +5,7 @@ import { AuditView } from "./views/AuditView";
 import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
+import { ReviewQueue } from "./views/project/ReviewQueue";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
 
@@ -24,6 +25,7 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/machines", element: <MachinesView /> },
         { path: "/projects", element: <ProjectsView /> },
         { path: "/projects/:slug", element: <ProjectDetailView /> },
+        { path: "/review", element: <ReviewQueue /> },
         { path: "/audit", element: <AuditView /> },
         { path: "*", element: <NotFound /> },
       ],

@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useOutletContext } from "react-router";
 import { api, type SessionSummary } from "../api/client";
+import { QuarantineButton } from "../components/QuarantineButton";
 import { StatusChip } from "../components/StatusChip";
 import type { PanelContext } from "../PanelLayout";
 import { sessionsKey, useProjects, useSessions } from "../queries";
@@ -129,6 +130,9 @@ export function BoardView() {
                       >
                         Ack
                       </button>
+                    )}{" "}
+                    {s.project_id && (
+                      <QuarantineButton kind="session" id={s.session_id} label={s.session_id} />
                     )}
                   </td>
                 </tr>
