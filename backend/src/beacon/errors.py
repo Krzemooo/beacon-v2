@@ -29,3 +29,13 @@ class NotFound(DomainError):
 
 class Conflict(DomainError):
     status_code = 409
+
+
+class Unprocessable(DomainError):
+    """Well-formed but refused content (a secret in a ledger entry)."""
+
+    status_code = 422
+
+
+class TooManyRequests(DomainError):
+    status_code = 429
