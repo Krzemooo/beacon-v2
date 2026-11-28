@@ -8,16 +8,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import plugins
+from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.kb import poller
 from beacon.kb.base import KnowledgeBase
 from beacon.kb.silverbullet import SilverBulletKb
-from beacon.models import KbPage, KbSyncState, Project
+from beacon.ledger import append, queries, review
+from beacon.models import KbAdrRequest, KbPage, KbSyncState, Project
 from beacon.worker.registry import schedule
 from tests.board_helpers import run_db
 from tests.fakes.fake_kb import FakeKb
 from tests.kb_helpers import seeded_kb
-from tests.ledger_helpers import make_project
+from tests.ledger_helpers import add, agent, make_project
 
 NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
@@ -185,3 +187,102 @@ def test_a_failing_listing_is_recorded(settings: Settings) -> None:
     sync = run_db(settings, state)
     assert (sync.last_poll_at, sync.last_ok_at) == (NOW, None)
     assert sync.last_error is not None and "500" in sync.last_error
+
+
+# --- step 4: ADR status changes flow back into the ledger -------------------------
+
+ADR = "projects/demo/30-Decisions/ADR-001-use-postgres"
+
+
+def decisions(settings: Settings, project_id: str) -> list[queries.Entry]:
+    async def go(db: AsyncSession) -> list[queries.Entry]:
+        return await queries.tail(
+            db, project_id, now=NOW, audience=None, types=["decision"], include_hidden=True
+        )
+
+    return run_db(settings, go)
+
+
+def test_superseded_in_the_kb_becomes_a_ledger_entry_once(settings: Settings, fake: FakeKb) -> None:
+    demo = link(settings, "demo", "projects/demo")
+    # The first poll is the baseline: statuses seen for the first time are
+    # not changes.
+    assert poll(settings, fake.kb()).transitions == []
+    assert decisions(settings, demo) == []
+
+    fake.human_edit(ADR, "---\nstatus: superseded\n---\n# ADR-001: Use Postgres\n")
+    report = poll(settings, fake.kb())
+    assert report.transitions == [(ADR, "accepted", "superseded")]
+    [entry] = decisions(settings, demo)
+    assert (entry.type, entry.status, entry.subject, entry.source, entry.trust) == (
+        "decision",
+        "superseded",
+        f"kb:{ADR}",
+        "beacon://kb",
+        "human",
+    )
+    assert entry.summary == "ADR-001: Use Postgres: superseded in the knowledge base (was accepted)"
+    assert entry.body == [
+        {"kind": "data", "data": {"kb": ADR, "from": "accepted", "to": "superseded"}}
+    ]
+    # Nothing changed since: a second poll adds nothing.
+    poll(settings, fake.kb())
+    assert len(decisions(settings, demo)) == 1
+
+
+def test_other_changes_emit_nothing(settings: Settings, fake: FakeKb) -> None:
+    demo = link(settings, "demo", "projects/demo")
+    poll(settings, fake.kb())
+    # accepted -> accepted with an edited body
+    fake.human_edit(ADR, "---\nstatus: accepted\n---\n# ADR-001: Use Postgres 17\n")
+    # proposed -> accepted (a human-written ADR accepted in the KB)
+    fake.human_edit("projects/demo/30-Decisions/ADR-003-cache", "# C\n\n**Status:** Accepted\n")
+    report = poll(settings, fake.kb())
+    assert report.transitions == [
+        ("projects/demo/30-Decisions/ADR-003-cache", "proposed", "accepted")
+    ]
+    assert decisions(settings, demo) == []
+
+
+def test_rejecting_a_beacon_adr_takes_the_decision_out_of_force(
+    settings: Settings, fake: FakeKb
+) -> None:
+    """An ADR Beacon created for an accepted decision maps back to the
+    decision's subject, and the compacted view no longer lists it as
+    accepted."""
+    demo = link(settings, "demo", "projects/demo")
+    session = agent(settings, demo)
+    proposal = add(settings, session, demo, type="decision", subject="db/engine", summary="PG")
+
+    async def accept_and_map(db: AsyncSession) -> None:
+        project = await db.get_one(Project, demo)
+        accepted = await review.accept(db, OWNER, project, proposal.entry.id)
+        db.add(
+            KbAdrRequest(
+                project_id=demo,
+                ledger_seq=accepted.entry.seq,
+                entry_id=accepted.entry.id,
+                subject="db/engine",
+                state="created",
+                kb_ref=ADR,
+                created_at=NOW,
+            )
+        )
+        await append.set_kb_ref(db, demo, "db/engine", ADR)
+
+    run_db(settings, accept_and_map)
+    poll(settings, fake.kb())
+    fake.human_edit(ADR, "---\nstatus: rejected\n---\n# ADR-001: Use Postgres\n")
+    poll(settings, fake.kb())
+
+    async def current(db: AsyncSession) -> list[queries.CurrentItem]:
+        return await queries.current(db, demo, audience=None)
+
+    [item] = run_db(settings, current)
+    assert item.subject == "db/engine"
+    assert item.accepted is None
+    assert item.latest is not None
+    assert (item.latest.status, item.latest.source) == ("rejected", "beacon://kb")
+    accepted_entry = decisions(settings, demo)[1]
+    assert accepted_entry.status == "accepted"
+    assert item.latest.supersedes == [accepted_entry.id]

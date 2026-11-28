@@ -14,7 +14,12 @@ One listing request per run (``X-Sync-Mode: true``), then:
 4. a Beacon-owned page whose listed ``lastModified`` is not the one Beacon
    recorded at its last write was edited (or deleted) by someone else: it
    is marked as a conflict before the writer runs into it;
-5. ``kb_sync_state`` and a ``kb`` ``sync`` event tell the panel how it went.
+5. an ADR whose status changed **to** ``superseded`` or ``rejected`` (from
+   another status Beacon had already seen) becomes a ledger ``decision``
+   entry with ``source=beacon://kb``, so agents learn in their next digest
+   that a decision is no longer in force (ADR-042 §4). The first read of a
+   page is its baseline and never counts as a change;
+6. ``kb_sync_state`` and a ``kb`` ``sync`` event tell the panel how it went.
 
 A page that cannot be read or parsed is logged and skipped; it never stops
 the poll. A listing that fails is recorded in ``kb_sync_state`` and the run
@@ -23,6 +28,7 @@ ends there (the next minute tries again).
 
 import hashlib
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -31,9 +37,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.kb import events, frontmatter, paths, writes
 from beacon.kb.base import KbError, KnowledgeBase, PageMeta
-from beacon.models import KbPage, KbSyncState, KbWrite, Project
+from beacon.ledger import append
+from beacon.ledger.digest import clean
+from beacon.models import KbAdrRequest, KbPage, KbSyncState, KbWrite, LedgerCurrent, Project
 
 log = logging.getLogger(__name__)
+
+# The ledger source of entries the KB produced.
+KB_SOURCE = "beacon://kb"
+_SUBJECT_UNSAFE = re.compile(r"[^A-Za-z0-9._/:@+-]")
 
 
 @dataclass
@@ -206,6 +218,11 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
             row.deleted_at = now
             report.deleted += 1
 
+    for path, old, new in report.transitions:
+        row = rows[path]
+        if row.project_id is not None:
+            await record_status_change(db, row, old, new, now)
+
     await _flag_owned_conflicts(db, listing, now, report)
 
     state.last_ok_at = now
@@ -243,3 +260,62 @@ async def _flag_owned_conflicts(
         reason = "deleted outside Beacon" if current is None else "edited outside Beacon"
         await writes.mark_conflict(db, write, reason, now, actor=writes.POLLER)
         report.conflicts.append(write.path)
+
+
+def kb_subject(path: str) -> str:
+    """The ledger subject of an ADR Beacon did not create: ``kb:<path>``."""
+    return ("kb:" + _SUBJECT_UNSAFE.sub("-", path))[:200]
+
+
+async def record_status_change(
+    db: AsyncSession, page: KbPage, old: str, new: str, now: datetime
+) -> append.Appended | None:
+    """Append a ledger ``decision`` when an ADR left force in the KB.
+
+    ``match`` compares the ``(old, new)`` pair against patterns: the first
+    case that fits runs. ``"superseded" | "rejected" as ending`` matches
+    either string and names it; the ``if`` guard adds a condition.
+    """
+    match (old, new):
+        case (_, "superseded" | "rejected" as ending) if old != ending:
+            return await _append_ending(db, page, old, ending, now)
+        case _:
+            # To accepted, proposed, or anything else: the KB page is the
+            # truth for those, and agents see it as project knowledge.
+            return None
+
+
+async def _append_ending(
+    db: AsyncSession, page: KbPage, old: str, ending: str, now: datetime
+) -> append.Appended:
+    assert page.project_id is not None
+    request = await db.scalar(select(KbAdrRequest).where(KbAdrRequest.kb_ref == page.path))
+    subject = request.subject if request is not None else kb_subject(page.path)
+    current = await db.get(LedgerCurrent, (page.project_id, subject))
+    supersedes = []
+    if current is not None and current.accepted_entry_id is not None:
+        supersedes.append(current.accepted_entry_id)
+    title = clean(page.title or page.path, 150)
+    result = await append.append_system(
+        db,
+        page.project_id,
+        type="decision",
+        subject=subject,
+        status=ending,
+        summary=f"{title}: {ending} in the knowledge base (was {clean(old, 20)})",
+        body=[{"kind": "data", "data": {"kb": page.path, "from": old, "to": ending}}],
+        supersedes=supersedes,
+        source=KB_SOURCE,
+        # A status in the KB is a human's edit: the KB is where the owner
+        # writes decisions down.
+        trust="human",
+        actor_kind="orchestrator",
+        now=now,
+    )
+    if current is not None:
+        # The decision is no longer in force: agents' digests stop listing
+        # it among the current ones. The entry above records why.
+        current.accepted_seq = None
+        current.accepted_entry_id = None
+        current.updated_at = now
+    return result
