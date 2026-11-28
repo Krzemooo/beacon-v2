@@ -53,6 +53,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.13.7"
+      # Interactive sessions are tested against a real tmux (on a private
+      # server per test); Windows has none and skips those tests.
+      - name: Install tmux (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q tmux
+      - name: Install tmux (macOS)
+        if: runner.os == 'macOS'
+        run: brew install tmux
       - run: uv sync --frozen --python 3.11
       - run: uv run ruff check .
       - run: uv run ruff format --check .

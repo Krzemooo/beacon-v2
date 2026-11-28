@@ -19,6 +19,7 @@ from beacon_agent.actions import guards
 from beacon_agent.actions.base import ActionFailed, Executor
 from beacon_agent.actions.headless import Headless
 from beacon_agent.actions.listing import list_sessions_handler
+from beacon_agent.actions.tmux import Tmux
 from beacon_agent.config import Config
 from beacon_agent.protocol import Action, SendInput, StartSession, StopSession
 from beacon_agent.registry import Managed, Registry
@@ -37,6 +38,7 @@ class SessionExecutor(Executor):
         # Why there is no headless capability, when there is none.
         self.claude_problem: str | None = None
         self.headless = Headless(config, self.registry, self)
+        self.tmux = Tmux(config, self.registry, self)
         self.handlers["list_sessions"] = list_sessions_handler(self.registry)
         self.handlers["start_session"] = self._start
         self.handlers["send_input"] = self._send
@@ -67,6 +69,12 @@ class SessionExecutor(Executor):
                 caps["permission_prompts"] = "--permission-prompts" in helptext[1]
         if self.claude_problem:
             log.warning("no headless sessions: %s", self.claude_problem)
+        # Interactive sessions need tmux 3+, so never on Windows (PLAN-009
+        # open question 1: unsupported there in v2.0).
+        tmux_version = None if procs.IS_WINDOWS else await self.tmux.version()
+        if tmux_version is not None:
+            caps["tmux"] = tmux_version
+        caps["interactive"] = bool(tmux_version and caps["headless"])
         self.caps = caps
 
     def capabilities(self) -> dict[str, Any]:
@@ -80,9 +88,11 @@ class SessionExecutor(Executor):
     async def start(self) -> None:
         await self.detect()
         await self.headless.adopt()
+        await self.tmux.adopt()
 
     async def close(self) -> None:
         await self.headless.close()
+        await self.tmux.close()
 
     def managed(self) -> list[dict[str, Any]]:
         return [m.public() for m in self.registry.running()]
@@ -104,7 +114,7 @@ class SessionExecutor(Executor):
         assert isinstance(params, StartSession)
         if params.mode == "headless":
             return await self.headless.start(params)
-        raise ActionFailed("unsupported", "interactive sessions are not supported here")
+        return await self.tmux.start(params)
 
     async def _send(self, action: Action) -> dict[str, Any]:
         params = action.params
@@ -112,7 +122,7 @@ class SessionExecutor(Executor):
         managed = self._managed(params.session_id)
         if managed.mode == "headless":
             return await self.headless.send(managed, params)
-        raise ActionFailed("unsupported", "interactive sessions are not supported here")
+        return await self.tmux.send(managed, params)
 
     async def _stop(self, action: Action) -> dict[str, Any]:
         params = action.params
@@ -120,7 +130,7 @@ class SessionExecutor(Executor):
         managed = self._managed(params.session_id)
         if managed.mode == "headless":
             return await self.headless.stop(managed, params)
-        raise ActionFailed("unsupported", "interactive sessions are not supported here")
+        return await self.tmux.stop(managed, params)
 
 
 def build_executor(config: Config) -> Executor:

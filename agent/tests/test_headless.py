@@ -16,7 +16,7 @@ from typing import Any, TypeVar
 
 import pytest
 
-from beacon_agent import protocol
+from beacon_agent import procs, protocol
 from beacon_agent.executor import SessionExecutor
 from beacon_agent.registry import Managed
 from tests.fakes import make_config
@@ -65,11 +65,13 @@ class Harness:
         return self
 
     async def __aexit__(self, *exc: object) -> None:
+        # Kill what is still running and reap it, so no process outlives
+        # the test (and asyncio does not complain about it later).
         for managed in self.executor.registry.running():
             if managed.pid:
-                from beacon_agent import procs
-
                 procs.kill(managed.pid)
+        for proc in list(self.executor.headless.procs.values()):
+            await proc.wait()
         await self.executor.close()
 
     async def do(self, kind: str, **params: Any) -> dict[str, Any]:
