@@ -25,7 +25,7 @@ fence markers cannot be forged from inside an entry.
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
@@ -250,6 +250,14 @@ async def advance(
         )
 
 
+def _as_now(line: DigestLine, verdict: Entry | None) -> DigestLine:
+    """``line`` with its status brought up to date by ``verdict``.
+    ``replace`` copies a frozen dataclass with some fields changed."""
+    if verdict is None or verdict.status is None:
+        return line
+    return replace(line, status=f"{verdict.status} by #{verdict.seq}")
+
+
 async def build_digest(
     db: AsyncSession,
     project: Project,
@@ -291,6 +299,15 @@ async def build_digest(
         )
         if e.seq <= as_of
     ]
+    # A proposal in the tail may have been decided since: show it as it is
+    # now ("accepted by #12"), not as the "proposed" it was when written.
+    decided = await queries.verdicts(
+        db,
+        pid,
+        [e.id for e in tail if e.status == "proposed"],
+        audience=audience,
+        up_to_seq=as_of,
+    )
     total = await queries.count_after(db, pid, now=now, after_seq=cursor, audience=audience)
     checkpoint = await queries.latest_checkpoint(db, pid, audience=audience)
     inputs = DigestInputs(
@@ -303,7 +320,7 @@ async def build_digest(
         checkpoint_seq=checkpoint.seq if checkpoint is not None else None,
         current=tuple(DigestLine.of(e) for e in sorted(accepted, key=lambda e: e.subject or "")),
         open_items=tuple(DigestLine.of(e) for e in open_items),
-        tail=tuple(DigestLine.of(e) for e in tail),
+        tail=tuple(_as_now(DigestLine.of(e), decided.get(e.id)) for e in tail),
         tail_total=total,
     )
     return Digest(text=render_digest(inputs), as_of_seq=as_of)

@@ -15,6 +15,12 @@ action is itself an append (the log stays append-only) plus an audit row:
 * **quarantine**: hides every entry of one machine or session, at once and
   for every reader but the panel, until lifted. Nothing is deleted.
 
+**Acceptance listeners.** Other packages react to an acceptance inside the
+same transaction (the KB link queues the ADR page): ``@on_accepted`` registers
+``async def listener(db, project, accepted_entry)``. A listener that raises
+rolls the acceptance back, so listeners only record work for later; they
+never call the network.
+
 ``LedgerAction`` is an ``enum.StrEnum``: each member *is* a ``str`` (so it
 can be passed wherever the audit log expects one, and compares equal to
 ``"ledger.accept"``), but the set of actions is closed and typo-proof.
@@ -22,6 +28,7 @@ can be passed wherever the audit log expects one, and compares equal to
 
 import re
 import secrets as random_ids
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 
@@ -37,6 +44,16 @@ from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY
 from beacon.models import LedgerQuarantine, Project
 
 MAX_REASON = 500
+
+AcceptListener = Callable[[AsyncSession, Project, queries.Entry], Awaitable[None]]
+_accept_listeners: list[AcceptListener] = []
+
+
+def on_accepted(listener: AcceptListener) -> AcceptListener:
+    """Register a function to run (in the same transaction) whenever the
+    panel user accepts a decision or convention."""
+    _accept_listeners.append(listener)
+    return listener
 
 
 class LedgerAction(StrEnum):
@@ -108,6 +125,9 @@ async def _decide(
         target=f"{project.project_id}:{proposal.id}",
         payload={"proposal": proposal.id, "entry": result.entry.id, "reason": _one_line(reason)},
     )
+    if status == "accepted":
+        for listener in _accept_listeners:
+            await listener(db, project, result.entry)
     return result
 
 

@@ -156,6 +156,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/adr-requests/{request_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Adr Request */
+        post: operations["retry_adr_request_api_kb_adr_requests__request_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kb Status */
+        get: operations["kb_status_api_kb_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kb Validate
+         * @description What the KB has under ``path``; 409 when the KB link is off.
+         */
+        get: operations["kb_validate_api_kb_validate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/writes/{write_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Write
+         * @description Overwrite, detach or resume a Beacon page (409 when the KB link is off
+         *     or the page is not in a state the action applies to).
+         */
+        post: operations["resolve_write_api_kb_writes__write_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ledger/digest": {
         parameters: {
             query?: never;
@@ -412,6 +487,44 @@ export interface paths {
         put?: never;
         /** Archive Project */
         post: operations["archive_project_api_projects__slug__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/decisions/{seq}/adr-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Adr Preview
+         * @description The ADR page accepting decision ``seq`` would create (409 when the KB
+         *     link is off, the project has no KB path, or the entry is private).
+         */
+        get: operations["adr_preview_api_projects__slug__decisions__seq__adr_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/kb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Kb */
+        get: operations["project_kb_api_projects__slug__kb_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -881,6 +994,45 @@ export interface components {
              */
             seen_event_received_at: string;
         };
+        /** AdrPreview */
+        AdrPreview: {
+            /** Markdown */
+            markdown: string;
+            /** Number */
+            number: number;
+            /** Path */
+            path: string;
+            /** Template Path */
+            template_path: string | null;
+        };
+        /** AdrRequestOut */
+        AdrRequestOut: {
+            /** Adr Number */
+            adr_number: number | null;
+            /** Attempts */
+            attempts: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Done At */
+            done_at: string | null;
+            /** Entry Id */
+            entry_id: string;
+            /** Error */
+            error: string | null;
+            /** Id */
+            id: number;
+            /** Kb Ref */
+            kb_ref: string | null;
+            /** Ledger Seq */
+            ledger_seq: number;
+            /** State */
+            state: string;
+            /** Subject */
+            subject: string;
+        };
         /** AppendOut */
         AppendOut: {
             /** Answers */
@@ -1326,6 +1478,61 @@ export interface components {
             /** Transcript */
             transcript?: components["schemas"]["TranscriptTurn"][] | null;
         };
+        /** KbPageOut */
+        KbPageOut: {
+            /** Adr Number */
+            adr_number: number | null;
+            /** Path */
+            path: string;
+            /** Status */
+            status: string | null;
+            /** Title */
+            title: string | null;
+        };
+        /** KbStatus */
+        KbStatus: {
+            /** Adapter */
+            adapter: string | null;
+            /** Browse Url */
+            browse_url: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Last Poll At */
+            last_poll_at: string | null;
+            /** Pages Indexed */
+            pages_indexed: number;
+            /** Pages Total */
+            pages_total: number;
+            /** Search Enabled */
+            search_enabled: boolean;
+            /** Writes Enabled */
+            writes_enabled: boolean;
+        };
+        /** KbWriteOut */
+        KbWriteOut: {
+            /** Conflict At */
+            conflict_at: string | null;
+            /** Day */
+            day: string | null;
+            /** Id */
+            id: number;
+            /** Kind */
+            kind: string;
+            /** Last Error */
+            last_error: string | null;
+            /** Path */
+            path: string;
+            /** State */
+            state: string;
+            /** Withheld Count */
+            withheld_count: number;
+            /** Written At */
+            written_at: string | null;
+        };
         /** LedgerHealth */
         LedgerHealth: {
             /** Default Partition Rows */
@@ -1363,6 +1570,21 @@ export interface components {
             /** Revoked At */
             revoked_at: string | null;
         };
+        /** PathCheckOut */
+        PathCheckOut: {
+            /** Exists */
+            exists: boolean;
+            /** Has Decisions */
+            has_decisions: boolean;
+            /** Overlaps */
+            overlaps: string[];
+            /** Pages */
+            pages: number;
+            /** Path */
+            path: string;
+            /** Template Path */
+            template_path: string | null;
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /** Kb Path */
@@ -1371,6 +1593,27 @@ export interface components {
             name: string;
             /** Slug */
             slug: string;
+        };
+        /** ProjectKb */
+        ProjectKb: {
+            /** Adr Requests */
+            adr_requests: components["schemas"]["AdrRequestOut"][];
+            /** Adrs */
+            adrs: components["schemas"]["KbPageOut"][];
+            /** Browse Url */
+            browse_url: string | null;
+            /** Canonical */
+            canonical: components["schemas"]["KbPageOut"][];
+            /** Enabled */
+            enabled: boolean;
+            /** Kb Path */
+            kb_path: string | null;
+            /** Last Poll At */
+            last_poll_at: string | null;
+            /** Owned */
+            owned: components["schemas"]["KbWriteOut"][];
+            /** Writes Enabled */
+            writes_enabled: boolean;
         };
         /** ProjectOut */
         ProjectOut: {
@@ -1476,6 +1719,14 @@ export interface components {
         RepoAdd: {
             /** Remote Url */
             remote_url: string;
+        };
+        /** ResolveIn */
+        ResolveIn: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "overwrite" | "detach" | "resume";
         };
         /** ReviewItemOut */
         ReviewItemOut: {
@@ -2008,6 +2259,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    retry_adr_request_api_kb_adr_requests__request_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrRequestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kb_status_api_kb_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbStatus"];
+                };
+            };
+        };
+    };
+    kb_validate_api_kb_validate_get: {
+        parameters: {
+            query: {
+                path: string;
+                /** @description slug to ignore */
+                project?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PathCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_write_api_kb_writes__write_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                write_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbWriteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2571,6 +2941,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    adr_preview_api_projects__slug__decisions__seq__adr_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                seq: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdrPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_kb_api_projects__slug__kb_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectKb"];
                 };
             };
             /** @description Validation Error */

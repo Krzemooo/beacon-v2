@@ -150,7 +150,7 @@ def test_two_workers_schedule_each_periodic_job_once(settings: Settings) -> None
         async with factory() as db:
             return await db.scalar(select(func.count()).select_from(Job)) or 0
 
-    assert run(settings, work) == len(schedule)
+    assert run(settings, work) == len([p for p in schedule.values() if p.when(settings)])
 
 
 @pytest.fixture
@@ -299,7 +299,7 @@ def test_a_slot_whose_commit_failed_is_scheduled_again(
         async with factory() as db:
             return await db.scalar(select(func.count()).select_from(Job)) or 0
 
-    assert run(settings, work) == len(schedule)
+    assert run(settings, work) == len([p for p in schedule.values() if p.when(settings)])
 
 
 @pytest.mark.parametrize(

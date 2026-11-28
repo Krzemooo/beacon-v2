@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
+import { kbApi } from "../../api/kb";
 import { type ReviewItem, ledgerApi } from "../../api/ledger";
 import { authorLabel, bodyText, useRefreshLedger, useReviewQueue } from "../../ledger";
 import { ago } from "../../sessions";
@@ -41,6 +42,8 @@ function ReviewCard({ item, showProject }: { item: ReviewItem; showProject: bool
     onSuccess: refresh,
   });
   const body = bodyText(proposal);
+  // The ADR page accepting would create (only when the project is linked to a KB).
+  const preview = useMutation({ mutationFn: () => kbApi.adrPreview(item.project, proposal.seq) });
 
   return (
     <li className="card">
@@ -82,8 +85,25 @@ function ReviewCard({ item, showProject }: { item: ReviewItem; showProject: bool
         >
           Reject
         </button>
+        <button
+          type="button"
+          disabled={preview.isPending}
+          onClick={() => (preview.data ? preview.reset() : preview.mutate())}
+        >
+          {preview.data ? "Hide ADR page" : "Preview ADR page"}
+        </button>
       </div>
       {decide.error && <p role="alert">{decide.error.message}</p>}
+      {preview.error && <p className="hint">{preview.error.message}</p>}
+      {preview.data && (
+        <>
+          <p className="hint">
+            Accepting creates <span className="mono">{preview.data.path}</span> (the number is taken
+            when the page is written).
+          </p>
+          <pre className="text">{preview.data.markdown}</pre>
+        </>
+      )}
     </li>
   );
 }

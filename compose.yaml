@@ -19,6 +19,15 @@ x-beacon-env: &beacon-env
   BEACON_LEASE_SWEEP_INTERVAL_SECONDS: ${BEACON_LEASE_SWEEP_INTERVAL_SECONDS:-60}
   BEACON_JOB_TIMEOUT_SECONDS: ${BEACON_JOB_TIMEOUT_SECONDS:-300}
   BEACON_MCP_ENABLED: ${BEACON_MCP_ENABLED:-true}
+  # The knowledge-base link; all empty means off (docs/kb.md).
+  BEACON_KB_URL: ${BEACON_KB_URL:-}
+  BEACON_KB_WRITE_URL: ${BEACON_KB_WRITE_URL:-}
+  BEACON_KB_SEARCH_URL: ${BEACON_KB_SEARCH_URL:-}
+  BEACON_KB_SEARCH_TOKEN: ${BEACON_KB_SEARCH_TOKEN:-}
+  BEACON_KB_BROWSE_URL: ${BEACON_KB_BROWSE_URL:-}
+  BEACON_KB_POINTERS_ENABLED: ${BEACON_KB_POINTERS_ENABLED:-false}
+  # Day boundaries of the KB's daily log pages follow this time zone.
+  TZ: ${TZ:-UTC}
   # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.
   FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
 

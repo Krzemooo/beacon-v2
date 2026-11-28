@@ -15,6 +15,134 @@
         "title": "AckRequest",
         "type": "object"
       },
+      "AdrPreview": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "template_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Path"
+          }
+        },
+        "required": [
+          "path",
+          "number",
+          "template_path",
+          "markdown"
+        ],
+        "title": "AdrPreview",
+        "type": "object"
+      },
+      "AdrRequestOut": {
+        "properties": {
+          "adr_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adr Number"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "done_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done At"
+          },
+          "entry_id": {
+            "title": "Entry Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kb_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kb Ref"
+          },
+          "ledger_seq": {
+            "title": "Ledger Seq",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ledger_seq",
+          "entry_id",
+          "subject",
+          "state",
+          "attempts",
+          "adr_number",
+          "kb_ref",
+          "error",
+          "created_at",
+          "done_at"
+        ],
+        "title": "AdrRequestOut",
+        "type": "object"
+      },
       "AppendOut": {
         "properties": {
           "answers": {
@@ -1517,6 +1645,234 @@
         "title": "IngestEvent",
         "type": "object"
       },
+      "KbPageOut": {
+        "properties": {
+          "adr_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adr Number"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "adr_number",
+          "status"
+        ],
+        "title": "KbPageOut",
+        "type": "object"
+      },
+      "KbStatus": {
+        "properties": {
+          "adapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter"
+          },
+          "browse_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browse Url"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "pages_indexed": {
+            "title": "Pages Indexed",
+            "type": "integer"
+          },
+          "pages_total": {
+            "title": "Pages Total",
+            "type": "integer"
+          },
+          "search_enabled": {
+            "title": "Search Enabled",
+            "type": "boolean"
+          },
+          "writes_enabled": {
+            "title": "Writes Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "writes_enabled",
+          "search_enabled",
+          "adapter",
+          "browse_url",
+          "last_poll_at",
+          "last_ok_at",
+          "last_error",
+          "pages_total",
+          "pages_indexed"
+        ],
+        "title": "KbStatus",
+        "type": "object"
+      },
+      "KbWriteOut": {
+        "properties": {
+          "conflict_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict At"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "withheld_count": {
+            "title": "Withheld Count",
+            "type": "integer"
+          },
+          "written_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written At"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "kind",
+          "day",
+          "state",
+          "written_at",
+          "conflict_at",
+          "last_error",
+          "withheld_count"
+        ],
+        "title": "KbWriteOut",
+        "type": "object"
+      },
       "LedgerHealth": {
         "properties": {
           "default_partition_rows": {
@@ -1628,6 +1984,54 @@
         "title": "MachineSummary",
         "type": "object"
       },
+      "PathCheckOut": {
+        "properties": {
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "has_decisions": {
+            "title": "Has Decisions",
+            "type": "boolean"
+          },
+          "overlaps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overlaps",
+            "type": "array"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "template_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Path"
+          }
+        },
+        "required": [
+          "path",
+          "exists",
+          "pages",
+          "has_decisions",
+          "template_path",
+          "overlaps"
+        ],
+        "title": "PathCheckOut",
+        "type": "object"
+      },
       "ProjectCreate": {
         "properties": {
           "kb_path": {
@@ -1659,6 +2063,93 @@
           "name"
         ],
         "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectKb": {
+        "properties": {
+          "adr_requests": {
+            "items": {
+              "$ref": "#/components/schemas/AdrRequestOut"
+            },
+            "title": "Adr Requests",
+            "type": "array"
+          },
+          "adrs": {
+            "items": {
+              "$ref": "#/components/schemas/KbPageOut"
+            },
+            "title": "Adrs",
+            "type": "array"
+          },
+          "browse_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browse Url"
+          },
+          "canonical": {
+            "items": {
+              "$ref": "#/components/schemas/KbPageOut"
+            },
+            "title": "Canonical",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "kb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kb Path"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "owned": {
+            "items": {
+              "$ref": "#/components/schemas/KbWriteOut"
+            },
+            "title": "Owned",
+            "type": "array"
+          },
+          "writes_enabled": {
+            "title": "Writes Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kb_path",
+          "enabled",
+          "writes_enabled",
+          "browse_url",
+          "last_poll_at",
+          "adrs",
+          "canonical",
+          "owned",
+          "adr_requests"
+        ],
+        "title": "ProjectKb",
         "type": "object"
       },
       "ProjectOut": {
@@ -1976,6 +2467,24 @@
           "remote_url"
         ],
         "title": "RepoAdd",
+        "type": "object"
+      },
+      "ResolveIn": {
+        "properties": {
+          "action": {
+            "enum": [
+              "overwrite",
+              "detach",
+              "resume"
+            ],
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ResolveIn",
         "type": "object"
       },
       "ReviewItemOut": {
@@ -3322,6 +3831,185 @@
         "summary": "Health"
       }
     },
+    "/api/kb/adr-requests/{request_id}/retry": {
+      "post": {
+        "operationId": "retry_adr_request_api_kb_adr_requests__request_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Adr Request",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/status": {
+      "get": {
+        "operationId": "kb_status_api_kb_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Kb Status",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/validate": {
+      "get": {
+        "description": "What the KB has under ``path``; 409 when the KB link is off.",
+        "operationId": "kb_validate_api_kb_validate_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "slug to ignore",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "slug to ignore",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PathCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kb Validate",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/writes/{write_id}/resolve": {
+      "post": {
+        "description": "Overwrite, detach or resume a Beacon page (409 when the KB link is off\nor the page is not in a state the action applies to).",
+        "operationId": "resolve_write_api_kb_writes__write_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "write_id",
+            "required": true,
+            "schema": {
+              "title": "Write Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbWriteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Write",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
     "/api/ledger/digest": {
       "get": {
         "description": "The digest of the calling session's own project.",
@@ -4370,6 +5058,100 @@
         "summary": "Archive Project",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/projects/{slug}/decisions/{seq}/adr-preview": {
+      "get": {
+        "description": "The ADR page accepting decision ``seq`` would create (409 when the KB\nlink is off, the project has no KB path, or the entry is private).",
+        "operationId": "adr_preview_api_projects__slug__decisions__seq__adr_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "seq",
+            "required": true,
+            "schema": {
+              "title": "Seq",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdrPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Adr Preview",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/projects/{slug}/kb": {
+      "get": {
+        "operationId": "project_kb_api_projects__slug__kb_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectKb"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Project Kb",
+        "tags": [
+          "kb"
         ]
       }
     },

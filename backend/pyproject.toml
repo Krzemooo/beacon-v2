@@ -8,9 +8,16 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
+    # The HTTP client for the knowledge base and kb-search (also the tests').
+    "httpx2>=2.16.2",
     "mcp==2.3.0",
     "pydantic-settings>=2.16.3",
+    # Front matter of knowledge-base pages (yaml.safe_load only).
+    "pyyaml>=6.0.4",
     "sqlalchemy[asyncio]>=2.1.9",
+    # Time zone data for zoneinfo: the slim image has no /usr/share/zoneinfo,
+    # and the KB's daily log pages follow TZ.
+    "tzdata>=2025.2",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -27,11 +34,11 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.16.2",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
     "testcontainers[postgres]>=4.15.0",
+    "types-pyyaml>=6.0.12",
 ]
 
 [tool.ruff]

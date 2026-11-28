@@ -36,7 +36,8 @@ def test_project_routes_need_login(client: TestClient) -> None:
 
 
 def test_create_list_get_and_patch(user_client: TestClient) -> None:
-    _create(user_client, kb_path="projects/demo")
+    # kb_path is checked against the KB, so its own tests are in test_kb_api.
+    _create(user_client)
     assert (
         user_client.post("/api/projects", json={"slug": "demo", "name": "Again"}).status_code == 409
     )
@@ -45,7 +46,7 @@ def test_create_list_get_and_patch(user_client: TestClient) -> None:
     assert [p["slug"] for p in listed] == ["demo"]
 
     patched = user_client.patch("/api/projects/demo", json={"name": "Renamed"}).json()
-    assert (patched["name"], patched["kb_path"]) == ("Renamed", "projects/demo")
+    assert (patched["name"], patched["kb_path"]) == ("Renamed", None)
     cleared = user_client.patch("/api/projects/demo", json={"kb_path": None}).json()
     assert cleared["kb_path"] is None
     assert user_client.get("/api/projects/nope").status_code == 404
@@ -57,12 +58,14 @@ def test_bad_slugs_are_refused(user_client: TestClient, slug: str) -> None:
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize("kb_path", ["../etc", "/abs", "a/../b", "with space"])
-def test_bad_kb_paths_are_refused(user_client: TestClient, kb_path: str) -> None:
+@pytest.mark.parametrize("kb_path", ["../etc", "projects/demo"])
+def test_kb_paths_need_the_kb_link(user_client: TestClient, kb_path: str) -> None:
+    """With the KB link off, no kb_path can be set (409), whatever it is."""
     response = user_client.post(
         "/api/projects", json={"slug": "demo", "name": "Demo", "kb_path": kb_path}
     )
-    assert response.status_code == 400
+    assert response.status_code == 409
+    assert "KB integration is off" in response.json()["detail"]
 
 
 def test_an_unknown_repo_is_listed_without_its_credentials(user_client: TestClient) -> None:
