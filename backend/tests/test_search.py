@@ -76,7 +76,7 @@ def history(ai: Settings, fake_ai: FakeOpenAI) -> Settings:
         ai,
         "s1",
         project_id,
-        "please release krzemo-widget-api",
+        "please release acme-widget-api",
         "the rollout broke because the migration locked the table for nine minutes",
     )
     session_with(ai, "s2", project_id, "write the README", "README updated with the setup steps")
@@ -86,7 +86,7 @@ def history(ai: Settings, fake_ai: FakeOpenAI) -> Settings:
 
 
 def test_an_exact_name_is_found_by_full_text(history: Settings) -> None:
-    found = find(history, "krzemo-widget-api")
+    found = find(history, "acme-widget-api")
     assert found.mode == "hybrid"
     assert found.hits[0].session_id == "s1"
     assert found.hits[0].project == "demo"
@@ -107,7 +107,7 @@ def test_the_prefix_goes_on_queries_only(history: Settings, fake_ai: FakeOpenAI)
 
 def test_text_only_when_the_embedder_is_down(history: Settings, fake_ai: FakeOpenAI) -> None:
     fake_ai.embed_down = True
-    found = find(history, "krzemo-widget-api")
+    found = find(history, "acme-widget-api")
     assert found.mode == "text_only"
     assert found.note is not None and "full-text matches only" in found.note
     assert found.hits[0].session_id == "s1"
@@ -123,7 +123,7 @@ def test_filters(history: Settings) -> None:
     }
     assert find(history, "imports", kinds=["task_result"]).hits == []
     future = datetime.now(UTC) + timedelta(days=1)
-    assert find(history, "krzemo-widget-api", since=future).hits == []
+    assert find(history, "acme-widget-api", since=future).hits == []
 
 
 def test_ledger_entries_are_rechecked_for_the_audience(ai: Settings, fake_ai: FakeOpenAI) -> None:
