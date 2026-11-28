@@ -12,7 +12,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, machines
 from beacon.agents import presence
+from beacon.agents.listener import request_close
 from beacon.agents.presence import AgentStatus
+from beacon.agents.protocol import CLOSE_REVOKED
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
@@ -155,6 +157,8 @@ async def revoke_machine(
     if row.revoked_at is None:
         row.revoked_at = utcnow()
         audit.record(db, actor, "machine.revoke", target=machine_id, payload={"name": row.name})
+        # Its agent socket, if any, closes when this commits (4401).
+        await request_close(db, machine_id, CLOSE_REVOKED)
         await db.commit()
     return await machine_summary(db, row, settings)
 
@@ -221,6 +225,7 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
         )
         for old_id in retired:
             audit.record(db, actor, "machine.revoke", target=old_id, payload={"name": machine.name})
+            await request_close(db, old_id, CLOSE_REVOKED)
         audit.record(
             db,
             actor,

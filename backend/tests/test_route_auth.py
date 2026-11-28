@@ -7,8 +7,11 @@ refusal unless the route is on the explicit list of public ones. Adding to
 that list is a decision a reviewer should look at.
 """
 
+import pytest
+from fastapi.routing import APIWebSocketRoute
 from fastapi.testclient import TestClient
 from starlette.routing import Route
+from starlette.testclient import WebSocketDenialResponse
 
 from beacon.config import Settings
 from beacon.main import create_app
@@ -55,11 +58,23 @@ def _calls(app: object) -> list[tuple[str, str]]:
         # test_the_route_table_is_not_empty fails loudly if an upgrade changes it.
         if hasattr(route, "effective_route_contexts"):
             for ctx in route.effective_route_contexts():
+                if isinstance(ctx.original_route, APIWebSocketRoute):
+                    continue  # no HTTP method; walked by _websocket_paths
                 methods = set(getattr(ctx.original_route, "methods", None) or {"GET"})
                 calls += [(m, _filled(ctx.path)) for m in sorted(methods - {"HEAD", "OPTIONS"})]
         elif isinstance(route, Route):  # e.g. the /mcp ASGI app: any method
             calls.append(("POST", route.path))
     return calls
+
+
+def _websocket_paths(app: object) -> list[str]:
+    return [
+        ctx.starlette_route.path
+        for route in app.routes  # type: ignore[attr-defined]
+        if hasattr(route, "effective_route_contexts")
+        for ctx in route.effective_route_contexts()
+        if isinstance(ctx.original_route, APIWebSocketRoute)
+    ]
 
 
 def test_the_walk_finds_every_route_openapi_documents(settings: Settings) -> None:
@@ -88,6 +103,19 @@ def test_every_non_public_route_refuses_anonymous_callers(settings: Settings) ->
             if response.status_code not in REFUSALS:
                 open_routes.append(f"{method} {path} -> {response.status_code}")
     assert not open_routes, "routes that answered an anonymous caller:\n" + "\n".join(open_routes)
+
+
+def test_every_websocket_route_refuses_anonymous_callers(settings: Settings) -> None:
+    # The agent gateway is the one WebSocket route; it must refuse the
+    # upgrade itself (an HTTP 401), even with the agent switched on.
+    app = create_app(settings.model_copy(update={"agent_enabled": True}))
+    paths = _websocket_paths(app)
+    assert paths == ["/api/agent/ws"]
+    with TestClient(app) as client:
+        for path in paths:
+            with pytest.raises(WebSocketDenialResponse) as refused, client.websocket_connect(path):
+                pass
+            assert refused.value.status_code == 401
 
 
 def test_every_backend_route_outside_api_is_kept_from_the_panel_fallback(

@@ -16,6 +16,9 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
 from beacon import logs, plugins
+from beacon.agents import gateway as agent_gateway
+from beacon.agents.gateway import AgentGateway
+from beacon.agents.listener import DispatchListener
 from beacon.ai.client import AiClient
 from beacon.ai.runner import ChatRunner
 from beacon.api import (
@@ -66,6 +69,16 @@ async def _reconcile_ledger(app: FastAPI) -> None:
         log.exception("ledger partition reconcile failed at startup")
 
 
+async def _reset_agent_presence(app: FastAPI) -> None:
+    """No agent socket survives a restart: close the rows that say otherwise."""
+    try:
+        async with app.state.session_factory() as db:
+            await agent_gateway.mark_all_disconnected(db)
+            await db.commit()
+    except Exception:
+        log.exception("cannot reset agent presence at startup")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logs.configure(settings)
@@ -92,6 +105,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.engine, app.state.session_factory, app.state.ai, settings
         )
         await _reconcile_ledger(app)
+        # Machine agents' sockets (PLAN-009); the dispatch listener wakes this
+        # process when an action is queued anywhere.
+        app.state.agents = AgentGateway(app.state.session_factory, settings)
+        await _reset_agent_presence(app)
+        app.state.dispatch_listener = DispatchListener(
+            settings.database_url,
+            app.state.agents,
+            app.state.hub,
+            app.state.session_factory,
+            settings,
+        )
+        dispatching = asyncio.create_task(app.state.dispatch_listener.run())
         # Receives every NOTIFY on beacon_events (from this process or the
         # worker) and hands it to the hub, which feeds the SSE connections.
         app.state.listener = Listener(
@@ -106,9 +131,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with mcp_running:
                 yield
         finally:
-            listening.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await listening
+            await app.state.agents.shutdown()
+            for task in (listening, dispatching):
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
             await app.state.chat.shutdown()
             await app.state.ai.close()
             await app.state.engine.dispose()
@@ -143,6 +170,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         machines.panel,
         machines.public,
         agents.router,
+        agent_gateway.router,
         events.router,
         audit.router,
         projects.router,

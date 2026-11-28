@@ -1,0 +1,73 @@
+"""The shared protocol fixtures, from Beacon's side (PLAN-004 §2.10). The
+agent's suite loads the same files (agent/tests/test_protocol.py)."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from beacon.agents import protocol as proto
+from beacon.domain.agents import ERROR_CODES, AgentActionKind
+
+PROTOCOL_DIR = Path(__file__).resolve().parents[2] / "agent" / "protocol"
+EXAMPLES = sorted((PROTOCOL_DIR / "examples").glob("*.json"))
+INVALID = sorted((PROTOCOL_DIR / "invalid").glob("*.json"))
+EVERY_MESSAGE = {**proto.AGENT_MESSAGES, **proto.SERVER_MESSAGES}
+
+
+def _without_nulls(value: object) -> object:
+    """Beacon leaves out null fields when it encodes; so may an example."""
+    if isinstance(value, dict):
+        return {k: _without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [_without_nulls(v) for v in value]
+    return value
+
+
+def test_the_fixtures_are_there() -> None:
+    assert len(EXAMPLES) >= 10 and len(INVALID) >= 5
+
+
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda p: p.stem)
+def test_every_example_validates(path: Path) -> None:
+    envelope, message = proto.decode(path.read_text(), EVERY_MESSAGE)
+    # Re-encoding gives the same data (defaults the example left out may be
+    # added, so compare the example's own keys).
+    again = json.loads(proto.encode(envelope.type, message))["data"]
+    original = json.loads(path.read_text())["data"]
+    for key, value in original.items():
+        if key == "params":
+            continue
+        if value is not None:
+            assert _without_nulls(again[key]) == _without_nulls(value), key
+
+
+@pytest.mark.parametrize("path", INVALID, ids=lambda p: p.stem)
+def test_every_invalid_example_is_refused(path: Path) -> None:
+    with pytest.raises(proto.ProtocolError):
+        proto.decode(path.read_text(), EVERY_MESSAGE)
+
+
+def test_closed_sets_match_the_agent() -> None:
+    """The agent's lists, read from its source, equal Beacon's."""
+    source = (PROTOCOL_DIR.parent / "src" / "beacon_agent" / "protocol.py").read_text()
+    for kind in AgentActionKind:
+        assert f'"{kind.value}"' in source
+    for code in ERROR_CODES:
+        assert f'"{code}"' in source
+
+
+@pytest.mark.parametrize("mode", ["bypassPermissions", "dontAsk", "auto"])
+def test_permission_skipping_modes_are_refused(mode: str) -> None:
+    with pytest.raises(ValueError):
+        proto.validate_params(
+            AgentActionKind.START_SESSION,
+            {"mode": "headless", "cwd": "/w", "prompt": "x", "permission_mode": mode},
+        )
+
+
+def test_params_get_their_defaults() -> None:
+    params = proto.validate_params(
+        AgentActionKind.STOP_SESSION, {"session_id": "3F0C2A8E-5B7D-4C1E-9A6F-0D1E2F3A4B5C"}
+    )
+    assert params == {"session_id": "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c", "grace_s": 10}

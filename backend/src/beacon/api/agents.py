@@ -4,6 +4,8 @@ from fastapi import APIRouter
 from pydantic import BaseModel
 
 from beacon import audit
+from beacon.agents.listener import request_close
+from beacon.agents.protocol import CLOSE_DISABLED
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.machines import MachineSummary, machine_summary
 from beacon.errors import Conflict, NotFound
@@ -37,5 +39,8 @@ async def set_agent_enabled(
             db, actor, f"machine.agent_{verb}", target=machine_id, payload={"name": row.name}
         )
         await notify(db, "agent", {"machine_id": machine_id, "change": f"agent_{verb}d"})
+        if not body.enabled:
+            # Its agent socket, if any, closes when this commits (4403).
+            await request_close(db, machine_id, CLOSE_DISABLED)
         await db.commit()
     return await machine_summary(db, row, settings)
