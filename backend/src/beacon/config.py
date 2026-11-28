@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     # The longest grant answer_permission may make (a human approving one
     # tool for the session's next requests).
     permission_answer_ttl_seconds: int = Field(default=600, ge=60, le=86_400)
+    # How often the worker takes tasks back from sessions that went quiet
+    # (stale_after_seconds) or ended.
+    lease_sweep_interval_seconds: float = Field(default=60, gt=0)
     # The agent ledger's digest on SessionStart.
     ledger_digest_enabled: bool = False
     # Tell a starting session its Beacon session id and project.

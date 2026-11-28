@@ -171,7 +171,7 @@ async def announce(db: AsyncSession, task: Task) -> None:
     await notify(db, "task", {"task_id": task.task_id, "status": task.status.value})
 
 
-async def _lock_task(db: AsyncSession, task_id: str) -> Task:
+async def lock_task(db: AsyncSession, task_id: str) -> Task:
     """The task, locked until the transaction ends (``SELECT ... FOR UPDATE``).
 
     ``populate_existing`` re-reads the row even if this session already holds
@@ -265,7 +265,7 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
     if "permitted_tools" in sent:
         _check_tools_actor(actor, patch.permitted_tools)
 
-    task = await _lock_task(db, task_id)
+    task = await lock_task(db, task_id)
     changes: dict[str, Any] = {}
     for name in sorted(sent):
         value = getattr(patch, name)
@@ -308,7 +308,7 @@ async def assign_task(
     indexes, so of two concurrent assigns exactly one wins.
     """
     _check_actor(actor)
-    task = await _lock_task(db, task_id)
+    task = await lock_task(db, task_id)
     if task.status is not TaskStatus.QUEUED:
         raise Conflict(f"only a queued task can be assigned (this one is {task.status.value})")
 
@@ -499,7 +499,7 @@ async def release_task(
     let a task be released around its retry bound forever.
     """
     _check_actor(actor)
-    task = await _lock_task(db, task_id)
+    task = await lock_task(db, task_id)
     if task.status not in HELD_TASK_STATUSES:
         raise Conflict(f"a {task.status.value} task is not held by any session")
     await end_attempt(
@@ -579,7 +579,7 @@ async def set_task_status(
     _check_result(result)
     if status is TaskStatus.ASSIGNED:
         raise Invalid("assign a task to a session with the assign action, not by status")
-    task = await _lock_task(db, task_id)
+    task = await lock_task(db, task_id)
     previous = task.status
     moved = await _move(db, actor, task, status, result, tell_session=True, settings=settings)
     await db.flush()
@@ -622,7 +622,7 @@ async def report_result(
     )
     if held is None:
         raise NotFound("this session holds no task")
-    task = await _lock_task(db, held)
+    task = await lock_task(db, held)
     # Re-checked under the task's lock: the lease may have been released
     # between the lookup above and the lock.
     lease = await db.scalar(
@@ -708,7 +708,7 @@ async def deliver_next_directive(
     if directive.kind == directives.Kind.ASSIGN_TASK:
         if directive.task_id is None or directive.assignment_id is None:
             return None
-        task = await _lock_task(db, directive.task_id)
+        task = await lock_task(db, directive.task_id)
         lease = await db.scalar(
             select(Assignment)
             .where(
@@ -776,7 +776,7 @@ async def answer_permission(
         raise NotFound("that session holds no task")
     if task_id is not None and held != task_id:
         raise Conflict("that task is not held by a session")
-    task = await _lock_task(db, held)
+    task = await lock_task(db, held)
     lease = await db.scalar(
         select(Assignment)
         .where(
@@ -810,7 +810,7 @@ async def answer_permission(
 async def revoke_grant(db: AsyncSession, actor: Principal, task_id: str, grant_id: str) -> None:
     """End one grant now. Idempotent: revoking a revoked grant changes nothing."""
     _check_actor(actor)
-    task = await _lock_task(db, task_id)
+    task = await lock_task(db, task_id)
     grant = await db.scalar(
         select(ToolGrant)
         .join(Assignment, Assignment.assignment_id == ToolGrant.assignment_id)
