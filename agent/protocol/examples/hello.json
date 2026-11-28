@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e01",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "agent_version": "2.0.0",
+    "protocols": [
+      1
+    ],
+    "platform": "darwin",
+    "capabilities": {
+      "headless": true,
+      "interactive": true,
+      "resume": true,
+      "tmux": "3.5a",
+      "claude": "2.1.330",
+      "permission_prompts": true
+    },
+    "max_concurrent": 2,
+    "managed": [
+      {
+        "session_id": "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c",
+        "mode": "headless",
+        "state": "running",
+        "cwd": "/home/u/src/app",
+        "pid": 4242,
+        "started_at": "2026-11-28T11:58:00Z"
+      }
+    ]
+  }
+}

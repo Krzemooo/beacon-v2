@@ -1,0 +1,9 @@
+{
+  "v": 1,
+  "type": "heartbeat",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e03",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "managed_running": 1
+  }
+}

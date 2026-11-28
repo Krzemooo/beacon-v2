@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "type": "action_ack",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e04",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "action_id": "9b1e4c2d-7a3f-4e8b-8c9d-0e1f2a3b4c5d",
+    "accepted": true
+  }
+}

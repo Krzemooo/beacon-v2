@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "type": "action",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e13",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "action_id": "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+    "kind": "stop_session",
+    "expires_at": "2026-11-28T12:01:00Z",
+    "params": {
+      "session_id": "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c",
+      "grace_s": 10
+    }
+  }
+}

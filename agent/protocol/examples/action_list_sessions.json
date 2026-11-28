@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "action",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e14",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "action_id": "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f",
+    "kind": "list_sessions",
+    "expires_at": "2026-11-28T12:00:15Z",
+    "params": {}
+  }
+}
