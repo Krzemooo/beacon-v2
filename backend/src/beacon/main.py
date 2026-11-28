@@ -22,6 +22,7 @@ from beacon.api import (
     events,
     health,
     install,
+    ledger,
     machines,
     projects,
     sessions,
@@ -114,6 +115,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit.router,
         projects.router,
         tasks.router,
+        ledger.router,
     ):
         app.include_router(router, prefix="/api")
     # Beacon v1 reporters post to /events and /enroll at the root. Same

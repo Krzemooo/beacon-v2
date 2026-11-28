@@ -3,6 +3,7 @@
 import itertools
 from typing import Any
 
+from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
@@ -12,6 +13,7 @@ from beacon.ledger import append
 from beacon.ledger.schema import EntryIn, new_ulid
 from beacon.models import Project
 from tests.board_helpers import add_session, run_db
+from tests.conftest import PASSWORD, enroll_machine, post_event
 
 _counter = itertools.count(1)
 
@@ -69,3 +71,42 @@ def add(
         return await append.append_entry(db, principal, project, item, settings=settings)
 
     return run_db(settings, go)
+
+
+# --- HTTP helpers: a project with a mapped repo and an enrolled machine ---------
+
+REMOTE = "https://github.com/example/demo.git"
+
+
+def login(client: TestClient) -> None:
+    response = client.post("/api/auth/login", json={"password": PASSWORD})
+    assert response.status_code == 204
+
+
+def logout(client: TestClient) -> None:
+    # The ledger prefers the cookie over a token; S requests send none.
+    client.cookies.clear()
+
+
+def world(client: TestClient, *, slug: str = "demo", remote: str = REMOTE) -> str:
+    """Log in, enroll `mac-mini`, create the project with one repository,
+    report session `s-1` from it, log out. Returns the machine token."""
+    login(client)
+    token = enroll_machine(client)
+    assert client.post("/api/projects", json={"slug": slug, "name": slug}).status_code == 201
+    response = client.post(f"/api/projects/{slug}/repos", json={"remote_url": remote})
+    assert response.status_code == 200
+    post_event(client, session_id="s-1", hook_event_name="SessionStart", git_remote=remote)
+    logout(client)
+    return token
+
+
+def s_headers(token: str, session: str = "s-1") -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "X-Beacon-Session": session}
+
+
+def body(**fields: Any) -> dict[str, Any]:
+    fields.setdefault("id", new_ulid())
+    fields.setdefault("type", "finding")
+    fields.setdefault("summary", f"finding number {next(_counter)}")
+    return fields
