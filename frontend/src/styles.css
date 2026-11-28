@@ -407,3 +407,35 @@ pre.text {
 .ledger-list .card.stale {
   opacity: 0.6;
 }
+
+/* KB link: page and ADR request states. */
+.chip-kb-ok,
+.chip-kb-created {
+  color: var(--done);
+}
+.chip-kb-conflict,
+.chip-kb-error,
+.chip-kb-failed {
+  color: var(--error);
+}
+.chip-kb-detached,
+.chip-kb-frozen,
+.chip-kb-pending {
+  color: var(--muted);
+}
+.field-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+}

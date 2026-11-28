@@ -1645,6 +1645,55 @@
         "title": "IngestEvent",
         "type": "object"
       },
+      "KbPageOut": {
+        "properties": {
+          "adr_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adr Number"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "adr_number",
+          "status"
+        ],
+        "title": "KbPageOut",
+        "type": "object"
+      },
       "KbStatus": {
         "properties": {
           "adapter": {
@@ -1738,6 +1787,90 @@
           "pages_indexed"
         ],
         "title": "KbStatus",
+        "type": "object"
+      },
+      "KbWriteOut": {
+        "properties": {
+          "conflict_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conflict At"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "withheld_count": {
+            "title": "Withheld Count",
+            "type": "integer"
+          },
+          "written_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written At"
+          }
+        },
+        "required": [
+          "id",
+          "path",
+          "kind",
+          "day",
+          "state",
+          "written_at",
+          "conflict_at",
+          "last_error",
+          "withheld_count"
+        ],
+        "title": "KbWriteOut",
         "type": "object"
       },
       "LedgerHealth": {
@@ -1930,6 +2063,93 @@
           "name"
         ],
         "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectKb": {
+        "properties": {
+          "adr_requests": {
+            "items": {
+              "$ref": "#/components/schemas/AdrRequestOut"
+            },
+            "title": "Adr Requests",
+            "type": "array"
+          },
+          "adrs": {
+            "items": {
+              "$ref": "#/components/schemas/KbPageOut"
+            },
+            "title": "Adrs",
+            "type": "array"
+          },
+          "browse_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browse Url"
+          },
+          "canonical": {
+            "items": {
+              "$ref": "#/components/schemas/KbPageOut"
+            },
+            "title": "Canonical",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "kb_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kb Path"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "owned": {
+            "items": {
+              "$ref": "#/components/schemas/KbWriteOut"
+            },
+            "title": "Owned",
+            "type": "array"
+          },
+          "writes_enabled": {
+            "title": "Writes Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kb_path",
+          "enabled",
+          "writes_enabled",
+          "browse_url",
+          "last_poll_at",
+          "adrs",
+          "canonical",
+          "owned",
+          "adr_requests"
+        ],
+        "title": "ProjectKb",
         "type": "object"
       },
       "ProjectOut": {
@@ -2247,6 +2467,24 @@
           "remote_url"
         ],
         "title": "RepoAdd",
+        "type": "object"
+      },
+      "ResolveIn": {
+        "properties": {
+          "action": {
+            "enum": [
+              "overwrite",
+              "detach",
+              "resume"
+            ],
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ResolveIn",
         "type": "object"
       },
       "ReviewItemOut": {
@@ -3719,6 +3957,59 @@
         ]
       }
     },
+    "/api/kb/writes/{write_id}/resolve": {
+      "post": {
+        "description": "Overwrite, detach or resume a Beacon page (409 when the KB link is off\nor the page is not in a state the action applies to).",
+        "operationId": "resolve_write_api_kb_writes__write_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "write_id",
+            "required": true,
+            "schema": {
+              "title": "Write Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbWriteOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Write",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
     "/api/ledger/digest": {
       "get": {
         "description": "The digest of the calling session's own project.",
@@ -4817,6 +5108,48 @@
           }
         },
         "summary": "Adr Preview",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/projects/{slug}/kb": {
+      "get": {
+        "operationId": "project_kb_api_projects__slug__kb_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectKb"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Project Kb",
         "tags": [
           "kb"
         ]

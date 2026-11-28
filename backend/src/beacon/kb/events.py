@@ -16,6 +16,7 @@ CONFLICT = "conflict"
 WRITTEN = "written"
 ADR_CREATED = "adr_created"
 ADR_FAILED = "adr_failed"
+RESOLVED = "resolved"
 
 
 async def announce(

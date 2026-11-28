@@ -14,7 +14,7 @@ overwritten; an unchanged page is not written at all.
 """
 
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, tzinfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,11 +62,15 @@ async def write_log(
     zone: tzinfo,
     settings: Settings,
     yesterday: bool = False,
+    day: date | None = None,
 ) -> PageWrite | None:
-    """Today's log (or, with ``yesterday``, the final version of
-    yesterday's, which is then frozen). None when there is nothing to do."""
+    """Today's log (or, with ``yesterday`` or an earlier ``day``, the final
+    version of that day's, which is then frozen). None when there is
+    nothing to do."""
     assert project.kb_path is not None
-    day = now.astimezone(zone).date() - (timedelta(days=1) if yesterday else timedelta(0))
+    today = now.astimezone(zone).date()
+    if day is None:
+        day = today - (timedelta(days=1) if yesterday else timedelta(0))
     path = paths.owned_page(project.kb_path, render_log.page_name(day))
     row = await db.scalar(select(KbWrite).where(KbWrite.path == path))
     if row is not None and row.state in guard.HANDS_OFF:
@@ -85,7 +89,7 @@ async def write_log(
         day=day,
         withheld=withheld,
     )
-    if yesterday and result.outcome in WRITTEN and result.write is not None:
+    if day < today and result.outcome in WRITTEN and result.write is not None:
         result.write.state = "frozen"
     return PageWrite(path, result)
 
@@ -110,6 +114,22 @@ async def write_project(
     if today is not None:
         done.append(today)
     return done
+
+
+async def rewrite(
+    db: AsyncSession,
+    kb: KnowledgeBase,
+    project: Project,
+    row: KbWrite,
+    *,
+    now: datetime,
+    zone: tzinfo,
+    settings: Settings,
+) -> PageWrite | None:
+    """Write one owned page now (after a human chose Overwrite)."""
+    if row.kind == "digest":
+        return await write_digest(db, kb, project, now=now, settings=settings)
+    return await write_log(db, kb, project, now=now, zone=zone, settings=settings, day=row.day)
 
 
 async def run(
