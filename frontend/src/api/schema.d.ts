@@ -542,6 +542,26 @@ export interface paths {
         patch: operations["set_agent_enabled_api_machines__machine_id__agent_patch"];
         trace?: never;
     };
+    "/api/machines/{machine_id}/agent/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Actions
+         * @description The machine's most recent agent actions, newest first.
+         */
+        get: operations["list_agent_actions_api_machines__machine_id__agent_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machines/{machine_id}/revoke": {
         parameters: {
             query?: never;
@@ -1282,6 +1302,53 @@ export interface components {
             state: string;
             /** Subject */
             subject: string;
+        };
+        /**
+         * AgentActionOut
+         * @description One row of the Machines page's action list. ``result`` can hold
+         *     session output (the agent's report): show it as text, never as markup.
+         */
+        AgentActionOut: {
+            /** Action Id */
+            action_id: string;
+            /** Actor Id */
+            actor_id: string;
+            /** Actor Kind */
+            actor_kind: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Message */
+            error_message: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Kind */
+            kind: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Session Id */
+            session_id: string | null;
+            /** State */
+            state: string;
         };
         /**
          * AgentStatus
@@ -3518,6 +3585,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MachineSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_actions_api_machines__machine_id__agent_actions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentActionOut"][];
                 };
             };
             /** @description Validation Error */

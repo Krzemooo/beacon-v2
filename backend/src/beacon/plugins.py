@@ -12,6 +12,7 @@ Both the app (``create_app``) and, later, the worker call ``load()``.
 import importlib
 
 MODULES: tuple[str, ...] = (
+    "beacon.agents.jobs",
     "beacon.ai.executor",
     "beacon.ai.handlers",
     "beacon.ai.jobs",

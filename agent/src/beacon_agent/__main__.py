@@ -19,9 +19,9 @@ from pathlib import Path
 
 from beacon_agent import __version__
 from beacon_agent.actionlog import ActionLog
-from beacon_agent.actions.base import Executor
 from beacon_agent.config import Config, ConfigError, load
 from beacon_agent.connection import Agent, Outcome
+from beacon_agent.executor import build_executor
 
 
 def describe(config: Config) -> list[str]:
@@ -64,10 +64,6 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def _config(args: argparse.Namespace) -> Config:
     return load(Path(args.config) if args.config else None)
-
-
-def build_executor(config: Config) -> Executor:
-    return Executor()
 
 
 async def _run(config: Config, token: str) -> Outcome:

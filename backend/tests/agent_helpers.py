@@ -143,3 +143,34 @@ async def close_code(ws: ClientConnection, seconds: float = 5) -> int | None:
     except TimeoutError:
         return None
     return ws.close_code
+
+
+async def next_action(ws: ClientConnection, seconds: float = 5) -> dict[str, Any]:
+    """The next ``action`` frame's data (skipping anything else)."""
+    async with asyncio.timeout(seconds):
+        while True:
+            message = json.loads(await ws.recv())
+            if message["type"] == "action":
+                data: dict[str, Any] = message["data"]
+                return data
+
+
+async def answer(
+    ws: ClientConnection,
+    action_id: str,
+    result: dict[str, Any] | None = None,
+    *,
+    error: tuple[str, str] | None = None,
+    ack: bool = True,
+) -> None:
+    """Ack an action and report its result (or an error)."""
+    await ws.send(frame("action_ack", {"action_id": action_id, "accepted": ack}))
+    if error is not None:
+        data: dict[str, Any] = {
+            "action_id": action_id,
+            "ok": False,
+            "error": {"code": error[0], "message": error[1]},
+        }
+    else:
+        data = {"action_id": action_id, "ok": True, "result": result or {}}
+    await ws.send(frame("action_result", data))

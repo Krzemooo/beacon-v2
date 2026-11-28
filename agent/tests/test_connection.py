@@ -276,3 +276,34 @@ def test_session_exits_wait_for_a_connection(tmp_path: Path) -> None:
             return beacon.received
 
     assert any(m["type"] == "session_exited" for m in asyncio.run(scenario()))
+
+
+def test_list_sessions_returns_the_managed_sessions(tmp_path: Path) -> None:
+    from beacon_agent.executor import SessionExecutor
+    from beacon_agent.registry import Managed
+
+    async def script(beacon: FakeBeacon, ws: ServerConnection) -> None:
+        await ws.send(action("list_sessions", {}))
+        await beacon.collect(ws)
+
+    async def scenario() -> dict[str, Any]:
+        async with FakeBeacon(script) as beacon:
+            cfg = make_config(tmp_path, beacon.port)
+            executor = SessionExecutor(cfg)
+            executor.registry.add(
+                Managed(
+                    session_id="3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c", mode="headless", cwd="/w"
+                )
+            )
+            agent = make_agent(cfg, executor)
+            run = asyncio.create_task(agent.run_forever())
+            result = await beacon.wait_for(lambda m: m["type"] == "action_result")
+            hello = beacon.hellos[0]["data"]
+            agent.stop()
+            await asyncio.wait_for(run, 5)
+            assert hello["managed"][0]["session_id"].startswith("3f0c")
+            return result["data"]
+
+    result = asyncio.run(scenario())
+    assert result["ok"] is True
+    assert [s["session_id"][:4] for s in result["result"]["sessions"]] == ["3f0c"]

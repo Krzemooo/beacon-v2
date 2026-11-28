@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
 from beacon import machines
+from beacon.agents import dispatch
 from beacon.agents import protocol as proto
 from beacon.agents.presence import HEARTBEAT_RESOLUTION
 from beacon.agents.registry import Connection, Registry
@@ -250,15 +251,28 @@ class AgentGateway:
 
     async def deliver(self, action_id: str) -> None:
         """Send one queued action, if its machine's socket is here."""
+        await dispatch.deliver(self.sessions, self.registry, action_id)
 
     async def deliver_pending(self) -> None:
         """Send every open action whose machine's socket is here."""
+        for machine_id in self.registry.machine_ids():
+            conn = self.registry.get(machine_id)
+            if conn is not None:
+                await dispatch.deliver_to(self.sessions, conn)
 
     async def deliver_to(self, conn: Connection) -> None:
         """Send a (re)connected machine its open actions."""
+        await dispatch.deliver_to(self.sessions, conn)
 
     async def handle_message(self, conn: Connection, message: proto.Model) -> None:
-        """An ack, a result or a session exit from ``conn``'s agent."""
+        """An ack, a result or a session exit from ``conn``'s agent. The
+        machine is the socket's, never anything the message says."""
+        if isinstance(message, proto.ActionAck):
+            await dispatch.apply_ack(self.sessions, conn, message)
+        elif isinstance(message, proto.ActionResult):
+            await dispatch.apply_result(self.sessions, conn, message)
+        elif isinstance(message, proto.SessionExited):
+            await dispatch.apply_exit(self.sessions, conn, message)
 
 
 async def _receive_text(websocket: WebSocket) -> str:
