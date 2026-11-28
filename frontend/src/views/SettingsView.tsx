@@ -1,7 +1,8 @@
 import { useKbStatus } from "../kb";
 import { ago } from "../sessions";
+import { ActionPoliciesPanel } from "./ActionPoliciesPanel";
 
-/** Settings: for now, how the KB link is configured and how its last poll went. */
+/** Settings: the KB link's state, and the chat's action policies. */
 export function SettingsView() {
   return (
     <section>
@@ -9,6 +10,7 @@ export function SettingsView() {
         <h2>Settings</h2>
       </div>
       <KbStatusPanel />
+      <ActionPoliciesPanel />
     </section>
   );
 }

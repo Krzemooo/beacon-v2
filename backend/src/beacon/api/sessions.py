@@ -11,20 +11,15 @@ from beacon import projects
 from beacon.api.deps import CurrentUser, Db, SettingsDep, utcnow
 from beacon.api.schemas import EventSummary, SessionDetail, SessionSummary
 from beacon.config import Settings
+from beacon.domain.sessions import acknowledge_session
 from beacon.hub import Message
 from beacon.models import AgentSession, Event
-from beacon.realtime.bus import notify, rehydrator
+from beacon.realtime.bus import rehydrator
 
 # Every route in this router needs a logged-in user.
 router = APIRouter(prefix="/sessions", tags=["sessions"], dependencies=[CurrentUser])
 
 RECENT_EVENTS = 50
-
-
-async def announce(db: AsyncSession, row: AgentSession, settings: Settings) -> None:
-    """Tell open panels about this session once the transaction commits."""
-    summary = SessionSummary.build(row, utcnow(), settings.stale_after)
-    await notify(db, "session", {"session": summary.model_dump(mode="json")}, ref=row.session_id)
 
 
 @rehydrator("session")
@@ -88,16 +83,6 @@ async def acknowledge(
 ) -> SessionSummary:
     """Silence this session's alert until an event newer than the one the
     user saw. Idempotent."""
-    row = await db.get(AgentSession, session_id)
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown session")
-    now = utcnow()
-    # Never in the future (that would silence events not yet received), and
-    # never moving an earlier acknowledgement backwards.
-    acked_at = min(body.seen_event_received_at, now)
-    if row.acked_at is None or row.acked_at < acked_at:
-        row.acked_at = acked_at
-    await db.flush()
-    await announce(db, row, settings)
+    row = await acknowledge_session(db, session_id, body.seen_event_received_at, settings)
     await db.commit()
-    return SessionSummary.build(row, now, settings.stale_after)
+    return SessionSummary.build(row, utcnow(), settings.stale_after)

@@ -2,10 +2,12 @@ import { Navigate, type RouteObject } from "react-router";
 import { NotFound, PanelLayout } from "./PanelLayout";
 import { BoardView } from "./views/BoardView";
 import { AuditView } from "./views/AuditView";
+import { ChatView } from "./views/ChatView";
 import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ReviewQueue } from "./views/project/ReviewQueue";
+import { ActionPoliciesView } from "./views/ActionPoliciesPanel";
 import { SettingsView } from "./views/SettingsView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
@@ -27,8 +29,12 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/projects", element: <ProjectsView /> },
         { path: "/projects/:slug", element: <ProjectDetailView /> },
         { path: "/review", element: <ReviewQueue /> },
+        // One optional segment: starting a conversation keeps the page mounted.
+        { path: "/chat/:conversationId?", element: <ChatView /> },
         { path: "/audit", element: <AuditView /> },
         { path: "/settings", element: <SettingsView /> },
+        // Settings -> Actions on its own (the hard-floor tooltips point here).
+        { path: "/settings/actions", element: <ActionPoliciesView /> },
         { path: "*", element: <NotFound /> },
       ],
     },

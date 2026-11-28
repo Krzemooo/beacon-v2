@@ -16,9 +16,14 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
 from beacon import plugins
+from beacon.ai.client import AiClient
+from beacon.ai.runner import ChatRunner
 from beacon.api import (
+    action_policies,
+    ai_status,
     audit,
     auth,
+    chat,
     events,
     health,
     install,
@@ -26,6 +31,7 @@ from beacon.api import (
     ledger,
     machines,
     projects,
+    proposals,
     sessions,
     stream,
     tasks,
@@ -76,6 +82,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory = create_session_factory(app.state.engine)
         app.state.hub = Hub()
         app.state.login_throttle = LoginThrottle()
+        # The model endpoint's client; builds nothing until the first call,
+        # so with AI off it is inert.
+        app.state.ai = AiClient(settings)
+        # Runs chat turns in background tasks (see ai/runner.py).
+        app.state.chat = ChatRunner(
+            app.state.engine, app.state.session_factory, app.state.ai, settings
+        )
         await _reconcile_ledger(app)
         # Receives every NOTIFY on beacon_events (from this process or the
         # worker) and hands it to the hub, which feeds the SSE connections.
@@ -94,6 +107,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             listening.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await listening
+            await app.state.chat.shutdown()
+            await app.state.ai.close()
             await app.state.engine.dispose()
 
     app = FastAPI(title="Beacon", lifespan=lifespan)
@@ -122,6 +137,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tasks.router,
         ledger.router,
         kb.router,
+        ai_status.router,
+        chat.router,
+        proposals.router,
+        action_policies.router,
     ):
         app.include_router(router, prefix="/api")
     # Beacon v1 reporters post to /events and /enroll at the root. Same

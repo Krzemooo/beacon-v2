@@ -22,11 +22,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from testcontainers.community.postgres import PostgresContainer
 
+from beacon.ai import client as ai_client
 from beacon.auth.passwords import hash_password
 from beacon.config import Settings
 from beacon.db import create_engine
 from beacon.ingest.hmac_tokens import mint_token
 from beacon.main import create_app
+from tests.fakes.openai_server import FakeOpenAI
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 PGVECTOR_IMAGE = "pgvector/pgvector:pg17"
@@ -87,7 +89,8 @@ async def _truncate(url: str) -> None:
                     "hook_outputs, audit, jobs, worker_heartbeat, tasks, assignments, directives, "
                     "tool_grants, ledger_counters, ledger, ephemeral, ledger_current, "
                     "ledger_cursors, ledger_retracted, ledger_quarantine, kb_pages, kb_writes, "
-                    "kb_adr_requests, kb_sync_state"
+                    "kb_adr_requests, kb_sync_state, conversations, messages, proposals, "
+                    "action_policies, embeddings, embed_cursors"
                 )
             )
     finally:
@@ -104,6 +107,42 @@ async def drop_project_partitions(conn: AsyncConnection) -> None:
     for name in list(names):
         # The names come from pg_class and match ledger(_current)_p_<n>.
         await conn.exec_driver_sql(f'DROP TABLE "{name}"')
+
+
+AI_BASE_URL = "http://llm.test/v1"
+
+
+@pytest.fixture
+def fake_ai(monkeypatch: pytest.MonkeyPatch) -> FakeOpenAI:
+    """The fake model server, wired in place of real HTTP for every AI client
+    built during the test. Never a real model."""
+    fake = FakeOpenAI()
+    monkeypatch.setattr(ai_client, "transport", fake.transport())
+    return fake
+
+
+@pytest.fixture
+def ai_settings(settings: Settings, fake_ai: FakeOpenAI) -> Settings:
+    """``settings`` with AI configured against the fake server."""
+    return settings.model_copy(
+        update={
+            "ai_base_url": AI_BASE_URL,
+            "ai_api_key": SecretStr("sk-test-secret-key"),
+            "ai_model": "test-orchestrator",
+            "ai_models": "test-orchestrator,test-strong",
+            "ai_fast_model": "test-fast",
+            "ai_embed_model": "test-embed",
+        }
+    )
+
+
+@pytest.fixture
+def ai_client_app(ai_settings: Settings) -> Iterator[TestClient]:
+    """A logged-in client of an app with AI configured."""
+    with TestClient(create_app(ai_settings)) as c:
+        response = c.post("/api/auth/login", json={"password": PASSWORD})
+        assert response.status_code == 204
+        yield c
 
 
 @pytest.fixture
