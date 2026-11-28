@@ -142,7 +142,7 @@ async def audience_for(
     return requested or allowed
 
 
-async def _project(db: AsyncSession, principal: Principal, slug: str | None) -> Project:
+async def scoped_project(db: AsyncSession, principal: Principal, slug: str | None) -> Project:
     """The project a request is about, checked against the caller's scope."""
     if slug is None:
         if principal.project_id is None:
@@ -289,7 +289,7 @@ async def _append(
     settings: Settings,
     principal: Principal,
 ) -> AppendOut:
-    project = await _project(db, principal, slug)
+    project = await scoped_project(db, principal, slug)
     result = await append.append_entry(db, principal, project, body, settings=settings)
     await db.commit()
     response.status_code = status.HTTP_200_OK if result.duplicate else status.HTTP_201_CREATED
@@ -351,7 +351,7 @@ async def _tail(
     session_id_filter: str | None,
     order: Literal["asc", "desc"],
 ) -> list[EntryOut]:
-    project = await _project(db, principal, slug)
+    project = await scoped_project(db, principal, slug)
     seen_by = await audience_for(db, principal, settings, audience)
     entries = await queries.tail(
         db,
@@ -443,7 +443,7 @@ async def get_entry(
     principal: LedgerPrincipal,
 ) -> EntryOut:
     """One entry with its full body."""
-    project = await _project(db, principal, slug)
+    project = await scoped_project(db, principal, slug)
     seen_by = await audience_for(db, principal, settings, None)
     entry = await queries.get_entry(
         db,
@@ -468,7 +468,7 @@ async def current(
 ) -> list[CurrentOut]:
     """The compacted view: per subject, the latest, the accepted and the
     pending entry."""
-    project = await _project(db, principal, slug)
+    project = await scoped_project(db, principal, slug)
     seen_by = await audience_for(db, principal, settings, audience)
     items = await queries.current(
         db, project.project_id, audience=seen_by, include_hidden=principal.kind == "human"
@@ -491,7 +491,7 @@ async def current(
     ]
 
 
-async def _search(
+async def search_entries(
     slug: str | None,
     q: str,
     limit: int,
@@ -499,7 +499,7 @@ async def _search(
     settings: Settings,
     principal: Principal,
 ) -> list[EntryOut]:
-    project = await _project(db, principal, slug)
+    project = await scoped_project(db, principal, slug)
     seen_by = await audience_for(db, principal, settings, None)
     entries = await queries.search(
         db,
@@ -512,7 +512,7 @@ async def _search(
     return [entry_out(e, project.slug) for e in entries]
 
 
-async def _digest(
+async def read_digest(
     slug: str | None,
     db: AsyncSession,
     settings: Settings,
@@ -521,8 +521,10 @@ async def _digest(
     budget_chars: int | None,
     audience: Audience | None,
     advance: bool,
-) -> PlainTextResponse:
-    project = await _project(db, principal, slug)
+) -> digest.Digest:
+    """The digest for ``principal``; the REST routes and the MCP tool both
+    call this, so they always return the same text."""
+    project = await scoped_project(db, principal, slug)
     readers: list[str] = []
     git_head = None
     if principal.kind == "human":
@@ -548,8 +550,32 @@ async def _digest(
         now=now,
     )
     if advance and readers:
+        # The caller commits: the REST route below, or the MCP wrapper
+        # together with its audit row.
         await digest.advance(db, project.project_id, readers, result.as_of_seq, now)
-        await db.commit()
+    return result
+
+
+async def _digest(
+    slug: str | None,
+    db: AsyncSession,
+    settings: Settings,
+    principal: Principal,
+    *,
+    budget_chars: int | None,
+    audience: Audience | None,
+    advance: bool,
+) -> PlainTextResponse:
+    result = await read_digest(
+        slug,
+        db,
+        settings,
+        principal,
+        budget_chars=budget_chars,
+        audience=audience,
+        advance=advance,
+    )
+    await db.commit()
     return PlainTextResponse(result.text, headers={"X-Beacon-Ledger-Seq": str(result.as_of_seq)})
 
 
@@ -631,7 +657,7 @@ async def search(
     limit: SearchLimit = 20,
 ) -> list[EntryOut]:
     """Full-text search (summaries and text parts), best match first."""
-    return await _search(slug, q, limit, db, settings, principal)
+    return await search_entries(slug, q, limit, db, settings, principal)
 
 
 @router.get("/ledger/search", response_model=list[EntryOut])
@@ -643,7 +669,7 @@ async def search_own(
     limit: SearchLimit = 20,
 ) -> list[EntryOut]:
     """Search the calling session's own project."""
-    return await _search(None, q, limit, db, settings, principal)
+    return await search_entries(None, q, limit, db, settings, principal)
 
 
 # --- review queue and quarantine (human decisions) ------------------------------
