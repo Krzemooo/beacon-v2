@@ -17,6 +17,9 @@ router = APIRouter(tags=["install"], include_in_schema=False)
 REPORTER_FILES = {
     "beacon_reporter.py": "text/x-python",
     "beacon-hook.sh": "text/x-shellscript",
+    # The agent ledger's CLI and its shim.
+    "beacon_log.py": "text/x-python",
+    "beacon-log.sh": "text/x-shellscript",
 }
 
 INSTALL_SCRIPT = """#!/bin/sh
@@ -35,6 +38,8 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 curl -fsSL "$BEACON_URL/reporter/beacon_reporter.py" -o "$TMP/beacon_reporter.py"
 curl -fsSL "$BEACON_URL/reporter/beacon-hook.sh" -o "$TMP/beacon-hook.sh"
+curl -fsSL "$BEACON_URL/reporter/beacon_log.py" -o "$TMP/beacon_log.py"
+curl -fsSL "$BEACON_URL/reporter/beacon-log.sh" -o "$TMP/beacon-log.sh"
 TOKEN=$1
 shift
 python3 "$TMP/beacon_reporter.py" install --beacon-url "$BEACON_URL" --enroll-token "$TOKEN" "$@"
