@@ -110,6 +110,8 @@ class Worker:
         added: dict[str, int] = {}
         async with self.sessions() as db:
             for item in schedule.values():
+                if not item.when(self.settings):
+                    continue
                 slot = int(now // item.every_seconds)
                 if self._scheduled.get(item.name) == slot:
                     continue
