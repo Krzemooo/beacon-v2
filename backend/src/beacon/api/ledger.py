@@ -37,7 +37,7 @@ from fastapi import (
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from pydantic import Field as PydanticField
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
@@ -54,10 +54,10 @@ from beacon.auth.principals import (
 from beacon.config import Settings
 from beacon.errors import Forbidden, Invalid, NotFound
 from beacon.hookout.contributors import ledger as ledger_hook
-from beacon.ledger import append, digest, queries, review
+from beacon.ledger import append, digest, partitions, queries, review
 from beacon.ledger.queries import Entry
 from beacon.ledger.schema import Audience, EntryIn, EntryType
-from beacon.models import AgentSession, LedgerQuarantine, Project
+from beacon.models import AgentSession, LedgerCurrent, LedgerQuarantine, Project
 
 router = APIRouter(tags=["ledger"])
 
@@ -710,6 +710,27 @@ async def review_queue(db: Db, actor: HumanPrincipal) -> list[ReviewItemOut]:
         )
         for item in await queries.review_queue(db)
     ]
+
+
+class LedgerHealth(BaseModel):
+    # Proposals waiting for a decision (the panel's badge).
+    pending_reviews: int
+    # Status rows that landed in ephemeral_default: the ledger.partitions job
+    # has not run for a while. Should be 0.
+    default_partition_rows: int
+
+
+@router.get("/ledger/health", response_model=LedgerHealth)
+async def ledger_health(db: Db, actor: HumanPrincipal) -> LedgerHealth:
+    pending = await db.scalar(
+        select(func.count())
+        .select_from(LedgerCurrent)
+        .where(LedgerCurrent.pending_seq.is_not(None))
+    )
+    return LedgerHealth(
+        pending_reviews=int(pending or 0),
+        default_partition_rows=await partitions.default_partition_rows(db),
+    )
 
 
 class QuarantineIn(BaseModel):
