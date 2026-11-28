@@ -20,6 +20,7 @@ from beacon.ai.client import AiClient
 from beacon.ai.runner import ChatRunner
 from beacon.api import (
     action_policies,
+    agents,
     ai_status,
     audit,
     auth,
@@ -141,6 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         stream.router,
         machines.panel,
         machines.public,
+        agents.router,
         events.router,
         audit.router,
         projects.router,

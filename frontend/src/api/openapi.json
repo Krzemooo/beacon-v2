@@ -221,6 +221,140 @@
         "title": "AdrRequestOut",
         "type": "object"
       },
+      "AgentStatus": {
+        "description": "The Machines page's Agent column for one machine.",
+        "properties": {
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "capabilities": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capabilities"
+          },
+          "close_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Code"
+          },
+          "connected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connected At"
+          },
+          "disconnected_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disconnected At"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "last_heartbeat_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Heartbeat At"
+          },
+          "managed_sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Managed Sessions"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "state": {
+            "enum": [
+              "not_installed",
+              "connected",
+              "offline"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "available",
+          "state"
+        ],
+        "title": "AgentStatus",
+        "type": "object"
+      },
+      "AgentToggle": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "AgentToggle",
+        "type": "object"
+      },
       "AiStatus": {
         "properties": {
           "configured": {
@@ -2279,6 +2413,9 @@
       },
       "MachineSummary": {
         "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentStatus"
+          },
           "audience": {
             "enum": [
               "cloud",
@@ -2343,7 +2480,8 @@
           "enrolled_at",
           "last_seen_at",
           "revoked_at",
-          "audience"
+          "audience",
+          "agent"
         ],
         "title": "MachineSummary",
         "type": "object"
@@ -5843,6 +5981,59 @@
         "summary": "Update Machine",
         "tags": [
           "machines"
+        ]
+      }
+    },
+    "/api/machines/{machine_id}/agent": {
+      "patch": {
+        "description": "Let (or stop letting) Beacon start and stop sessions on this machine.\n\nHuman only, audited. Idempotent: setting the current value changes and\nrecords nothing.",
+        "operationId": "set_agent_enabled_api_machines__machine_id__agent_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentToggle"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Agent Enabled",
+        "tags": [
+          "agents"
         ]
       }
     },

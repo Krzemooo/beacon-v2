@@ -245,7 +245,7 @@ curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"task.report"'
 
 step "the ledger: migration applied, the project has its partitions"
 expect_code 401 "$URL/api/ledger/review"
-[ "$(db_query "SELECT version_num FROM alembic_version")" = 0011 ]
+[ "$(db_query "SELECT version_num FROM alembic_version")" = 0016 ]
 [ "$(db_query "SELECT count(*) FROM pg_inherits WHERE inhparent = 'ledger'::regclass")" = 1 ]
 
 step "the ledger: the installed beacon-log appends as its session, to its session's project"

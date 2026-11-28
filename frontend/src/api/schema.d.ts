@@ -519,6 +519,29 @@ export interface paths {
         patch: operations["update_machine_api_machines__machine_id__patch"];
         trace?: never;
     };
+    "/api/machines/{machine_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Agent Enabled
+         * @description Let (or stop letting) Beacon start and stop sessions on this machine.
+         *
+         *     Human only, audited. Idempotent: setting the current value changes and
+         *     records nothing.
+         */
+        patch: operations["set_agent_enabled_api_machines__machine_id__agent_patch"];
+        trace?: never;
+    };
     "/api/machines/{machine_id}/revoke": {
         parameters: {
             query?: never;
@@ -1260,6 +1283,44 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /**
+         * AgentStatus
+         * @description The Machines page's Agent column for one machine.
+         */
+        AgentStatus: {
+            /** Agent Version */
+            agent_version?: string | null;
+            /** Available */
+            available: boolean;
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: unknown;
+            } | null;
+            /** Close Code */
+            close_code?: number | null;
+            /** Connected At */
+            connected_at?: string | null;
+            /** Disconnected At */
+            disconnected_at?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Last Heartbeat At */
+            last_heartbeat_at?: string | null;
+            /** Managed Sessions */
+            managed_sessions?: number | null;
+            /** Platform */
+            platform?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_installed" | "connected" | "offline";
+        };
+        /** AgentToggle */
+        AgentToggle: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** AiStatus */
         AiStatus: {
             /** Configured */
@@ -1873,6 +1934,7 @@ export interface components {
         };
         /** MachineSummary */
         MachineSummary: {
+            agent: components["schemas"]["AgentStatus"];
             /**
              * Audience
              * @enum {string}
@@ -3411,6 +3473,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MachinePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_enabled_api_machines__machine_id__agent_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentToggle"];
             };
         };
         responses: {
