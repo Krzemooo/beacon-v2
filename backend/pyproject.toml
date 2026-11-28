@@ -11,6 +11,11 @@ dependencies = [
     # The HTTP client for the knowledge base and kb-search (also the tests').
     "httpx2>=2.16.2",
     "mcp==2.3.0",
+    # The AI chat's client for any OpenAI-compatible endpoint (ADR-033).
+    # Pinned: the SDK's streaming and tool-call types change between releases.
+    "openai==3.60.0",
+    # The vector(1024) column type for SQLAlchemy (retrieval).
+    "pgvector==0.5.1",
     "pydantic-settings>=2.16.3",
     # Front matter of knowledge-base pages (yaml.safe_load only).
     "pyyaml>=6.0.4",

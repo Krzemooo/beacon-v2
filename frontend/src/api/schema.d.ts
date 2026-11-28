@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/ai/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ai Status */
+        get: operations["ai_status_api_ai_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/audit": {
         parameters: {
             query?: never;
@@ -1033,6 +1050,26 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /** AiStatus */
+        AiStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Default Model */
+            default_model?: string | null;
+            /** Detail */
+            detail?: string | null;
+            /** Embed Model */
+            embed_model?: string | null;
+            /** Fast Model */
+            fast_model?: string | null;
+            /**
+             * Models
+             * @default []
+             */
+            models: string[];
+            /** Reachable */
+            reachable?: boolean | null;
+        };
         /** AppendOut */
         AppendOut: {
             /** Answers */
@@ -2046,6 +2083,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    ai_status_api_ai_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiStatus"];
+                };
+            };
+        };
+    };
     list_audit_api_audit_get: {
         parameters: {
             query?: {
