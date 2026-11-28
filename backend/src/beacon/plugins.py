@@ -1,4 +1,4 @@
-"""The modules that register something (hook contributors, later jobs and MCP tools).
+"""The modules that register something (hook contributors, jobs, MCP tools).
 
 Registration happens when a module is imported: a decorator or a
 ``register(...)`` call at module level adds the item to a registry. Listing
@@ -13,6 +13,7 @@ import importlib
 
 MODULES: tuple[str, ...] = (
     "beacon.hookout.contributors.project_notice",
+    "beacon.mcp.tools.core",
     "beacon.worker.builtin",
 )
 

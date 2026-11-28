@@ -47,6 +47,12 @@ Machines wired to Beacon v1 with the shared `BEACON_INGEST_SECRET` report here u
 Behind a reverse proxy, set `BEACON_PUBLIC_URL` if the address the panel is opened at is not the
 one machines should use.
 
+Coding agents can call Beacon's MCP tools at `/mcp` (Streamable HTTP, JSON responses). It is on by
+default and every call needs an enrolled machine's token, optionally narrowed to one of that
+machine's sessions (`X-Beacon-Session` header or a `session_id` tool argument); requests carrying an
+`Origin` header (browsers) are refused. `BEACON_MCP_ENABLED=false` turns it off, and `/mcp` is then a
+plain 404. How to add it to Claude Code: [`reporter/README.md`](reporter/README.md#beacons-mcp-server).
+
 ## Develop
 
 | Part | Stack | Directory |
@@ -111,6 +117,7 @@ backend/
     projects.py    projects, their repositories, lifecycle listeners
     hookout/       what Beacon answers a hook: composer, renderers, contributors
     worker/        the background worker: jobs queue, registry, built-in jobs
+    mcp/           the /mcp endpoint: auth wrapper, tool registry, tools
     ingest/        HMAC ingest tokens (compatible with the v1 reporter)
     auth/          password hashing, login cookie, login throttle
     machines.py    enrollment and per-machine tokens

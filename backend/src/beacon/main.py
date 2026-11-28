@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
 
 from beacon import plugins
 from beacon.api import audit, auth, events, health, install, machines, projects, sessions, stream
@@ -21,6 +22,8 @@ from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
 from beacon.hub import Hub
 from beacon.limits import BodyLimitMiddleware
+from beacon.mcp.auth import McpAuth
+from beacon.mcp.server import McpFacade
 from beacon.realtime.bus import Listener
 from beacon.spa import SpaStaticFiles
 
@@ -28,9 +31,11 @@ from beacon.spa import SpaStaticFiles
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     logging.basicConfig(level=settings.log_level)
-    # Import every module that registers a hook contributor (and, later,
-    # jobs and MCP tools) before the first request.
+    # Import every module that registers a hook contributor, job or MCP tool
+    # before the first request.
     plugins.load()
+    # One MCP server per app: its session manager can run only once.
+    mcp = McpFacade() if settings.mcp_enabled else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -47,8 +52,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             settings.database_url, app.state.hub, app.state.session_factory, settings
         )
         listening = asyncio.create_task(app.state.listener.run())
+        # The MCP SDK needs its own task group running for as long as the
+        # app serves requests. nullcontext() is an "async with" that does
+        # nothing, for when MCP is off.
+        mcp_running = mcp.running() if mcp is not None else contextlib.nullcontext()
         try:
-            yield
+            async with mcp_running:
+                yield
         finally:
             listening.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -84,6 +94,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The install script and reporter files, at the root so the install
     # command stays short.
     app.include_router(install.router)
+    if mcp is not None:
+        # An exact Route, not a Mount: a Mount at /mcp would answer the bare
+        # path with a redirect to /mcp/, which MCP clients do not follow.
+        # A Route given an ASGI app (not a function) passes every method
+        # through to it unchanged.
+        app.router.routes.append(Route("/mcp", McpAuth(mcp.endpoint), include_in_schema=False))
 
     # Mounted last: routes registered above win, everything else is the panel.
     if settings.static_dir is not None and settings.static_dir.is_dir():
