@@ -23,7 +23,7 @@ from typing import Any
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai import client, fence, prompts, store
+from beacon.ai import budget, client, fence, prompts, store
 from beacon.ai.client import AiClient
 from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings, get_settings
@@ -50,6 +50,24 @@ def _render(row: ChatMessage) -> str:
     return f"{who}: {fence.clip(row.content or '', MAX_MESSAGE)}"
 
 
+def _fits(rows: list[ChatMessage], cut: int, settings: Settings) -> int:
+    """How many of the first ``cut`` messages fit in one summariser call
+    (the fast model's context, BEACON_AI_FAST_CONTEXT_TOKENS). A very long
+    backlog is folded in several runs, oldest first."""
+    room = settings.ai_fast_context_tokens - budget.RESERVE_TOKENS - MAX_SUMMARY // 3
+    used = 0
+    fit = 0
+    for row in rows[:cut]:
+        used += budget.estimate(_render(row), settings.ai_fast) + 4
+        if used > room:
+            break
+        fit += 1
+    # Stop before an operator message, as above, so the rest starts with one.
+    while 0 < fit < cut and rows[fit].role != "user":
+        fit -= 1
+    return fit
+
+
 async def summarize(
     db: AsyncSession, ai: AiClient, settings: Settings, conversation_id: str
 ) -> bool:
@@ -70,6 +88,9 @@ async def summarize(
     while 0 < cut < len(rows) and rows[cut].role != "user":
         cut += 1
     if cut < MIN_TO_FOLD or cut >= len(rows):
+        return False
+    cut = _fits(rows, cut, settings)
+    if cut < MIN_TO_FOLD:
         return False
     old = rows[:cut]
     parts = []

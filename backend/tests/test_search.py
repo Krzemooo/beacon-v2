@@ -240,6 +240,30 @@ def test_summary_keeps_the_last_messages_verbatim(ai: Settings, fake_ai: FakeOpe
     assert summarize(ai, cid) is False
 
 
+def test_a_long_backlog_is_folded_in_parts(ai: Settings, fake_ai: FakeOpenAI) -> None:
+    small = ai.model_copy(update={"ai_fast_context_tokens": 6_000})
+    cid = chat(small, 1)
+
+    async def long(db: AsyncSession) -> None:
+        for i in range(60):
+            role = "user" if i % 2 == 0 else "assistant"
+            await store.append_message(db, cid, role, f"{i} " + "word " * 200, state="complete")
+
+    run_db(small, long)
+    fake_ai.script.extend([Reply(content="part one"), Reply(content="parts one and two")])
+    assert summarize(small, cid) is True
+    [first] = fetch(small, "SELECT summary_upto_seq FROM conversations")
+    # Not everything before the last 12 fitted in one call.
+    assert 4 <= first.summary_upto_seq < 62 - 12
+    sent = fake_ai.chat_requests[0]["messages"][1]["content"]
+    assert len(sent) < 6_000 * 3
+    assert summarize(small, cid) is True
+    [second] = fetch(small, "SELECT summary, summary_upto_seq FROM conversations")
+    assert second.summary_upto_seq > first.summary_upto_seq
+    # The second call carried the first summary forward.
+    assert "part one" in fake_ai.chat_requests[1]["messages"][1]["content"]
+
+
 def test_short_conversations_are_left_alone(ai: Settings, fake_ai: FakeOpenAI) -> None:
     cid = chat(ai, 6)
     assert summarize(ai, cid) is False

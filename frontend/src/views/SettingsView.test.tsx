@@ -50,3 +50,12 @@ test("the hard floor cannot be set to auto; other actions can", async () => {
   );
   await waitFor(() => expect(within(group).getByRole("radio", { name: "Auto" })).toBeChecked());
 });
+
+test("/settings/actions shows the action policies alone", async () => {
+  routeFetch({
+    "GET /api/settings/action-policies": () => json(200, [row("ack_session", false)]),
+  });
+  renderWithProviders("/settings/actions");
+  expect(await screen.findByRole("group", { name: "Policy for ack_session" })).toBeInTheDocument();
+  expect(screen.queryByText("Knowledge base")).not.toBeInTheDocument();
+});

@@ -12,6 +12,18 @@ const FLOOR_NOTE =
   "Never automatic (ADR-037, per-action execution policy): this action reaches into a " +
   "running session or grants a permission. Changing that needs a new decision record.";
 
+/** `/settings/actions`: the panel alone, under the Settings heading. */
+export function ActionPoliciesView() {
+  return (
+    <section>
+      <div className="bar">
+        <h2>Settings</h2>
+      </div>
+      <ActionPoliciesPanel />
+    </section>
+  );
+}
+
 /**
  * Settings -> Actions: which of the chat's actions run by themselves, wait
  * for a click, or are refused (ADR-037). A turn that read session text never

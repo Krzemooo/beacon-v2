@@ -7,6 +7,7 @@ import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ReviewQueue } from "./views/project/ReviewQueue";
+import { ActionPoliciesView } from "./views/ActionPoliciesPanel";
 import { SettingsView } from "./views/SettingsView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
@@ -32,6 +33,8 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/chat/:conversationId?", element: <ChatView /> },
         { path: "/audit", element: <AuditView /> },
         { path: "/settings", element: <SettingsView /> },
+        // Settings -> Actions on its own (the hard-floor tooltips point here).
+        { path: "/settings/actions", element: <ActionPoliciesView /> },
         { path: "*", element: <NotFound /> },
       ],
     },
