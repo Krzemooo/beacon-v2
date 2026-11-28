@@ -1,7 +1,15 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  type FormEvent,
+  Fragment,
+  type KeyboardEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { type ChatMessage, chatApi, type Proposal, type TurnEvent } from "../api/chat";
+import { ProposalCard } from "../components/ProposalCard";
 import { ToolChip } from "../components/ToolChip";
 import {
   aiStatusKey,
@@ -222,6 +230,14 @@ function Conversation({ id }: { id: string | undefined }) {
   }
 
   const shown = frozen ?? conversation?.messages ?? [];
+  const proposals = conversation?.proposals ?? [];
+  // Cards sit under the answer whose tool call made them; the rest (made by
+  // a message not shown yet) at the end.
+  const shownIds = new Set(shown.map((m) => m.message_id));
+  const liveIds = new Set(live.proposals.map((p) => p.proposal_id));
+  const loose = proposals.filter(
+    (p) => !(p.message_id && shownIds.has(p.message_id)) && !(busy && liveIds.has(p.proposal_id)),
+  );
   const defaultModel = ai?.default_model ?? null;
   const modelName = conversation?.model ?? defaultModel;
 
@@ -277,7 +293,17 @@ function Conversation({ id }: { id: string | undefined }) {
           </p>
         )}
         {shown.map((m) => (
-          <MessageView key={m.message_id} message={m} />
+          <Fragment key={m.message_id}>
+            <MessageView message={m} />
+            {proposals
+              .filter((p) => p.message_id === m.message_id)
+              .map((p) => (
+                <ProposalCard key={p.proposal_id} proposal={p} />
+              ))}
+          </Fragment>
+        ))}
+        {loose.map((p) => (
+          <ProposalCard key={p.proposal_id} proposal={p} />
         ))}
         {pending && (
           <div className="message message-user">
@@ -294,6 +320,9 @@ function Conversation({ id }: { id: string | undefined }) {
                 ok={t.ok}
                 running={t.running}
               />
+            ))}
+            {live.proposals.map((p) => (
+              <ProposalCard key={p.proposal_id} proposal={latest(proposals, p)} />
             ))}
             {(live.text || live.status) && (
               <div className="message message-assistant">
@@ -364,6 +393,12 @@ function MessageView({ message }: { message: ChatMessage }) {
       <div className="message-body">{message.content}</div>
     </div>
   );
+}
+
+/** The stored copy of a card streamed in this turn, once it has been re-read
+(an Approve in another tab changes it while the turn still runs). */
+function latest(stored: Proposal[], streamed: Proposal): Proposal {
+  return stored.find((p) => p.proposal_id === streamed.proposal_id) ?? streamed;
 }
 
 function firstLine(text: string | null | undefined): string {

@@ -556,3 +556,56 @@ pre.text {
   padding: 0.5rem;
   resize: vertical;
 }
+.proposal {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--waiting);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.9rem;
+}
+.proposal header {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.proposal .facts {
+  margin-top: 0.5rem;
+}
+.proposal .facts > div {
+  /* dt/dd pairs wrapped for React keys, still laid out by the grid */
+  display: contents;
+}
+.proposal-executed {
+  border-left-color: var(--done);
+}
+.proposal-failed,
+.proposal-denied {
+  border-left-color: var(--error);
+}
+.proposal-rejected,
+.proposal-expired {
+  border-left-color: var(--line);
+  opacity: 0.8;
+}
+.proposal-actions {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+.policy-table td,
+.policy-table th {
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+  vertical-align: top;
+}
+.policy-table label {
+  margin-right: 0.75rem;
+  white-space: nowrap;
+}
+.policy-table fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}

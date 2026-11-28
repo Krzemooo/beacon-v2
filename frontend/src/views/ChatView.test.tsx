@@ -1,7 +1,7 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
-import type { AiStatus, ConversationDetail } from "../api/chat";
+import type { AiStatus, ConversationDetail, Proposal } from "../api/chat";
 import { FakeEventSource, json, renderWithProviders, routeFetch } from "../test/fakes";
 
 beforeEach(() => {
@@ -134,6 +134,91 @@ test("the model switch offers the configured models", async () => {
       expect.objectContaining({ method: "PATCH", body: JSON.stringify({ model: "big-model" }) }),
     ),
   );
+});
+
+function proposal(overrides: Partial<Proposal> = {}): Proposal {
+  return {
+    proposal_id: "p1",
+    conversation_id: "c1",
+    message_id: "m2",
+    tool_call_id: "call_1",
+    action: "stop_session",
+    payload: { session_id: "s1" },
+    policy: "confirm",
+    status: "pending",
+    read_untrusted: true,
+    decided_by_kind: null,
+    decided_at: null,
+    executed_at: null,
+    expires_at: "2026-11-29T12:00:00Z",
+    result: null,
+    error: null,
+    created_at: "2026-11-28T12:00:00Z",
+    ...overrides,
+  };
+}
+
+test("a pending proposal shows its card; Approve calls the server", async () => {
+  let stored = detail({
+    messages: [message(1, "user", "stop s1"), message(2, "assistant", "")],
+    proposals: [proposal()],
+  });
+  const fetchMock = routeFetch({
+    "GET /api/ai/status": () => json(200, ON),
+    "GET /api/chat/conversations": () => json(200, [detail()]),
+    "GET /api/chat/conversations/c1": () => json(200, stored),
+    "POST /api/proposals/p1/approve": () => {
+      const done = proposal({ status: "executed", result: { stopped: "s1" } });
+      stored = { ...stored, proposals: [done] };
+      return json(200, done);
+    },
+  });
+  renderWithProviders("/chat/c1");
+  const card = await screen.findByRole("article", { name: "Proposal: stop_session" });
+  expect(card).toHaveTextContent("waiting for you");
+  expect(card).toHaveTextContent("session_id");
+  // The turn read session text: the card says so.
+  expect(card).toHaveTextContent("this turn read session text");
+  await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/proposals/p1/approve",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  expect(await screen.findByText("done")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+});
+
+test("a proposal decided elsewhere shows the 409", async () => {
+  routeFetch({
+    "GET /api/ai/status": () => json(200, ON),
+    "GET /api/chat/conversations": () => json(200, [detail()]),
+    "GET /api/chat/conversations/c1": () =>
+      json(200, detail({ proposals: [proposal({ message_id: null })] })),
+    "POST /api/proposals/p1/reject": () =>
+      json(409, { detail: "this proposal is executed, not pending" }),
+  });
+  renderWithProviders("/chat/c1");
+  await userEvent.click(await screen.findByRole("button", { name: "Reject" }));
+  expect(await screen.findByText("this proposal is executed, not pending")).toBeInTheDocument();
+});
+
+test("a proposal streamed during a turn shows at once", async () => {
+  const stream = controlledStream();
+  routeFetch({
+    "GET /api/ai/status": () => json(200, ON),
+    "GET /api/chat/conversations": () => json(200, [detail()]),
+    "GET /api/chat/conversations/c1": () => json(200, detail()),
+    "POST /api/chat/conversations/c1/messages": () => new Response(stream.body, { status: 200 }),
+  });
+  renderWithProviders("/chat/c1");
+  await userEvent.type(await screen.findByRole("textbox", { name: "Message" }), "ack s1{Enter}");
+  stream.send("proposal", proposal({ action: "ack_session", read_untrusted: false }));
+  const card = await screen.findByRole("article", { name: "Proposal: ack_session" });
+  expect(card).not.toHaveTextContent("this turn read session text");
+  stream.close();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument());
 });
 
 function message(

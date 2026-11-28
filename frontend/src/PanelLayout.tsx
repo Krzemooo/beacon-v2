@@ -67,6 +67,10 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // A conversation changed (in another tab, or a continuation after an
     // Approve click). Ids only: re-read the chat queries.
     stream.addEventListener("chat", () => void queryClient.invalidateQueries({ queryKey: chatKey }));
+    // A proposal was made, decided, run or expired: its card changes.
+    stream.addEventListener("proposal", () =>
+      void queryClient.invalidateQueries({ queryKey: chatKey }),
+    );
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
       // whether the failure is an expired login rather than a network blip.

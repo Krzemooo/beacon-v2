@@ -8,6 +8,8 @@ export type Conversation = components["schemas"]["ConversationOut"];
 export type ConversationDetail = components["schemas"]["ConversationDetail"];
 export type ChatMessage = components["schemas"]["MessageOut"];
 export type Proposal = components["schemas"]["ProposalOut"];
+export type ActionPolicy = components["schemas"]["ActionPolicyOut"];
+export type Policy = ActionPolicy["policy"];
 
 /** The events of one chat turn (`POST .../messages`), as the server sends them. */
 export type TurnEvent =
@@ -44,4 +46,19 @@ export const chatApi = {
   /** Send a message; the turn's events arrive as they happen. */
   send: (id: string, content: string, signal?: AbortSignal) =>
     postSse(`${one(id)}/messages`, { content }, signal) as AsyncGenerator<TurnEvent>,
+  /** Run a pending proposal as the operator (409 once it is no longer pending). */
+  approve: (proposalId: string) =>
+    request<Proposal>(`/api/proposals/${encodeURIComponent(proposalId)}/approve`, {
+      method: "POST",
+    }),
+  reject: (proposalId: string) =>
+    request<Proposal>(`/api/proposals/${encodeURIComponent(proposalId)}/reject`, {
+      method: "POST",
+    }),
+  policies: () => request<ActionPolicy[]>("/api/settings/action-policies"),
+  setPolicy: (action: string, policy: Policy) =>
+    request<ActionPolicy>(`/api/settings/action-policies/${encodeURIComponent(action)}`, {
+      method: "PUT",
+      body: JSON.stringify({ policy }),
+    }),
 };
