@@ -19,11 +19,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
-from beacon.board import directives, service
+from beacon.board import directives, grants, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.domain.tasks import TaskStatus
-from beacon.errors import NotFound
-from beacon.models import AgentSession, Assignment, Directive, Task
+from beacon.errors import Conflict, NotFound
+from beacon.models import AgentSession, Assignment, Directive, Task, ToolGrant
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
 
@@ -64,12 +64,29 @@ class TaskSummary(BaseModel):
     assignment: AssignmentOut | None
 
 
+class GrantOut(BaseModel):
+    grant_id: str
+    tool: str
+    granted_at: datetime
+    expires_at: datetime
+    granted_by_kind: str
+    reason: str
+
+
 class TaskDetail(TaskSummary):
     brief: str
     acceptance: str | None
     # The session's report, or what a human wrote. Untrusted text: the panel
     # shows it as plain text, never as markup.
     result: str | None
+    # The live lease's tool grants that would allow a request right now.
+    grants: list[GrantOut]
+
+
+class GrantRequest(BaseModel):
+    tool: str = Field(min_length=1, max_length=200)
+    # Capped by BEACON_PERMISSION_ANSWER_TTL_SECONDS; omitted means the cap.
+    ttl_seconds: int | None = Field(default=None, gt=0)
 
 
 class StatusChange(BaseModel):
@@ -158,13 +175,27 @@ async def task_detail(db: AsyncSession, task_id: str, stale_after: timedelta) ->
         raise NotFound(f"no task {task_id!r}")
     live = await service.live_assignment(db, task_id)
     assignment = None
+    active: list[GrantOut] = []
     if live is not None:
         [assignment] = await assignment_outs(db, [live], stale_after)
+        active = [_grant_out(g) for g in await grants.active(db, live.assignment_id)]
     return TaskDetail(
         **_summary_fields(task, assignment),
         brief=task.brief,
         acceptance=task.acceptance,
         result=task.result,
+        grants=active,
+    )
+
+
+def _grant_out(row: ToolGrant) -> GrantOut:
+    return GrantOut(
+        grant_id=row.grant_id,
+        tool=row.tool,
+        granted_at=row.granted_at,
+        expires_at=row.expires_at,
+        granted_by_kind=row.granted_by_kind,
+        reason=row.reason,
     )
 
 
@@ -251,3 +282,35 @@ async def list_assignments(task_id: str, db: Db, settings: SettingsDep) -> list[
         )
     ).all()
     return await assignment_outs(db, rows, settings.stale_after)
+
+
+@router.post("/{task_id}/grants", response_model=GrantOut, status_code=status.HTTP_201_CREATED)
+async def grant_tool(
+    task_id: str, body: GrantRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> GrantOut:
+    """``answer_permission``: let the session holding this task use one of
+    its permitted tools without asking, for a short time. It affects the
+    session's next requests, not a prompt already on its screen."""
+    lease = await service.live_assignment(db, task_id)
+    if lease is None:
+        if await db.get(Task, task_id) is None:
+            raise NotFound(f"no task {task_id!r}")
+        raise Conflict("no session holds this task")
+    grant = await service.answer_permission(
+        db,
+        actor,
+        lease.session_id,
+        body.tool,
+        body.ttl_seconds,
+        task_id=task_id,
+        settings=settings,
+    )
+    await db.commit()
+    return _grant_out(grant)
+
+
+@router.delete("/{task_id}/grants/{grant_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def revoke_grant(task_id: str, grant_id: str, db: Db, actor: HumanPrincipal) -> None:
+    """End a grant now. Idempotent."""
+    await service.revoke_grant(db, actor, task_id, grant_id)
+    await db.commit()

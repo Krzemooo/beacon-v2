@@ -23,8 +23,17 @@ the hook asked about.
 """
 
 import re
+import secrets
+from datetime import datetime, timedelta
+from typing import Literal
 
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from beacon.auth.principals import Principal
+from beacon.domain.tasks import HELD_TASK_STATUSES
 from beacon.errors import Invalid
+from beacon.models import Assignment, Task, ToolGrant
 
 # A tool name as Claude Code spells it: `Bash`, `Edit`, `WebFetch`, or an MCP
 # tool like `mcp__github__create_issue` (MCP server names may contain `-`).
@@ -75,3 +84,82 @@ def parse_tools(stored: object) -> list[str]:
     if not isinstance(stored, list):
         return []
     return [tool for tool in stored if isinstance(tool, str) and TOOL_NAME.fullmatch(tool)]
+
+
+def new_grant(
+    assignment_id: str,
+    tool: str,
+    actor: Principal,
+    *,
+    reason: Literal["assignment", "answer_permission"],
+    now: datetime,
+    ttl: timedelta,
+) -> ToolGrant:
+    return ToolGrant(
+        grant_id=secrets.token_hex(8),
+        assignment_id=assignment_id,
+        tool=check_tool(tool),
+        granted_at=now,
+        expires_at=now + ttl,
+        granted_by_kind=actor.kind,
+        granted_by_id=actor.id,
+        reason=reason,
+    )
+
+
+async def revoke_for_assignment(db: AsyncSession, assignment_id: str, now: datetime) -> None:
+    """End every grant of a lease (it is being released)."""
+    await db.execute(
+        update(ToolGrant)
+        .where(ToolGrant.assignment_id == assignment_id, ToolGrant.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+
+
+async def active(db: AsyncSession, assignment_id: str) -> list[ToolGrant]:
+    """The grants of a lease that would allow a request right now."""
+    rows = await db.scalars(
+        select(ToolGrant)
+        .where(
+            ToolGrant.assignment_id == assignment_id,
+            ToolGrant.revoked_at.is_(None),
+            ToolGrant.expires_at > func.now(),
+        )
+        .order_by(ToolGrant.expires_at.desc())
+    )
+    return list(rows)
+
+
+async def answer(
+    db: AsyncSession, session_id: str, machine: str, tool_name: str | None
+) -> str | None:
+    """The tool to allow for this session's permission request, or None.
+
+    None is the answer to every doubt (no tool name, not a plain tool name,
+    no live lease, a task not held, a tool not on the allowlist, no live
+    grant), and None means the human is asked, which is where an unanswered
+    request belongs. One query, read and never consumed: the hook fires on
+    every request, and a grant covers each of them until it expires.
+    """
+    if not tool_name or not TOOL_NAME.fullmatch(tool_name):
+        return None
+    granted: str | None = await db.scalar(
+        select(ToolGrant.tool)
+        .join(Assignment, Assignment.assignment_id == ToolGrant.assignment_id)
+        .join(Task, Task.task_id == Assignment.task_id)
+        .where(
+            Assignment.session_id == session_id,
+            Assignment.machine == machine,
+            Assignment.released_at.is_(None),
+            Task.status.in_(HELD_TASK_STATUSES),
+            # Still on the allowlist (`?` is JSONB's "contains this string").
+            # Removing a tool from the task ends its grants at once.
+            Task.permitted_tools.has_key(tool_name),
+            # Exact, case-sensitive equality: never a pattern.
+            ToolGrant.tool == tool_name,
+            ToolGrant.revoked_at.is_(None),
+            ToolGrant.expires_at > func.now(),
+        )
+        .limit(1)
+    )
+    return granted

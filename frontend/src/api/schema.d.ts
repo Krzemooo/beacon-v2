@@ -483,6 +483,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Grant Tool
+         * @description ``answer_permission``: let the session holding this task use one of
+         *     its permitted tools without asking, for a short time. It affects the
+         *     session's next requests, not a prompt already on its screen.
+         */
+        post: operations["grant_tool_api_tasks__task_id__grants_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/grants/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke Grant
+         * @description End a grant now. Idempotent.
+         */
+        delete: operations["revoke_grant_api_tasks__task_id__grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/release": {
         parameters: {
             query?: never;
@@ -642,6 +684,34 @@ export interface components {
              */
             received_at: string;
             status: components["schemas"]["SessionStatus"];
+        };
+        /** GrantOut */
+        GrantOut: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Grant Id */
+            grant_id: string;
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /** Granted By Kind */
+            granted_by_kind: string;
+            /** Reason */
+            reason: string;
+            /** Tool */
+            tool: string;
+        };
+        /** GrantRequest */
+        GrantRequest: {
+            /** Tool */
+            tool: string;
+            /** Ttl Seconds */
+            ttl_seconds?: number | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -925,6 +995,8 @@ export interface components {
             created_by_kind: string;
             /** Depends On */
             depends_on: string | null;
+            /** Grants */
+            grants: components["schemas"]["GrantOut"][];
             /** Machine */
             machine: string | null;
             /** Max Attempts */
@@ -2002,6 +2074,71 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AssignmentOut"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    grant_tool_api_tasks__task_id__grants_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_grant_api_tasks__task_id__grants__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

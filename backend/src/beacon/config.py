@@ -85,6 +85,12 @@ class Settings(BaseSettings):
     # How long an undelivered Board directive (a brief) waits for a hook
     # that can carry it before it expires.
     directive_ttl_seconds: int = Field(default=3600, ge=60)
+    # How long the tool grants made when a task with permitted_tools is
+    # assigned last (they also end when the task is released).
+    tool_grant_ttl_seconds: int = Field(default=1800, ge=60, le=86_400)
+    # The longest grant answer_permission may make (a human approving one
+    # tool for the session's next requests).
+    permission_answer_ttl_seconds: int = Field(default=600, ge=60, le=86_400)
     # The agent ledger's digest on SessionStart.
     ledger_digest_enabled: bool = False
     # Tell a starting session its Beacon session id and project.

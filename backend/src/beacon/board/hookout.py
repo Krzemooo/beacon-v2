@@ -3,13 +3,16 @@
 * ``BoardDirectives`` (slot 10, capability ``directives``): delivers one
   directive per event, a task brief on ``SessionStart``/``Stop`` or a
   withdrawal on ``UserPromptSubmit``.
+* ``BoardPermissions`` (slot 10, capability ``permissions``): on
+  ``PermissionRequest``, allows exactly the asked tool when the session's
+  live task allowlists it and a grant for it is live.
 
 Both run inside the composer's SAVEPOINT with a statement timeout, so a
 failure costs only their own output, never the event; they do database work
 only.
 """
 
-from beacon.board import directives, service
+from beacon.board import directives, grants, service
 from beacon.config import Settings
 from beacon.hookout.compose import Capability, HookContext, HookContribution, register
 
@@ -53,4 +56,26 @@ class BoardDirectives:
         )
 
 
+class BoardPermissions:
+    name = "board_permissions"
+    slot = 10
+    capability: Capability = "permissions"
+    hooks = frozenset({"PermissionRequest"})
+
+    def enabled(self, settings: Settings) -> bool:
+        return settings.permissions_enabled
+
+    async def contribute(self, ctx: HookContext, budget: int) -> HookContribution | None:
+        tool = await grants.answer(
+            ctx.db, ctx.session.session_id, ctx.session.machine, ctx.tool_name
+        )
+        if tool is None:
+            return None
+        # The composer sends this tool beside the hook output as
+        # `granted_tool`; the reporter prints the allow only if it equals the
+        # hook's own tool_name.
+        return HookContribution(grant=tool)
+
+
 register(BoardDirectives())
+register(BoardPermissions())
