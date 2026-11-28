@@ -1,18 +1,23 @@
 # Roadmap
 
-Each phase is useful on its own and is accepted on a running container, not only on a green test
-suite.
+Beacon v2.0 ships as **one release**. The work is split into packages so each can be built, reviewed
+and checked on a running container on its own, but nothing is announced until all of them are in.
 
-| Phase | Deliverable |
-|---|---|
-| **0. Skeleton** ✅ | uv project, FastAPI `/api/health`, Postgres + pgvector in Compose, Alembic, panel shell served by the backend, CI including an image smoke test |
-| **1. Aggregation** ✅ | Machines report Claude Code hook events; sessions and their status (`idle` / `working` / `waiting` / `error` / `done`) on a live board; staleness; acknowledge; password login; one-command machine enrollment |
-| **2. Board** | Tasks and assignments (leases); work handed to a session through the hook response at `Stop` / `SessionStart` |
-| **3. Chat, read-only** | Chat page with streaming answers; the AI reads sessions, transcripts and tasks through typed tools |
-| **4. Chat with actions** | Proposals, per-action policy (`auto` / `confirm` / `deny`), confirmation cards, audit log |
-| **5. Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions |
-| **6. Retrieval** | Embeddings of session history and task results in pgvector; optional external search tool |
-| **7. Notifications & more** | Web Push, Telegram, webhook; adapters for other agent CLIs |
+| Package | Deliverable | State |
+|---|---|---|
+| **Foundations** | Schema, machine identity and audit log, projects and repository mapping, background worker and live updates across processes, hook answers, MCP endpoint, routed panel with Projects and Audit pages | In progress, nearly done |
+| **Board** | Tasks and assignments (leases); work handed to a session through the hook response at `Stop` / `SessionStart` | Planned |
+| **Agent ledger** | A per-project record of what agents did and decided, kept alongside the sessions | Planned |
+| **KB link** | Connect a project to a knowledge base: show, search and link its pages | Planned |
+| **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector | Planned |
+| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions | Planned |
+| **Notifications and adapters** | Web Push, Telegram, webhook; adapters for other agent CLIs | Planned |
+| **Deployment** | Packaging, upgrade path and operator documentation for the release | Planned |
+
+Already shipped before Foundations: the skeleton (FastAPI, Postgres + pgvector,
+Alembic, a panel served by the backend, CI with an image smoke test) and aggregation (machines report
+Claude Code hook events; a live board with status, staleness and acknowledge; password login;
+one-command enrollment).
 
 ## Principles
 

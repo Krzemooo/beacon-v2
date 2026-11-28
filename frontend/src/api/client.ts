@@ -6,6 +6,9 @@ export type SessionStatus = SessionSummary["status"];
 export type AuthState = components["schemas"]["AuthState"];
 export type MachineSummary = components["schemas"]["MachineSummary"];
 export type EnrollmentCreated = components["schemas"]["EnrollmentCreated"];
+export type Project = components["schemas"]["ProjectOut"];
+export type UnassignedRepo = components["schemas"]["UnassignedRepo"];
+export type AuditRow = components["schemas"]["AuditRow"];
 
 export class ApiError extends Error {
   constructor(
@@ -39,9 +42,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   me: () => request<AuthState>("/api/auth/me"),
   login: (password: string) =>
-    request<void>("/api/auth/login", { method: "POST", body: JSON.stringify({ password }) }),
+    request<void>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
   sessions: () => request<SessionSummary[]>("/api/sessions"),
+  projectSessions: (slug: string) =>
+    request<SessionSummary[]>(`/api/sessions?project=${encodeURIComponent(slug)}`),
   // `seen` is the last_event_received_at the panel displayed: the server
   // silences only events up to it, never one that arrived meanwhile.
   ack: (sessionId: string, seen: string) =>
@@ -55,4 +63,46 @@ export const api = {
     request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {
       method: "POST",
     }),
+  projects: () => request<Project[]>("/api/projects"),
+  project: (slug: string) => request<Project>(`/api/projects/${encodeURIComponent(slug)}`),
+  createProject: (body: { slug: string; name: string; kb_path?: string }) =>
+    request<Project>("/api/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  // Only the fields present change; `kb_path: null` clears the path.
+  updateProject: (slug: string, body: { name?: string; kb_path?: string | null }) =>
+    request<Project>(`/api/projects/${encodeURIComponent(slug)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  archiveProject: (slug: string) =>
+    request<Project>(`/api/projects/${encodeURIComponent(slug)}/archive`, {
+      method: "POST",
+    }),
+  unarchiveProject: (slug: string) =>
+    request<Project>(`/api/projects/${encodeURIComponent(slug)}/unarchive`, {
+      method: "POST",
+    }),
+  deleteProject: (slug: string) =>
+    request<void>(`/api/projects/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`, {
+      method: "DELETE",
+    }),
+  addRepo: (slug: string, remoteUrl: string) =>
+    request<Project>(`/api/projects/${encodeURIComponent(slug)}/repos`, {
+      method: "POST",
+      body: JSON.stringify({ remote_url: remoteUrl }),
+    }),
+  removeRepo: (slug: string, remote: string) =>
+    request<Project>(
+      `/api/projects/${encodeURIComponent(slug)}/repos?remote=${encodeURIComponent(remote)}`,
+      { method: "DELETE" },
+    ),
+  unassignedRepos: () => request<UnassignedRepo[]>("/api/repos/unassigned"),
+  audit: (beforeId?: number) =>
+    request<AuditRow[]>(
+      `/api/audit?limit=${AUDIT_PAGE}${beforeId ? `&before_id=${beforeId}` : ""}`,
+    ),
 };
+
+export const AUDIT_PAGE = 50;

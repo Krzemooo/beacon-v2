@@ -1,0 +1,113 @@
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, vi } from "vitest";
+import {
+  FakeEventSource,
+  json,
+  project,
+  renderWithProviders,
+  routeFetch } from "../test/fakes";
+
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const unassigned = {
+  git_remote: "github.com/example/demo",
+  session_count: 2,
+  last_seen_at: "2026-11-21T12:00:00Z",
+  example_cwd: "/home/dev/demo",
+};
+
+test("lists live projects before archived ones, linked to their detail", async () => {
+  routeFetch({
+    "GET /api/projects": () =>
+      json(200, [
+        project({
+          slug: "live",
+          name: "Live",
+          repos: ["a", "b"],
+          session_count: 3,
+        }),
+        project({
+          project_id: "p2",
+          slug: "old",
+          name: "Old",
+          archived_at: "2026-11-22T00:00:00Z",
+        }),
+      ]),
+    "GET /api/repos/unassigned": () => json(200, []),
+  });
+  renderWithProviders("/projects");
+  const link = await screen.findByRole("link", { name: "live" });
+  expect(link).toHaveAttribute("href", "/projects/live");
+  expect(screen.getByText("archived")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "old" }).closest("tr")).toHaveClass("stale");
+});
+
+test("creates a project and shows a 409 next to the form", async () => {
+  let created = false;
+  const fetchMock = routeFetch({
+    "GET /api/projects": () => json(200, created ? [project({ slug: "new" })] : []),
+    "GET /api/repos/unassigned": () => json(200, []),
+    "POST /api/projects": (init) => {
+      const body = JSON.parse(String(init?.body)) as { slug: string };
+      if (body.slug === "taken") return json(409, { detail: "project 'taken' already exists" });
+      created = true;
+      return json(201, project({ slug: body.slug }));
+    },
+  });
+  renderWithProviders("/projects");
+  await userEvent.type(await screen.findByLabelText("Slug"), "taken");
+  await userEvent.type(screen.getByLabelText("Name"), "Taken");
+  await userEvent.click(screen.getByRole("button", { name: "New project" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
+
+  await userEvent.clear(screen.getByLabelText("Slug"));
+  await userEvent.type(screen.getByLabelText("Slug"), "new");
+  await userEvent.click(screen.getByRole("button", { name: "New project" }));
+  expect(await screen.findByRole("link", { name: "new" })).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  // kb_path was left empty, so it is not sent.
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects",
+    expect.objectContaining({
+      body: JSON.stringify({ slug: "new", name: "Taken" }),
+    }),
+  );
+});
+
+test("assigning an unassigned repo refetches projects, repos and sessions", async () => {
+  let assigned = false;
+  const fetchMock = routeFetch({
+    "GET /api/projects": () =>
+      json(200, [
+        project({
+          repos: assigned ? ["github.com/example/demo"] : [],
+          session_count: assigned ? 2 : 0,
+        }),
+      ]),
+    "GET /api/repos/unassigned": () => json(200, assigned ? [] : [unassigned]),
+    "GET /api/sessions": () => json(200, []),
+    "POST /api/projects/demo/repos": () => {
+      assigned = true;
+      return json(200, project({ repos: ["github.com/example/demo"] }));
+    },
+  });
+  renderWithProviders("/projects");
+  const row = (await screen.findByText("github.com/example/demo")).closest("tr")!;
+  expect(within(row).getByRole("button", { name: "Add" })).toBeDisabled();
+  await userEvent.selectOptions(within(row).getByRole("combobox"), "demo");
+  await userEvent.click(within(row).getByRole("button", { name: "Add" }));
+
+  expect(await screen.findByText(/Every repository seen so far/)).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/projects/demo/repos",
+    expect.objectContaining({
+      body: JSON.stringify({ remote_url: "github.com/example/demo" }),
+    }),
+  );
+  expect(screen.getByRole("link", { name: "demo" }).closest("tr")).toHaveTextContent("1");
+});

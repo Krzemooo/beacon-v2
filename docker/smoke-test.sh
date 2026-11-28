@@ -183,6 +183,24 @@ echo '{"session_id":"live-session","cwd":"/work/live"}' |
   BEACON_URL="$URL" BEACON_INGEST_SECRET="$INGEST_SECRET" BEACON_MACHINE=smoke-host \
   BEACON_TOKEN_FILE=/nonexistent python3 reporter/beacon_reporter.py report --hook-type UserPromptSubmit
 wait_for_stream '"session_id":"live-session"'
+step "projects: assign a repo, filter the board, see it live and in the audit log"
+post_repo_event() {  # an event carrying a git remote, from the enrolled machine
+  printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"project-session","hook_event_name":"SessionStart","status":"idle","git_remote":"https://github.com/example/smoke.git","timestamp":"%s"}' \
+    "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+curl -fsS -o /dev/null -X POST "$URL/events" -H "Authorization: Bearer $MACHINE_TOKEN" \
+  -H 'Content-Type: application/json' -d "$(post_repo_event repo-event-1)"
+curl -fsS -b "$JAR" "$URL/api/repos/unassigned" | grep -q '"git_remote":"github.com/example/smoke"'
+expect_code 404 -b "$JAR" "$URL/api/sessions?project=smoke"
+curl -fsS -b "$JAR" -X POST "$URL/api/projects" -H 'Content-Type: application/json' \
+  -d '{"slug":"smoke","name":"Smoke"}' | grep -q '"slug":"smoke"'
+expect_code 200 -b "$JAR" -X POST "$URL/api/projects/smoke/repos" \
+  -H 'Content-Type: application/json' -d '{"remote_url":"github.com/example/smoke"}'
+curl -fsS -b "$JAR" "$URL/api/sessions?project=smoke" | grep -q '"session_id":"project-session"'
+! curl -fsS -b "$JAR" "$URL/api/sessions?project=smoke" | grep -q 'live-session'
+curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"project.repo_add"'
+# The assignment reached the open stream as a session frame with a project.
+wait_for_stream '"session_id":"project-session".*"project_id":"[0-9a-f]'
 kill "$STREAM_PID"; STREAM_PID=""
 
 step "a stopped worker does not make the app unhealthy"

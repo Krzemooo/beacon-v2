@@ -32,6 +32,7 @@ from beacon.auth.principals import Principal
 from beacon.domain.remotes import normalize_remote
 from beacon.errors import Conflict, Invalid, NotFound
 from beacon.models import AgentSession, Project, ProjectRepo
+from beacon.realtime.bus import notify, notify_ref
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # Only a charset check here; the KB-link package validates the path itself.
@@ -67,6 +68,21 @@ on_deleted = _register("deleted")
 async def _fire(event: Lifecycle, db: AsyncSession, project: Project) -> None:
     for listener in _listeners[event]:
         await listener(db, project)
+
+
+# Up to this many reassigned sessions get their own `session` frame; more than
+# that and one `resync` (panels reload) is cheaper than a burst of
+# notifications, each of which makes the listener re-read a row.
+FRAME_LIMIT = 50
+
+
+async def _announce_reassigned(db: AsyncSession, session_ids: list[str]) -> None:
+    """Tell open panels that these sessions changed project, on commit."""
+    if len(session_ids) > FRAME_LIMIT:
+        await notify(db, "resync", {})
+        return
+    for session_id in session_ids:
+        await notify_ref(db, "session", session_id)
 
 
 def _now() -> datetime:
@@ -187,11 +203,14 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
     # a session that ingest left unassigned in a race is repaired. Only
     # unassigned sessions are touched, which also lets Postgres use the
     # partial index ix_sessions_unassigned_remote.
-    await db.execute(
+    # RETURNING hands back the ids of the rows the UPDATE changed.
+    changed = await db.scalars(
         update(AgentSession)
         .where(AgentSession.git_remote == remote, AgentSession.project_id.is_(None))
         .values(project_id=project.project_id)
+        .returning(AgentSession.session_id)
     )
+    await _announce_reassigned(db, list(changed))
     if owner is not None:
         return remote  # already here: nothing to audit
     audit.record(
@@ -207,11 +226,13 @@ async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url:
     if repo is None or repo.project_id != project.project_id:
         raise NotFound(f"{remote} is not a repository of {slug!r}")
     await db.delete(repo)
-    await db.execute(
+    changed = await db.scalars(
         update(AgentSession)
         .where(AgentSession.git_remote == remote, AgentSession.project_id == project.project_id)
         .values(project_id=None)
+        .returning(AgentSession.session_id)
     )
+    await _announce_reassigned(db, list(changed))
     audit.record(
         db, actor, "project.repo_remove", target=project.project_id, payload={"remote": remote}
     )
