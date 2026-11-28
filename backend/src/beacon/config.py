@@ -121,6 +121,28 @@ class Settings(BaseSettings):
     # a day otherwise, when anything changed).
     ledger_checkpoint_every: int = Field(default=200, ge=10)
 
+    # --- knowledge base (KB link, docs/kb.md) ----------------------------------
+    # Off until configured: no URL means no KB traffic at all.
+    # Where Beacon reads the KB: a SilverBullet ``.fs`` API base
+    # (``http://kb.example:3000/.fs``) or a markdown folder (``file:///kb``).
+    kb_url: str | None = None
+    # Where Beacon writes (its own ``80-Agents/`` pages and new ADRs).
+    # Normally the same as kb_url; unset means Beacon only reads.
+    kb_write_url: str | None = None
+    # A kb-search style semantic search API (``GET /search?q=&n=``). Unset:
+    # no ``kb_search`` MCP tool.
+    kb_search_url: str | None = None
+    # Sent as ``Authorization: Bearer`` to kb_search_url. A secret, never a
+    # part of the URL (URLs end up in logs).
+    kb_search_token: SecretStr | None = None
+    # Where a human opens a page (the KB's web UI); used for links in the
+    # panel. Unset: page paths are shown as plain text.
+    kb_browse_url: str | None = None
+    # Add a "Project knowledge" section (accepted ADRs, canonical pages) to
+    # the SessionStart answer of sessions in a linked project. Off by
+    # default, like every other hook switch.
+    kb_pointers_enabled: bool = False
+
     # --- MCP ------------------------------------------------------------------
     # Serve Beacon's MCP tools at /mcp. On by default, unlike the hook
     # switches above: every call still needs an enrolled machine's token (or
@@ -151,12 +173,34 @@ class Settings(BaseSettings):
     # `env_ignore_empty` does not cover blanks made of spaces, or values passed
     # to Settings(...) directly. A "field validator" runs on each listed field
     # after pydantic has converted it to its type.
-    @field_validator("ingest_secret", "panel_password_hash", "secret_key")
+    @field_validator("ingest_secret", "panel_password_hash", "secret_key", "kb_search_token")
     @classmethod
     def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None or not value.get_secret_value().strip():
             return None
         return value
+
+    @field_validator("kb_url", "kb_write_url", "kb_search_url", "kb_browse_url")
+    @classmethod
+    def kb_url_scheme(cls, value: str | None) -> str | None:
+        """A KB address is http(s) or file; anything else is refused at
+        start, not at the first poll. A trailing slash is dropped so paths
+        can be joined with one."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://", "file:///")):
+            raise ValueError("a KB URL starts with http://, https:// or file:///")
+        return value
+
+    @property
+    def kb_enabled(self) -> bool:
+        return self.kb_url is not None
+
+    @property
+    def kb_writes_enabled(self) -> bool:
+        # Writing needs reading too: the guard reads before it writes.
+        return self.kb_url is not None and self.kb_write_url is not None
 
     @property
     def stale_after(self) -> timedelta:
