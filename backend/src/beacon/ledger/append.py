@@ -286,6 +286,12 @@ async def _append(
             raise TooManyRequests(f"over {rate_limit} ledger entries a minute; slow down")
 
     values: dict[str, Any] = {
+        # The columns' own defaults, spelled out so the Entry returned below
+        # matches what the database stores.
+        "body": [],
+        "refs": [],
+        "supersedes": [],
+        "derived_from": [],
         **content,
         "project_id": project_id,
         "seq": seq,

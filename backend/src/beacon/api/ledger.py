@@ -36,11 +36,12 @@ from fastapi import (
 )
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
+from pydantic import Field as PydanticField
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
-from beacon.api.deps import Db, SettingsDep, get_settings, login_key, utcnow
+from beacon.api.deps import Db, HumanPrincipal, SettingsDep, get_settings, login_key, utcnow
 from beacon.auth import cookies
 from beacon.auth.principals import (
     OWNER,
@@ -53,10 +54,10 @@ from beacon.auth.principals import (
 from beacon.config import Settings
 from beacon.errors import Forbidden, Invalid, NotFound
 from beacon.hookout.contributors import ledger as ledger_hook
-from beacon.ledger import append, digest, queries
+from beacon.ledger import append, digest, queries, review
 from beacon.ledger.queries import Entry
 from beacon.ledger.schema import Audience, EntryIn, EntryType
-from beacon.models import AgentSession, Project
+from beacon.models import AgentSession, LedgerQuarantine, Project
 
 router = APIRouter(tags=["ledger"])
 
@@ -643,3 +644,140 @@ async def search_own(
 ) -> list[EntryOut]:
     """Search the calling session's own project."""
     return await _search(None, q, limit, db, settings, principal)
+
+
+# --- review queue and quarantine (human decisions) ------------------------------
+
+
+class Reason(BaseModel):
+    reason: str | None = PydanticField(default=None, max_length=review.MAX_REASON)
+
+
+EntryIdPath = Annotated[str, Path(max_length=40)]
+
+
+@router.post("/projects/{slug}/ledger/entries/{entry_id}/accept", response_model=EntryOut)
+async def accept(
+    slug: str, entry_id: EntryIdPath, body: Reason, db: Db, actor: HumanPrincipal
+) -> EntryOut:
+    """Accept a proposed decision: appends the accepted copy (trust=human)."""
+    project = await projects.get_by_slug(db, slug)
+    result = await review.accept(db, actor, project, entry_id, body.reason)
+    await db.commit()
+    return entry_out(result.entry, project.slug)
+
+
+@router.post("/projects/{slug}/ledger/entries/{entry_id}/reject", response_model=EntryOut)
+async def reject(
+    slug: str, entry_id: EntryIdPath, body: Reason, db: Db, actor: HumanPrincipal
+) -> EntryOut:
+    """Reject a proposed decision: appends a rejection that supersedes it."""
+    project = await projects.get_by_slug(db, slug)
+    result = await review.reject(db, actor, project, entry_id, body.reason)
+    await db.commit()
+    return entry_out(result.entry, project.slug)
+
+
+@router.post("/projects/{slug}/ledger/entries/{entry_id}/retract", response_model=EntryOut)
+async def retract(
+    slug: str, entry_id: EntryIdPath, body: Reason, db: Db, principal: LedgerPrincipal
+) -> EntryOut:
+    """Withdraw an entry (the panel user: any; a session: its own
+    non-decision entries). Appends a retraction; nothing is deleted."""
+    project = await projects.get_by_slug(db, slug)
+    result = await review.retract(db, principal, project, entry_id, body.reason)
+    await db.commit()
+    return entry_out(result.entry, project.slug)
+
+
+class ReviewItemOut(BaseModel):
+    project: str
+    subject: str
+    proposal: EntryOut
+    # The decision the proposal would replace, if one is accepted.
+    accepted: EntryOut | None
+
+
+@router.get("/ledger/review", response_model=list[ReviewItemOut])
+async def review_queue(db: Db, actor: HumanPrincipal) -> list[ReviewItemOut]:
+    """Pending proposals across every project, oldest first."""
+    return [
+        ReviewItemOut(
+            project=item.slug,
+            subject=item.subject,
+            proposal=entry_out(item.proposal, item.slug),
+            accepted=entry_out(item.accepted, item.slug) if item.accepted else None,
+        )
+        for item in await queries.review_queue(db)
+    ]
+
+
+class QuarantineIn(BaseModel):
+    # None: every project.
+    project: str | None = PydanticField(default=None, max_length=200)
+    source_kind: Literal["machine", "session"]
+    source_id: str = PydanticField(min_length=1, max_length=200)
+    reason: str = PydanticField(default="", max_length=review.MAX_REASON)
+
+
+class QuarantineOut(BaseModel):
+    quarantine_id: str
+    project: str | None
+    source_kind: str
+    source_id: str
+    reason: str
+    created_at: datetime
+    lifted_at: datetime | None
+
+
+async def _quarantine_out(db: AsyncSession, row: LedgerQuarantine) -> QuarantineOut:
+    slug = None
+    if row.project_id is not None:
+        slug = await db.scalar(select(Project.slug).where(Project.project_id == row.project_id))
+    return QuarantineOut(
+        quarantine_id=row.quarantine_id,
+        project=slug,
+        source_kind=row.source_kind,
+        source_id=row.source_id,
+        reason=row.reason,
+        created_at=row.created_at,
+        lifted_at=row.lifted_at,
+    )
+
+
+@router.get("/ledger/quarantine", response_model=list[QuarantineOut])
+async def list_quarantines(
+    db: Db, actor: HumanPrincipal, include_lifted: bool = False
+) -> list[QuarantineOut]:
+    query = select(LedgerQuarantine).order_by(LedgerQuarantine.created_at.desc())
+    if not include_lifted:
+        query = query.where(LedgerQuarantine.lifted_at.is_(None))
+    return [await _quarantine_out(db, row) for row in await db.scalars(query)]
+
+
+@router.post(
+    "/ledger/quarantine", response_model=QuarantineOut, status_code=status.HTTP_201_CREATED
+)
+async def quarantine(body: QuarantineIn, db: Db, actor: HumanPrincipal) -> QuarantineOut:
+    """Hide a machine's or a session's entries from every agent, at once."""
+    project = await projects.get_by_slug(db, body.project) if body.project else None
+    row = await review.quarantine(
+        db,
+        actor,
+        project=project,
+        source_kind=body.source_kind,
+        source_id=body.source_id,
+        reason=body.reason,
+    )
+    await db.commit()
+    return await _quarantine_out(db, row)
+
+
+@router.delete("/ledger/quarantine/{quarantine_id}", response_model=QuarantineOut)
+async def lift_quarantine(
+    quarantine_id: Annotated[str, Path(max_length=40)], db: Db, actor: HumanPrincipal
+) -> QuarantineOut:
+    """Lift a quarantine: the entries show again (nothing was deleted)."""
+    row = await review.lift(db, actor, quarantine_id)
+    await db.commit()
+    return await _quarantine_out(db, row)
