@@ -29,6 +29,8 @@ MODULES: tuple[str, ...] = (
     "beacon.ledger.mcp_tools",
     "beacon.ledger.partitions",
     "beacon.mcp.tools.core",
+    "beacon.retrieval.embed_job",
+    "beacon.retrieval.enqueue",
     "beacon.worker.builtin",
 )
 
