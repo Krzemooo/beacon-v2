@@ -7,6 +7,7 @@ from sqlalchemy.exc import DBAPIError
 
 import beacon.models  # noqa: F401  (registers the tables on Base.metadata)
 from beacon.db import Base, create_engine
+from beacon.partitions import include_name
 from tests.conftest import run_migrations
 
 
@@ -39,7 +40,10 @@ async def _schema_drift(url: str) -> list[object]:
         async with engine.connect() as conn:
             return await conn.run_sync(
                 lambda sync_conn: compare_metadata(
-                    MigrationContext.configure(sync_conn), Base.metadata
+                    # The same filter migrations/env.py uses: runtime
+                    # partitions are data, not schema.
+                    MigrationContext.configure(sync_conn, opts={"include_name": include_name}),
+                    Base.metadata,
                 )
             )
     finally:

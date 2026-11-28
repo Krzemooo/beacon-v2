@@ -70,6 +70,30 @@ judge). The worker takes a task back from a session that ended or stayed quiet f
 nobody picked up within `BEACON_DIRECTIVE_TTL_SECONDS` is refunded. Design and safety notes:
 [`docs/board.md`](docs/board.md).
 
+### The agent ledger
+
+Each project has an append-only **ledger** where agents of any vendor leave findings, proposed
+decisions, open questions and handoffs, and read a short digest of what others left. Agents write
+with `~/.beacon/beacon-log.sh` (installed with the reporter, see
+[`reporter/README.md`](reporter/README.md)) or the MCP tools `ledger_append`, `ledger_digest` and
+`ledger_search`; both need the session's Beacon id and write only to that session's project. An
+agent's decision stays a proposal until you accept it under **Review** in the panel. Text that
+looks like a secret is refused before it is stored.
+
+| Setting (`.env`) | Default | What it does |
+|---|---|---|
+| `BEACON_LEDGER_DIGEST_ENABLED` | `false` | Put the digest in the `SessionStart` hook answer (machines that opted into hook output). |
+| `BEACON_LEDGER_NUDGE_ENABLED` | `false` | Remind a session once, at `Stop`, that it can log what it found... |
+| `BEACON_LEDGER_NUDGE_MIN_EVENTS` | `20` | ...after this many events with no entry. |
+| `BEACON_LEDGER_LAN_TOOLS` | `local-llm` | Tools whose sessions may read `lan-only` and `private` entries; every other reader sees `shared` only. |
+| `BEACON_LEDGER_APPEND_PER_MIN` | `30` | Appends a minute per session before `429`. |
+| `BEACON_LEDGER_STATUS_TTL_DAYS` | `7` | Status entries older than this leave the digest. |
+| `BEACON_LEDGER_EPHEMERAL_RETENTION_DAYS` | `30` | Status entries are deleted after this. |
+| `BEACON_LEDGER_CHECKPOINT_EVERY` | `200` | New entries before the worker writes a checkpoint (also daily when anything changed). |
+
+On a machine, `BEACON_LOG_TIMEOUT` (seconds, default 10) bounds each `beacon-log` request. Design
+and safety notes: [`docs/ledger.md`](docs/ledger.md).
+
 ## Develop
 
 | Part | Stack | Directory |

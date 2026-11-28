@@ -156,6 +156,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ledger/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Digest Own
+         * @description The digest of the calling session's own project.
+         */
+        get: operations["digest_own_api_ledger_digest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tail Own
+         * @description The tail of the calling session's own project.
+         */
+        get: operations["tail_own_api_ledger_entries_get"];
+        put?: never;
+        /**
+         * Append Own
+         * @description Append to the calling session's own project.
+         */
+        post: operations["append_own_api_ledger_entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ledger Health */
+        get: operations["ledger_health_api_ledger_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/quarantine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Quarantines */
+        get: operations["list_quarantines_api_ledger_quarantine_get"];
+        put?: never;
+        /**
+         * Quarantine
+         * @description Hide a machine's or a session's entries from every agent, at once.
+         */
+        post: operations["quarantine_api_ledger_quarantine_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/quarantine/{quarantine_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Lift Quarantine
+         * @description Lift a quarantine: the entries show again (nothing was deleted).
+         */
+        delete: operations["lift_quarantine_api_ledger_quarantine__quarantine_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Review Queue
+         * @description Pending proposals across every project, oldest first.
+         */
+        get: operations["review_queue_api_ledger_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ledger/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Own
+         * @description Search the calling session's own project.
+         */
+        get: operations["search_own_api_ledger_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machine": {
         parameters: {
             query?: never;
@@ -270,6 +412,174 @@ export interface paths {
         put?: never;
         /** Archive Project */
         post: operations["archive_project_api_projects__slug__archive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current
+         * @description The compacted view: per subject, the latest, the accepted and the
+         *     pending entry.
+         */
+        get: operations["current_api_projects__slug__ledger_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Digest Route
+         * @description The budgeted, fenced digest an agent reads (plain text).
+         */
+        get: operations["digest_route_api_projects__slug__ledger_digest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tail
+         * @description Entries after `after_seq` (both the permanent log and live status
+         *     entries), filtered by type, machine, session and the caller's audience.
+         */
+        get: operations["tail_api_projects__slug__ledger_entries_get"];
+        put?: never;
+        /**
+         * Append Entry
+         * @description Append an entry. Provenance, seq and trust are stamped by the server;
+         *     an agent's decision is always stored as `proposed`.
+         */
+        post: operations["append_entry_api_projects__slug__ledger_entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Entry
+         * @description One entry with its full body.
+         */
+        get: operations["get_entry_api_projects__slug__ledger_entries__entry_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/entries/{entry_id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept
+         * @description Accept a proposed decision: appends the accepted copy (trust=human).
+         */
+        post: operations["accept_api_projects__slug__ledger_entries__entry_id__accept_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/entries/{entry_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject
+         * @description Reject a proposed decision: appends a rejection that supersedes it.
+         */
+        post: operations["reject_api_projects__slug__ledger_entries__entry_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/entries/{entry_id}/retract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retract
+         * @description Withdraw an entry (the panel user: any; a session: its own
+         *     non-decision entries). Appends a retraction; nothing is deleted.
+         */
+        post: operations["retract_api_projects__slug__ledger_entries__entry_id__retract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/ledger/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Full-text search (summaries and text parts), best match first.
+         */
+        get: operations["search_api_projects__slug__ledger_search_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -571,6 +881,66 @@ export interface components {
              */
             seen_event_received_at: string;
         };
+        /** AppendOut */
+        AppendOut: {
+            /** Answers */
+            answers: string | null;
+            /** Body */
+            body: {
+                [key: string]: unknown;
+            }[];
+            /** Confidence */
+            confidence: string | null;
+            /** Covers Until Seq */
+            covers_until_seq: number | null;
+            /** Derived From */
+            derived_from: string[];
+            /** Duplicate */
+            duplicate: boolean;
+            /** Expires At */
+            expires_at: string | null;
+            git: components["schemas"]["GitOut"] | null;
+            /** Id */
+            id: string;
+            /** Project */
+            project: string;
+            provenance: components["schemas"]["ProvenanceOut"];
+            /** Quarantined */
+            quarantined: boolean;
+            /** Refs */
+            refs: string[];
+            /** Retracted */
+            retracted: boolean;
+            /** Seq */
+            seq: number;
+            /** Source */
+            source: string;
+            /**
+             * Specversion
+             * @default 1.0
+             * @constant
+             */
+            specversion: "1.0";
+            /** Status */
+            status: string | null;
+            /** Subject */
+            subject: string | null;
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes: string[];
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "finding" | "decision" | "convention" | "question" | "answer" | "status" | "handoff" | "checkpoint" | "retraction";
+            /** Valid From */
+            valid_from: string | null;
+            /** Valid Until */
+            valid_until: string | null;
+            /** Visibility */
+            visibility: string;
+        };
         /** AssignRequest */
         AssignRequest: {
             /** Session Id */
@@ -631,6 +1001,32 @@ export interface components {
             /** Configured */
             configured: boolean;
         };
+        /** CurrentOut */
+        CurrentOut: {
+            accepted: components["schemas"]["EntryOut"] | null;
+            /** Kb Ref */
+            kb_ref: string | null;
+            latest: components["schemas"]["EntryOut"] | null;
+            /** Latest Seq */
+            latest_seq: number;
+            /** Latest Type */
+            latest_type: string;
+            pending: components["schemas"]["EntryOut"] | null;
+            /** Subject */
+            subject: string;
+        };
+        /** DataPart */
+        DataPart: {
+            /** Data */
+            data: {
+                [key: string]: unknown;
+            };
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "data";
+        };
         /** EnrollRequest */
         EnrollRequest: {
             /** Hostname */
@@ -662,6 +1058,108 @@ export interface components {
             token: string;
         };
         /**
+         * EntryIn
+         * @description One entry as a client sends it (REST, MCP, ``beacon-log``).
+         */
+        EntryIn: {
+            /** Answers */
+            answers?: string | null;
+            /** Body */
+            body?: (components["schemas"]["TextPart"] | components["schemas"]["DataPart"] | components["schemas"]["FilePart"])[];
+            /** Confidence */
+            confidence?: ("low" | "medium" | "high") | null;
+            /** Derived From */
+            derived_from?: string[];
+            git?: components["schemas"]["GitRef"] | null;
+            /** Id */
+            id: string;
+            /** Model */
+            model?: string | null;
+            /** Refs */
+            refs?: string[];
+            /** Status */
+            status?: ("proposed" | "accepted" | "rejected" | "superseded") | null;
+            /** Subject */
+            subject?: string | null;
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes?: string[];
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "finding" | "decision" | "convention" | "question" | "answer" | "status" | "handoff";
+            /** Valid From */
+            valid_from?: string | null;
+            /** Valid Until */
+            valid_until?: string | null;
+            /**
+             * Visibility
+             * @default shared
+             * @enum {string}
+             */
+            visibility: "shared" | "lan-only" | "private";
+        };
+        /** EntryOut */
+        EntryOut: {
+            /** Answers */
+            answers: string | null;
+            /** Body */
+            body: {
+                [key: string]: unknown;
+            }[];
+            /** Confidence */
+            confidence: string | null;
+            /** Covers Until Seq */
+            covers_until_seq: number | null;
+            /** Derived From */
+            derived_from: string[];
+            /** Expires At */
+            expires_at: string | null;
+            git: components["schemas"]["GitOut"] | null;
+            /** Id */
+            id: string;
+            /** Project */
+            project: string;
+            provenance: components["schemas"]["ProvenanceOut"];
+            /** Quarantined */
+            quarantined: boolean;
+            /** Refs */
+            refs: string[];
+            /** Retracted */
+            retracted: boolean;
+            /** Seq */
+            seq: number;
+            /** Source */
+            source: string;
+            /**
+             * Specversion
+             * @default 1.0
+             * @constant
+             */
+            specversion: "1.0";
+            /** Status */
+            status: string | null;
+            /** Subject */
+            subject: string | null;
+            /** Summary */
+            summary: string;
+            /** Supersedes */
+            supersedes: string[];
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "finding" | "decision" | "convention" | "question" | "answer" | "status" | "handoff" | "checkpoint" | "retraction";
+            /** Valid From */
+            valid_from: string | null;
+            /** Valid Until */
+            valid_until: string | null;
+            /** Visibility */
+            visibility: string;
+        };
+        /**
          * EventSummary
          * @description An event as the panel shows it. tmux captures and transcripts are left
          *     out: they can be large and the board has no use for them yet.
@@ -684,6 +1182,39 @@ export interface components {
              */
             received_at: string;
             status: components["schemas"]["SessionStatus"];
+        };
+        /**
+         * FilePart
+         * @description A reference, never content: Beacon does not fetch it.
+         */
+        FilePart: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "file";
+            /** Mediatype */
+            mediaType?: string | null;
+            /** Uri */
+            uri: string;
+        };
+        /** GitOut */
+        GitOut: {
+            /** Branch */
+            branch: string | null;
+            /** Commit */
+            commit: string | null;
+            /** Repo */
+            repo: string | null;
+        };
+        /** GitRef */
+        GitRef: {
+            /** Branch */
+            branch?: string | null;
+            /** Commit */
+            commit?: string | null;
+            /** Repo */
+            repo?: string | null;
         };
         /** GrantOut */
         GrantOut: {
@@ -795,6 +1326,13 @@ export interface components {
             /** Transcript */
             transcript?: components["schemas"]["TranscriptTurn"][] | null;
         };
+        /** LedgerHealth */
+        LedgerHealth: {
+            /** Default Partition Rows */
+            default_partition_rows: number;
+            /** Pending Reviews */
+            pending_reviews: number;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Password */
@@ -867,10 +1405,86 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /**
+         * ProvenanceOut
+         * @description Stamped by Beacon from the credential, never by the client.
+         */
+        ProvenanceOut: {
+            /** Actor Kind */
+            actor_kind: string;
+            /** Agent */
+            agent: string | null;
+            /** Machine */
+            machine: string | null;
+            /** Machine Id */
+            machine_id: string | null;
+            /** Model */
+            model: string | null;
+            /** Session */
+            session: string | null;
+            /**
+             * Time
+             * Format: date-time
+             */
+            time: string;
+            /** Trust */
+            trust: string;
+        };
+        /** QuarantineIn */
+        QuarantineIn: {
+            /** Project */
+            project?: string | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /** Source Id */
+            source_id: string;
+            /**
+             * Source Kind
+             * @enum {string}
+             */
+            source_kind: "machine" | "session";
+        };
+        /** QuarantineOut */
+        QuarantineOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Lifted At */
+            lifted_at: string | null;
+            /** Project */
+            project: string | null;
+            /** Quarantine Id */
+            quarantine_id: string;
+            /** Reason */
+            reason: string;
+            /** Source Id */
+            source_id: string;
+            /** Source Kind */
+            source_kind: string;
+        };
+        /** Reason */
+        Reason: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** RepoAdd */
         RepoAdd: {
             /** Remote Url */
             remote_url: string;
+        };
+        /** ReviewItemOut */
+        ReviewItemOut: {
+            accepted: components["schemas"]["EntryOut"] | null;
+            /** Project */
+            project: string;
+            proposal: components["schemas"]["EntryOut"];
+            /** Subject */
+            subject: string;
         };
         /** SessionDetail */
         SessionDetail: {
@@ -1120,6 +1734,16 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** TextPart */
+        TextPart: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "text";
+            /** Text */
+            text: string;
         };
         /** TmuxCapture */
         TmuxCapture: {
@@ -1388,6 +2012,315 @@ export interface operations {
             };
         };
     };
+    digest_own_api_ledger_digest_get: {
+        parameters: {
+            query?: {
+                /** @description characters; default by tool (codex 8000, local models 5000, else 6000) */
+                budget_chars?: number | null;
+                audience?: ("cloud" | "lan") | null;
+                /** @description mark what this digest covers as read */
+                advance?: boolean;
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The digest; X-Beacon-Ledger-Seq names the seq it covers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tail_own_api_ledger_entries_get: {
+        parameters: {
+            query?: {
+                after_seq?: number;
+                limit?: number;
+                /** @description comma-separated types */
+                types?: string | null;
+                audience?: ("cloud" | "lan") | null;
+                order?: "asc" | "desc";
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    append_own_api_ledger_entries_post: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryIn"];
+            };
+        };
+        responses: {
+            /** @description This id was stored before: the original entry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppendOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppendOut"];
+                };
+            };
+            /** @description The project is archived, or the id belongs to another source */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Schema error, or the entry looks like it contains a secret */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Over BEACON_LEDGER_APPEND_PER_MIN for this session */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    ledger_health_api_ledger_health_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LedgerHealth"];
+                };
+            };
+        };
+    };
+    list_quarantines_api_ledger_quarantine_get: {
+        parameters: {
+            query?: {
+                include_lifted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuarantineOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    quarantine_api_ledger_quarantine_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuarantineIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuarantineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lift_quarantine_api_ledger_quarantine__quarantine_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                quarantine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuarantineOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_queue_api_ledger_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItemOut"][];
+                };
+            };
+        };
+    };
+    search_own_api_ledger_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     whoami_api_machine_get: {
         parameters: {
             query?: never;
@@ -1638,6 +2571,378 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    current_api_projects__slug__ledger_current_get: {
+        parameters: {
+            query?: {
+                audience?: ("cloud" | "lan") | null;
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    digest_route_api_projects__slug__ledger_digest_get: {
+        parameters: {
+            query?: {
+                /** @description characters; default by tool (codex 8000, local models 5000, else 6000) */
+                budget_chars?: number | null;
+                audience?: ("cloud" | "lan") | null;
+                /** @description mark what this digest covers as read */
+                advance?: boolean;
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The digest; X-Beacon-Ledger-Seq names the seq it covers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tail_api_projects__slug__ledger_entries_get: {
+        parameters: {
+            query?: {
+                after_seq?: number;
+                limit?: number;
+                /** @description comma-separated types */
+                types?: string | null;
+                audience?: ("cloud" | "lan") | null;
+                machine_id?: string | null;
+                /** @description filter by session */
+                session?: string | null;
+                order?: "asc" | "desc";
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    append_entry_api_projects__slug__ledger_entries_post: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntryIn"];
+            };
+        };
+        responses: {
+            /** @description This id was stored before: the original entry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppendOut"];
+                };
+            };
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppendOut"];
+                };
+            };
+            /** @description The project is archived, or the id belongs to another source */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Schema error, or the entry looks like it contains a secret */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Over BEACON_LEDGER_APPEND_PER_MIN for this session */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_entry_api_projects__slug__ledger_entries__entry_id__get: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_api_projects__slug__ledger_entries__entry_id__accept_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_projects__slug__ledger_entries__entry_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retract_api_projects__slug__ledger_entries__entry_id__retract_post: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_api_projects__slug__ledger_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+                session_id?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+                "x-beacon-session"?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntryOut"][];
                 };
             };
             /** @description Validation Error */

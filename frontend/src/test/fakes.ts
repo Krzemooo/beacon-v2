@@ -5,6 +5,7 @@ import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
 import type { Assignment, Project, SessionSummary, TaskDetail } from "../api/client";
+import type { LedgerEntry } from "../api/ledger";
 import { panelRoutes } from "../routes";
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
@@ -150,6 +151,45 @@ export function project(overrides: Partial<Project> = {}): Project {
     archived_at: null,
     repos: [],
     session_count: 0,
+    ...overrides,
+  };
+}
+
+export function ledgerEntry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
+  return {
+    specversion: "1.0",
+    id: "01JAAAAAAAAAAAAAAAAAAAAAAA",
+    seq: 1,
+    project: "demo",
+    type: "finding",
+    subject: null,
+    status: null,
+    summary: "The cache key ignores the locale",
+    body: [],
+    supersedes: [],
+    refs: [],
+    derived_from: [],
+    answers: null,
+    covers_until_seq: null,
+    confidence: null,
+    valid_from: null,
+    valid_until: null,
+    git: null,
+    visibility: "shared",
+    source: "beacon://machines/m1/sessions/s1",
+    provenance: {
+      actor_kind: "session",
+      machine: "mac-mini",
+      machine_id: "m1",
+      agent: "claude-code",
+      model: null,
+      session: "s1",
+      trust: "agent",
+      time: "2026-11-21T12:00:00Z",
+    },
+    expires_at: null,
+    retracted: false,
+    quarantined: false,
     ...overrides,
   };
 }

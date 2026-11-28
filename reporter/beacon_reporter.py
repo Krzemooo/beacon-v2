@@ -70,6 +70,7 @@ HOME = Path.home()
 DEFAULT_TARGET_DIR = HOME / ".beacon"
 DEFAULT_SETTINGS = HOME / ".claude" / "settings.json"
 HOOK_SCRIPT_NAME = "beacon-hook.sh"
+LEDGER_CLI_FILES = ("beacon_log.py", "beacon-log.sh")
 
 BEACON_URL = os.environ.get("BEACON_URL", "http://127.0.0.1:8000")
 MACHINE = os.environ.get("BEACON_MACHINE", "") or socket.gethostname()
@@ -811,6 +812,11 @@ def cmd_install(args: argparse.Namespace) -> None:
     hook_dst = target_dir / HOOK_SCRIPT_NAME
     copy_into(Path(__file__).resolve(), reporter_dst)
     copy_into(source_dir / HOOK_SCRIPT_NAME, hook_dst)
+    # The ledger CLI ships with the reporter; an older download without it
+    # still installs the hooks.
+    for name in LEDGER_CLI_FILES:
+        if (source_dir / name).is_file():
+            copy_into(source_dir / name, target_dir / name)
 
     token = enroll(beacon_url, args.enroll_token, machine)
     token_file = target_dir / "token"
@@ -843,6 +849,8 @@ def cmd_install(args: argparse.Namespace) -> None:
         print(f"Previous settings saved as {saved}")
     verify(beacon_url, token, machine)
     print("New Claude Code sessions will report to Beacon.")
+    if (target_dir / "beacon-log.sh").is_file():
+        print(f"Agent ledger CLI: {target_dir / 'beacon-log.sh'} (alias it as beacon-log)")
     print(f"To undo: python3 {reporter_dst} uninstall")
 
 
