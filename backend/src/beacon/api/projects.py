@@ -15,6 +15,8 @@ from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal
+from beacon.api.kb import Kb
+from beacon.kb import link
 from beacon.models import AgentSession, Project, ProjectRepo
 
 router = APIRouter(tags=["projects"], dependencies=[CurrentUser])
@@ -96,9 +98,14 @@ async def list_projects(db: Db) -> list[ProjectOut]:
 
 
 @router.post("/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
-async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal) -> ProjectOut:
+async def create_project(body: ProjectCreate, db: Db, actor: HumanPrincipal, kb: Kb) -> ProjectOut:
+    kb_path = None
+    if body.kb_path is not None:
+        # Checked against the KB itself: 409 when the KB link is off, 422
+        # for a path that does not exist or overlaps another project's.
+        kb_path = await link.check_kb_path(db, kb, body.kb_path)
     project = await projects.create_project(
-        db, actor, slug=body.slug, name=body.name, kb_path=body.kb_path
+        db, actor, slug=body.slug, name=body.name, kb_path=kb_path
     )
     await db.commit()
     return await _out(db, project)
@@ -111,16 +118,24 @@ async def get_project(slug: str, db: Db) -> ProjectOut:
 
 @router.patch("/projects/{slug}", response_model=ProjectOut)
 async def update_project(
-    slug: str, body: ProjectPatch, db: Db, actor: HumanPrincipal
+    slug: str, body: ProjectPatch, db: Db, actor: HumanPrincipal, kb: Kb
 ) -> ProjectOut:
+    kb_path = None
+    if body.kb_path is not None:
+        current = await projects.get_by_slug(db, slug)
+        if body.kb_path != current.kb_path:
+            kb_path = await link.check_kb_path(
+                db, kb, body.kb_path, except_project=current.project_id
+            )
     # model_fields_set: the fields the client actually sent, which is how
     # "kb_path: null" (clear it) differs from no kb_path at all (keep it).
+    # Clearing needs no KB: unlinking works even with the KB link off.
     project = await projects.update_project(
         db,
         actor,
         slug,
         name=body.name,
-        kb_path=body.kb_path,
+        kb_path=kb_path,
         clear_kb_path="kb_path" in body.model_fields_set and body.kb_path is None,
     )
     await db.commit()

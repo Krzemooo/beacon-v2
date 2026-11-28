@@ -156,6 +156,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/kb/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kb Status */
+        get: operations["kb_status_api_kb_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/kb/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kb Validate
+         * @description What the KB has under ``path``; 409 when the KB link is off.
+         */
+        get: operations["kb_validate_api_kb_validate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ledger/digest": {
         parameters: {
             query?: never;
@@ -1326,6 +1363,29 @@ export interface components {
             /** Transcript */
             transcript?: components["schemas"]["TranscriptTurn"][] | null;
         };
+        /** KbStatus */
+        KbStatus: {
+            /** Adapter */
+            adapter: string | null;
+            /** Browse Url */
+            browse_url: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Ok At */
+            last_ok_at: string | null;
+            /** Last Poll At */
+            last_poll_at: string | null;
+            /** Pages Indexed */
+            pages_indexed: number;
+            /** Pages Total */
+            pages_total: number;
+            /** Search Enabled */
+            search_enabled: boolean;
+            /** Writes Enabled */
+            writes_enabled: boolean;
+        };
         /** LedgerHealth */
         LedgerHealth: {
             /** Default Partition Rows */
@@ -1362,6 +1422,21 @@ export interface components {
             name: string;
             /** Revoked At */
             revoked_at: string | null;
+        };
+        /** PathCheckOut */
+        PathCheckOut: {
+            /** Exists */
+            exists: boolean;
+            /** Has Decisions */
+            has_decisions: boolean;
+            /** Overlaps */
+            overlaps: string[];
+            /** Pages */
+            pages: number;
+            /** Path */
+            path: string;
+            /** Template Path */
+            template_path: string | null;
         };
         /** ProjectCreate */
         ProjectCreate: {
@@ -2008,6 +2083,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    kb_status_api_kb_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KbStatus"];
+                };
+            };
+        };
+    };
+    kb_validate_api_kb_validate_get: {
+        parameters: {
+            query: {
+                path: string;
+                /** @description slug to ignore */
+                project?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PathCheckOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -21,6 +21,9 @@ KB_PATH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
 # Page names Beacon will put inside a [[wiki link]] unescaped.
 LINKABLE = re.compile(r"^[^\[\]|#^\n\r]+$")
 CANONICAL_NAMES = ("index",)
+# Where a project keeps its ADR template, first found wins (the
+# SilverBullet template folder, then a template page among the ADRs).
+TEMPLATE_CANDIDATES = ("_templates/decision", f"{DECISIONS_FOLDER}/_TEMPLATE_Decision")
 CANONICAL_FOLDERS = ("00-Canonical/", "00-Concept/")
 
 
@@ -99,3 +102,11 @@ def kind_of(path: str, kb_path: str) -> str:
 def linkable(path: str) -> bool:
     """True when ``path`` can go into a ``[[link]]`` as it is."""
     return bool(LINKABLE.match(path))
+
+
+def find_template(page_paths: set[str], kb_path: str) -> str | None:
+    """The project's ADR template page, if it has one."""
+    for name in TEMPLATE_CANDIDATES:
+        if f"{kb_path}/{name}" in page_paths:
+            return f"{kb_path}/{name}"
+    return None

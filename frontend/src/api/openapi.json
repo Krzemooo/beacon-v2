@@ -1517,6 +1517,101 @@
         "title": "IngestEvent",
         "type": "object"
       },
+      "KbStatus": {
+        "properties": {
+          "adapter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adapter"
+          },
+          "browse_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browse Url"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Ok At"
+          },
+          "last_poll_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Poll At"
+          },
+          "pages_indexed": {
+            "title": "Pages Indexed",
+            "type": "integer"
+          },
+          "pages_total": {
+            "title": "Pages Total",
+            "type": "integer"
+          },
+          "search_enabled": {
+            "title": "Search Enabled",
+            "type": "boolean"
+          },
+          "writes_enabled": {
+            "title": "Writes Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "writes_enabled",
+          "search_enabled",
+          "adapter",
+          "browse_url",
+          "last_poll_at",
+          "last_ok_at",
+          "last_error",
+          "pages_total",
+          "pages_indexed"
+        ],
+        "title": "KbStatus",
+        "type": "object"
+      },
       "LedgerHealth": {
         "properties": {
           "default_partition_rows": {
@@ -1626,6 +1721,54 @@
           "revoked_at"
         ],
         "title": "MachineSummary",
+        "type": "object"
+      },
+      "PathCheckOut": {
+        "properties": {
+          "exists": {
+            "title": "Exists",
+            "type": "boolean"
+          },
+          "has_decisions": {
+            "title": "Has Decisions",
+            "type": "boolean"
+          },
+          "overlaps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Overlaps",
+            "type": "array"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "template_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Path"
+          }
+        },
+        "required": [
+          "path",
+          "exists",
+          "pages",
+          "has_decisions",
+          "template_path",
+          "overlaps"
+        ],
+        "title": "PathCheckOut",
         "type": "object"
       },
       "ProjectCreate": {
@@ -3320,6 +3463,90 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/api/kb/status": {
+      "get": {
+        "operationId": "kb_status_api_kb_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KbStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Kb Status",
+        "tags": [
+          "kb"
+        ]
+      }
+    },
+    "/api/kb/validate": {
+      "get": {
+        "description": "What the KB has under ``path``; 409 when the KB link is off.",
+        "operationId": "kb_validate_api_kb_validate_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "slug to ignore",
+            "in": "query",
+            "name": "project",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "slug to ignore",
+              "title": "Project"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PathCheckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Kb Validate",
+        "tags": [
+          "kb"
+        ]
       }
     },
     "/api/ledger/digest": {

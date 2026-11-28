@@ -39,3 +39,9 @@ class Unprocessable(DomainError):
 
 class TooManyRequests(DomainError):
     status_code = 429
+
+
+class BadGateway(DomainError):
+    """A service Beacon depends on (the knowledge base) failed."""
+
+    status_code = 502

@@ -22,6 +22,7 @@ from beacon.api import (
     events,
     health,
     install,
+    kb,
     ledger,
     machines,
     projects,
@@ -34,6 +35,7 @@ from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
 from beacon.hub import Hub
+from beacon.kb import build_kb
 from beacon.ledger import partitions as ledger_partitions
 from beacon.limits import BodyLimitMiddleware
 from beacon.mcp.auth import McpAuth
@@ -95,6 +97,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.engine.dispose()
 
     app = FastAPI(title="Beacon", lifespan=lifespan)
+    # The knowledge-base adapter, or None when the KB link is off. Building
+    # it opens no connection (each call uses a short-lived client).
+    app.state.kb = build_kb(settings)
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes)
 
     @app.exception_handler(DomainError)
@@ -116,6 +121,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         projects.router,
         tasks.router,
         ledger.router,
+        kb.router,
     ):
         app.include_router(router, prefix="/api")
     # Beacon v1 reporters post to /events and /enroll at the root. Same

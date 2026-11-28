@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import Principal
 from beacon.models import AuditEntry
 
-Outcome = Literal["ok", "denied", "error"]
+Outcome = Literal["ok", "denied", "error", "refused"]
 
 
 def digest(payload: Any) -> str | None:
