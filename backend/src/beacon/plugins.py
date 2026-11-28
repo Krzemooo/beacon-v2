@@ -13,6 +13,7 @@ import importlib
 
 MODULES: tuple[str, ...] = (
     "beacon.board.hookout",
+    "beacon.board.mcp_tools",
     "beacon.board.sweep",
     "beacon.hookout.contributors.project_notice",
     "beacon.mcp.tools.core",
