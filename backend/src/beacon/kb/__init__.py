@@ -24,12 +24,13 @@ import httpx2
 
 from beacon.config import Settings
 from beacon.kb.base import KnowledgeBase, ReadOnlyKb, SplitKb
+from beacon.kb.folder import FolderKb
 from beacon.kb.silverbullet import SilverBulletKb
 
 
 def _adapter(url: str, transport: httpx2.AsyncBaseTransport | None) -> KnowledgeBase:
     if url.startswith("file://"):
-        raise ValueError("file:// KB URLs are not supported yet")
+        return FolderKb.from_url(url)
     return SilverBulletKb(url, transport=transport)
 
 
