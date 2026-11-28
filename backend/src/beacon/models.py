@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Computed,
     Date,
@@ -25,9 +26,17 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from beacon.db import Base
+from beacon.domain.actions import (
+    HARD_FLOOR,
+    MESSAGE_ROLES,
+    MESSAGE_STATES,
+    ActionName,
+    Policy,
+    ProposalStatus,
+)
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 
@@ -897,3 +906,148 @@ class KbSyncState(Base):
     pages_indexed: Mapped[int] = mapped_column(Integer, server_default=text("0"))
 
     __table_args__ = (CheckConstraint("id = 1", name="single_row"),)
+
+
+# --- the AI chat: conversations, messages, proposals, action policies ----------
+
+ACTION_NAMES = [a.value for a in ActionName]
+FLOOR_NAMES = sorted(a.value for a in HARD_FLOOR)
+
+
+class Conversation(Base):
+    """One chat thread with the orchestrator model."""
+
+    __tablename__ = "conversations"
+
+    conversation_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    title: Mapped[str] = mapped_column(Text)
+    # The per-conversation model switch (ADR-033); None means the default.
+    model: Mapped[str | None] = mapped_column(Text)
+    # Older messages compacted by the fast model; it covers seq <= summary_upto_seq.
+    summary: Mapped[str | None] = mapped_column(Text)
+    summary_upto_seq: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp)
+    archived_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    # A relationship is a Python-side link, not a column: ``conversation
+    # .messages`` is the list of its ChatMessage rows, in seq order.
+    # lazy="raise": async SQLAlchemy cannot load it implicitly, so reading it
+    # without asking for it up front (selectinload) is an error, not a
+    # hidden query. passive_deletes: the database's ON DELETE CASCADE
+    # removes the messages; SQLAlchemy need not load them first.
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        back_populates="conversation",
+        order_by="ChatMessage.seq",
+        lazy="raise",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (Index("ix_conversations_updated_at", "updated_at"),)
+
+
+class ChatMessage(Base):
+    """One message of a conversation: the human's, the model's, a tool's
+    result, or the outcome of a proposal (``action_result``)."""
+
+    __tablename__ = "messages"
+
+    message_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("conversations.conversation_id", ondelete="CASCADE")
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    role: Mapped[str] = mapped_column(Text)
+    content: Mapped[str | None] = mapped_column(Text)
+    # An assistant message's tool calls, as the OpenAI API shapes them.
+    tool_calls: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    # A tool message answers this call of this tool.
+    tool_call_id: Mapped[str | None] = mapped_column(Text)
+    tool_name: Mapped[str | None] = mapped_column(Text)
+    # The model that wrote an assistant message (the panel labels each one).
+    model: Mapped[str | None] = mapped_column(Text)
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer)
+    # The content carries fenced session text (a session's own words).
+    untrusted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # An assistant message is written as "interrupted" when it starts and
+    # becomes "complete" when it ends, so a crash mid-stream leaves it marked.
+    state: Mapped[str] = mapped_column(Text, server_default=text("'complete'"))
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages", lazy="raise")
+
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq"),
+        CheckConstraint(f"role IN {_in(list(MESSAGE_ROLES))}", name="role"),
+        CheckConstraint(f"state IN {_in(list(MESSAGE_STATES))}", name="state"),
+    )
+
+
+class Proposal(Base):
+    """A write the model asked for (ADR-034): it runs only under its policy,
+    or after a human's click, and every step is audited."""
+
+    __tablename__ = "proposals"
+
+    proposal_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("conversations.conversation_id", ondelete="CASCADE")
+    )
+    # The assistant message whose tool call asked for it.
+    message_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("messages.message_id", ondelete="CASCADE")
+    )
+    tool_call_id: Mapped[str | None] = mapped_column(Text)
+    action: Mapped[str] = mapped_column(Text)
+    # Validated by the action's payload model before the row exists.
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    payload_digest: Mapped[str] = mapped_column(Text)
+    # The policy in force when it was proposed (after the floor and the
+    # read-untrusted rule), shown on the card.
+    policy: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    # The turn that proposed it had read session text (fenced data).
+    read_untrusted: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    decided_by_kind: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    executed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    expires_at: Mapped[datetime] = mapped_column(Timestamp)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        Index(
+            "ix_proposals_pending",
+            "status",
+            postgresql_where=text("status = 'pending'"),
+        ),
+        Index("ix_proposals_conversation", "conversation_id", "created_at"),
+        CheckConstraint(f"action IN {_in(ACTION_NAMES)}", name="action"),
+        CheckConstraint(f"policy IN {_in([p.value for p in Policy])}", name="policy"),
+        CheckConstraint(f"status IN {_in([s.value for s in ProposalStatus])}", name="status"),
+        CheckConstraint(f"decided_by_kind IN {ACTOR_KINDS_SQL}", name="decided_by_kind"),
+    )
+
+
+class ActionPolicy(Base):
+    """The policy of one action. No rows are seeded: a missing row means
+    ``confirm`` (ADR-037)."""
+
+    __tablename__ = "action_policies"
+
+    action: Mapped[str] = mapped_column(Text, primary_key=True)
+    policy: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp)
+    updated_by: Mapped[str] = mapped_column(Text)
+
+    __table_args__ = (
+        CheckConstraint(f"action IN {_in(ACTION_NAMES)}", name="action"),
+        CheckConstraint(f"policy IN {_in([p.value for p in Policy])}", name="policy"),
+        # The database's copy of ADR-037's hard floor, behind the API's and
+        # the code's: even a row written by hand cannot make these `auto`.
+        CheckConstraint(
+            f"NOT (action IN {_in(FLOOR_NAMES)} AND policy = 'auto')", name="hard_floor"
+        ),
+    )

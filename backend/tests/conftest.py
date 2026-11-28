@@ -89,7 +89,8 @@ async def _truncate(url: str) -> None:
                     "hook_outputs, audit, jobs, worker_heartbeat, tasks, assignments, directives, "
                     "tool_grants, ledger_counters, ledger, ephemeral, ledger_current, "
                     "ledger_cursors, ledger_retracted, ledger_quarantine, kb_pages, kb_writes, "
-                    "kb_adr_requests, kb_sync_state"
+                    "kb_adr_requests, kb_sync_state, conversations, messages, proposals, "
+                    "action_policies"
                 )
             )
     finally:
