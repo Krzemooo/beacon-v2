@@ -55,3 +55,16 @@ def test_the_bare_api_and_reporter_paths_are_real_404s(
 
     assert response.status_code == 404
     assert "<title>" not in response.text
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server"],
+)
+def test_oauth_discovery_paths_are_real_404s(settings: Settings, tmp_path: Path, path: str) -> None:
+    """An MCP client probing for OAuth after a 401 must learn there is none."""
+    with _client(settings, tmp_path) as client:
+        response = client.get(path)
+
+    assert response.status_code == 404
+    assert "<title>" not in response.text

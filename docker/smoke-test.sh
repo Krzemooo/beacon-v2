@@ -126,6 +126,24 @@ OUT=$(echo '{"session_id":"printed-session","cwd":"/work/printed","tool_name":"B
   HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PreToolUse)
 [ -z "$OUT" ]
 
+step "MCP: the enrolled machine's token reaches /mcp, as itself and as its session"
+mcp() {  # mcp <json-rpc body> [extra curl args...]
+  local body=$1; shift
+  curl -fsS -X POST "$URL/mcp" -H "Authorization: Bearer $MACHINE_TOKEN" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    "$@" -d "$body"
+}
+mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}' |
+  grep -q '"name":"beacon"'
+mcp '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | grep -q '"beacon_whoami"'
+WHOAMI='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"beacon_whoami","arguments":{}}}'
+mcp "$WHOAMI" | tee /dev/stderr | grep -q '"kind":"machine"'
+mcp "$WHOAMI" -H 'X-Beacon-Session: enrolled-session' | grep -q '"kind":"session"'
+expect_code 401 -X POST "$URL/mcp" -H 'Content-Type: application/json' -d "$WHOAMI"
+expect_code 403 -X POST "$URL/mcp" -H "Authorization: Bearer $MACHINE_TOKEN" \
+  -H 'Origin: https://evil.example' -H 'Content-Type: application/json' -d "$WHOAMI"
+curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"mcp.beacon_whoami"'
+
 step "the worker runs jobs and the app sees its heartbeat"
 compose ps --format '{{.Service}} {{.Health}}' | tee /dev/stderr | grep -q '^worker healthy$'
 seen=""

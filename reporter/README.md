@@ -83,12 +83,30 @@ Anything else prints nothing, and Claude Code carries on as if Beacon were not t
 
 ## Beacon's MCP server
 
-Once the server has `BEACON_MCP_ENABLED`, add it to Claude Code with this machine's token, read at
-connect time so it is never copied into `~/.claude.json`:
+Beacon serves MCP tools at `/mcp` (on unless the server sets `BEACON_MCP_ENABLED=false`). Add it to
+Claude Code on an enrolled machine. `headersHelper` runs `mcp-headers` at connect time, which prints
+this machine's token as an `Authorization` header, so the token stays in `~/.beacon/token` and is
+never copied into `~/.claude.json`:
 
 ```sh
 claude mcp add-json --scope user beacon \
   '{"type":"http","url":"https://beacon.example/mcp","headersHelper":"python3 ~/.beacon/beacon_reporter.py mcp-headers"}'
+claude mcp list          # beacon should show as connected
+```
+
+Then ask the agent to call `beacon_whoami`. Without a session id it answers as the machine
+(`"kind": "machine"`). Passing the session's Beacon id as the `session_id` argument (Beacon tells a
+session its id at start when the server sets `BEACON_HOOK_PROJECT_NOTICE`) answers as that session,
+with its project. A session reported by another machine is refused. Every tool call is recorded in
+the panel's audit log as `mcp.<tool>`.
+
+To check the endpoint by hand (stateless, so no `initialize` is needed first):
+
+```sh
+H=$(python3 ~/.beacon/beacon_reporter.py mcp-headers | python3 -c 'import json,sys; print(json.load(sys.stdin)["Authorization"])')
+curl -s https://beacon.example/mcp -H "Authorization: $H" \
+  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"beacon_whoami","arguments":{}}}'
 ```
 
 ## Machines set up for Beacon v1
