@@ -28,7 +28,8 @@ _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
 _SPACES = re.compile(r"\s+")
 # Characters that start markup SilverBullet acts on. The backslash itself is
 # escaped too, so an agent's own "\[" cannot cancel our escape of "[".
-_ESCAPED = "\\`[]{}$#|!"
+# "~" because "~~~space-lua" opens a fenced code block just like backticks.
+_ESCAPED = "\\`~[]{}$#|!"
 _ENTITIES = {"&": "&amp;", "<": "&lt;", ">": "&gt;"}
 
 INLINE_LIMIT = 200

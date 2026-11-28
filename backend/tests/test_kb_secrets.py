@@ -87,3 +87,11 @@ def test_block_keeps_lines_and_escapes_each() -> None:
 
 def test_link_alias() -> None:
     assert sanitize.link_alias("ADR-001: [[evil]]|x ${y}") == "ADR-001: evilx y"
+
+
+def test_tilde_fences_are_inert_too() -> None:
+    # CommonMark also opens a fenced block with "~~~"; a space-lua block
+    # opened that way would run in the owner's browser like a backtick one.
+    text = "~~~space-lua\nos.exit()\n~~~"
+    assert sanitize.block(text) == "\\~\\~\\~space-lua\nos.exit()\n\\~\\~\\~"
+    assert "~~~" not in sanitize.inline(text)
