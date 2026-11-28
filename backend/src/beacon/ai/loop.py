@@ -39,6 +39,7 @@ from beacon.ai.tools import read
 from beacon.config import Settings
 from beacon.errors import DomainError
 from beacon.models import ChatMessage
+from beacon.worker import jobs
 
 log = logging.getLogger(__name__)
 
@@ -174,6 +175,15 @@ async def build_messages(db: AsyncSession, state: TurnState) -> list[dict[str, A
     kept, dropped = budget.fit(_wire(rows), available, state.model)
     if dropped:
         log.info("conversation %s: %d older messages left out", state.conversation_id, dropped)
+        # Older messages no longer fit: have the worker fold them into the
+        # conversation's summary (ai/summaries.py). One job per conversation
+        # at a time (the dedupe key); the caller commits.
+        await jobs.enqueue(
+            db,
+            "chat_summarize",
+            {"conversation_id": state.conversation_id},
+            dedupe_key=f"chat_summarize:{state.conversation_id}:{rows[-1].seq}",
+        )
     return head + kept
 
 
@@ -260,7 +270,7 @@ async def dispatch(state: TurnState, call: _Call) -> tuple[read.ToolOutput, list
     tool = read.READ_TOOLS.get(call.name)
     if tool is not None and tool.enabled(state.settings):
         async with state.session_factory() as db:
-            ctx = read.ToolContext(db=db, settings=state.settings)
+            ctx = read.ToolContext(db=db, settings=state.settings, ai=state.ai)
             output = await read.run(ctx, tool, call.arguments)
             # Reads only, but end the transaction cleanly.
             await db.rollback()
@@ -288,6 +298,8 @@ async def run_turn(state: TurnState, user_text: str | None) -> AsyncIterator[Tur
             except budget.OverBudget as exc:
                 yield TurnEvent("error", {"kind": "budget", "detail": str(exc)})
                 return
+            # Only a summary job may have been queued; reads otherwise.
+            await db.commit()
         estimated = sum(budget.message_tokens(m, state.model) for m in messages)
         answer = await _append(state, "assistant", "", model=state.model, state="interrupted")
         state.message_id = answer.message_id

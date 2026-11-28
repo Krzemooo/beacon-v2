@@ -1247,6 +1247,8 @@ export interface components {
             default_model?: string | null;
             /** Detail */
             detail?: string | null;
+            /** Embed Backlog */
+            embed_backlog?: number | null;
             /** Embed Model */
             embed_model?: string | null;
             /** Fast Model */

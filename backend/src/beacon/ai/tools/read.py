@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
 from beacon.ai import fence
+from beacon.ai.client import AiClient
 from beacon.ai.fence import EventFact, SessionFacts, TranscriptFacts, TurnFact
 from beacon.board import service as board
 from beacon.config import Settings
@@ -42,6 +43,9 @@ class ToolContext:
     db: AsyncSession
     settings: Settings
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # The turn's model client, for a tool that embeds its query
+    # (search_history); None where there is no turn.
+    ai: AiClient | None = None
 
 
 @dataclass(frozen=True)

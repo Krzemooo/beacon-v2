@@ -249,6 +249,17 @@
             ],
             "title": "Detail"
           },
+          "embed_backlog": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embed Backlog"
+          },
           "embed_model": {
             "anyOf": [
               {

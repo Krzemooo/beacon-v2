@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 # The write actions plug into the loop when this is imported (as plugins.load does).
 import beacon.ai.executor  # noqa: F401
+import beacon.ai.summaries  # noqa: F401
+import beacon.ai.tools.history  # noqa: F401
 import beacon.ai.tools.knowledge  # noqa: F401
 from beacon.ai import store
 from beacon.ai.client import AiClient

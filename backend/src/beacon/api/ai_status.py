@@ -8,7 +8,8 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
 from beacon.ai.client import AiClient
-from beacon.api.deps import CurrentUser, SettingsDep
+from beacon.api.deps import CurrentUser, Db, SettingsDep
+from beacon.retrieval import embed_job
 
 router = APIRouter(prefix="/ai", tags=["ai"], dependencies=[CurrentUser])
 
@@ -24,6 +25,9 @@ class AiStatus(BaseModel):
     embed_model: str | None = None
     # The per-conversation switch (BEACON_AI_MODELS), default first.
     models: list[str] = []
+    # Chunks waiting for a vector (None without an embedding model). A
+    # number that only grows means the embedder is down or misconfigured.
+    embed_backlog: int | None = None
 
 
 def get_ai(request: Request) -> AiClient:
@@ -32,7 +36,7 @@ def get_ai(request: Request) -> AiClient:
 
 
 @router.get("/status", response_model=AiStatus)
-async def ai_status(request: Request, settings: SettingsDep) -> AiStatus:
+async def ai_status(request: Request, settings: SettingsDep, db: Db) -> AiStatus:
     ai = get_ai(request)
     if not ai.configured:
         return AiStatus(configured=False)
@@ -45,4 +49,5 @@ async def ai_status(request: Request, settings: SettingsDep) -> AiStatus:
         fast_model=settings.ai_fast,
         embed_model=settings.ai_embed_model,
         models=settings.ai_model_list,
+        embed_backlog=await embed_job.backlog(db) if settings.ai_embed_model else None,
     )
