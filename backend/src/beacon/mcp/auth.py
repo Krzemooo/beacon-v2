@@ -30,6 +30,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from beacon.auth.principals import Principal, authenticate_machine, bearer_token
+from beacon.config import Settings
 
 # The header a client uses to act as one of its machine's sessions.
 SESSION_HEADER = "x-beacon-session"
@@ -45,6 +46,8 @@ class Caller:
     session_header: str | None
     # Opens a database session for the tool call.
     session_factory: Callable[[], AsyncSession]
+    # The app's settings (the ones create_app was given).
+    settings: Settings
 
 
 # A ContextVar is a variable whose value belongs to the current task (and the
@@ -100,6 +103,7 @@ class McpAuth:
             machine=principal,
             session_header=headers.get(SESSION_HEADER) or None,
             session_factory=session_factory,
+            settings=scope["app"].state.settings,
         )
         # set() returns a token that reset() uses to restore the previous
         # value, so nothing leaks past this request even if the task is reused.

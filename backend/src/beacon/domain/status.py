@@ -9,7 +9,8 @@ tested on their own. Two things live here:
   acknowledged it yet).
 
 This status is *derived*, never chosen. A task's status ("how is the work
-going", Phase 2) is a separate axis and must never be merged into this one.
+going", ``domain/tasks.py``) is a separate axis and must never be merged into
+this one: the panel shows the two as separate badges.
 """
 
 from datetime import datetime, timedelta

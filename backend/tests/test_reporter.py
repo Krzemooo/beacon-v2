@@ -435,6 +435,56 @@ def test_no_capabilities_means_no_header_and_nothing_printed(
     assert "X-Beacon-Hook-Output" not in headers
 
 
+PERMISSION = {"session_id": "s", "tool_name": "Bash", "tool_input": {"command": "make"}}
+
+
+def test_a_grant_for_the_asked_tool_is_printed_without_the_tool(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, ALLOW_ANSWER)  # type: ignore[attr-defined]
+    done = _run_hook(fake_beacon, tmp_path, "PermissionRequest", PERMISSION, BEACON_PERMISSIONS="1")
+    assert done.stdout.splitlines() == [json.dumps(ALLOW_ANSWER["hook_output"])]
+    assert "granted_tool" not in done.stdout
+    headers, event = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert headers["X-Beacon-Hook-Output"] == "context,permissions"
+    assert event["tool_name"] == "Bash"
+
+
+@pytest.mark.parametrize(
+    ("asked", "env"),
+    [
+        ("Edit", {"BEACON_PERMISSIONS": "1"}),  # a grant for Bash never approves Edit
+        ("bash", {"BEACON_PERMISSIONS": "1"}),  # exact equality, not case-insensitive
+        ("Bash", {}),  # the local switch is off
+        ("Bash", {"BEACON_DIRECTIVES": "1"}),  # briefs do not imply permissions
+    ],
+)
+def test_a_grant_is_printed_only_for_the_exact_tool_with_the_switch_on(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, asked: str, env: dict[str, str]
+) -> None:
+    fake_beacon.answer = (200, ALLOW_ANSWER)  # type: ignore[attr-defined]
+    done = _run_hook(
+        fake_beacon, tmp_path, "PermissionRequest", {**PERMISSION, "tool_name": asked}, **env
+    )
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _with(ALLOW_ANSWER, decision={"behavior": "deny"}),
+        _with(ALLOW_ANSWER, decision={"behavior": "allow", "message": "ok"}),
+        _with(ALLOW_ANSWER, hookEventName="PreToolUse"),
+        {**ALLOW_ANSWER, "granted_tool": 1},
+        {**ALLOW_ANSWER, "granted_tool": "*"},
+        {"hook_output": ALLOW_ANSWER["hook_output"]},  # no granted_tool at all
+    ],
+)
+def test_any_other_permission_answer_prints_nothing(reporter: ModuleType, answer: dict) -> None:
+    out = reporter.checked_output("PermissionRequest", {"tool_name": "Bash"}, answer, ALL_CAPS)
+    assert out is None
+
+
 def test_stop_reports_stop_hook_active(fake_beacon: http.server.HTTPServer, tmp_path: Path) -> None:
     _run_hook(fake_beacon, tmp_path, "Stop", {"session_id": "s", "stop_hook_active": True})
     _, event = fake_beacon.seen[0]  # type: ignore[attr-defined]

@@ -4,6 +4,7 @@ import { NavLink, Outlet } from "react-router";
 import { api, type SessionSummary } from "./api/client";
 import { sessionsKey, useSessions } from "./queries";
 import { upsertSession } from "./sessions";
+import { tasksKey } from "./tasks";
 
 export type Connection = "connecting" | "live" | "reconnecting";
 
@@ -50,6 +51,10 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
         }),
       );
     });
+    // A task changed (from the panel, a session's report or the worker's
+    // lease sweep). The frame names only the task, so re-read the board and
+    // any open task: every ["tasks", ...] query.
+    stream.addEventListener("task", () => void queryClient.invalidateQueries({ queryKey: tasksKey }));
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
       // whether the failure is an expired login rather than a network blip.
@@ -80,6 +85,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
         <nav>
           <NavLink to="/sessions" className={tabClass}>
             Sessions
+          </NavLink>
+          <NavLink to="/tasks" className={tabClass}>
+            Tasks
           </NavLink>
           <NavLink to="/machines" className={tabClass}>
             Machines

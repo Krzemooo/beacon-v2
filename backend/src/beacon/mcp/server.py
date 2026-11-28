@@ -43,6 +43,7 @@ from starlette.types import ASGIApp
 
 from beacon import audit
 from beacon.auth.principals import Principal, SessionNotOnMachine, session_principal
+from beacon.config import Settings
 from beacon.mcp.auth import Caller, current_caller
 
 Requires = Literal["machine", "session"]
@@ -68,6 +69,7 @@ class ToolCall:
     # The tool's writes go here; the wrapper commits them with the audit row.
     # A tool must not commit itself.
     db: AsyncSession
+    settings: Settings
 
 
 class ToolRefused(Exception):
@@ -192,7 +194,9 @@ async def _run(spec: ToolSpec, session_id: str | None, arguments: dict[str, Any]
                 raise ToolRefused(
                     f"{spec.name} needs a session: pass `session_id` or the X-Beacon-Session header"
                 )
-            result = await spec.fn(ToolCall(principal=principal, db=db), **arguments)
+            result = await spec.fn(
+                ToolCall(principal=principal, db=db, settings=caller.settings), **arguments
+            )
         except (ToolRefused, SessionNotOnMachine) as exc:
             await _audit_failure(db, principal, action, payload, "denied")
             # ToolError is the SDK's "expected" failure: the client gets the

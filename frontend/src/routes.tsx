@@ -5,6 +5,8 @@ import { AuditView } from "./views/AuditView";
 import { MachinesView } from "./views/MachinesView";
 import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
+import { TaskDetailView } from "./views/TaskDetailView";
+import { TasksView } from "./views/TasksView";
 
 /**
  * The panel's routes. A function so the layout can be given `onLoggedOut`;
@@ -17,6 +19,8 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
       children: [
         { path: "/", element: <Navigate to="/sessions" replace /> },
         { path: "/sessions", element: <BoardView /> },
+        { path: "/tasks", element: <TasksView /> },
+        { path: "/tasks/:taskId", element: <TaskDetailView /> },
         { path: "/machines", element: <MachinesView /> },
         { path: "/projects", element: <ProjectsView /> },
         { path: "/projects/:slug", element: <ProjectDetailView /> },
