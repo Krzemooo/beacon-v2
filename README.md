@@ -128,6 +128,44 @@ services:
 with `BEACON_KB_URL=file:///kb` and `BEACON_KB_WRITE_URL=file:///kb`. The **Settings** page shows
 how the last poll went. Design and safety notes: [`docs/kb.md`](docs/kb.md).
 
+### Optional: AI chat
+
+With an OpenAI-compatible model endpoint (LiteLLM, llama.cpp, Ollama, vLLM or a hosted API), the
+**Chat** page answers questions about your sessions, tasks and ledger, and proposes changes
+(create or assign a task, acknowledge an alert, answer a permission request) that run only under the
+per-action policy you set in **Settings → Actions**: `auto`, `confirm` (a card with Approve /
+Reject; the default) or `deny`. Starting, stopping or typing into a session can never be `auto`.
+Text that sessions wrote is treated as data, never as instructions, and a turn that read any of it
+never runs anything without your click. Without `BEACON_AI_BASE_URL` nothing changes: every other
+feature works, and the chat page says AI is off.
+
+| Setting (`.env`) | Default | What it does |
+|---|---|---|
+| `BEACON_AI_BASE_URL` | unset (off) | The endpoint, ending in `/v1`: `http://llm.example:4000/v1`. |
+| `BEACON_AI_API_KEY` | unset | Its key, if it needs one. Never shown in the panel or logged. |
+| `BEACON_AI_MODEL` | required with the URL | The chat model. Never an "abliterated" (refusal-removed) model. |
+| `BEACON_AI_MODELS` | unset | More models offered in each conversation's model switch (comma-separated). |
+| `BEACON_AI_FAST_MODEL` | `BEACON_AI_MODEL` | Alert one-liners and summaries of old chat messages. |
+| `BEACON_AI_EMBED_MODEL` | unset (full-text only) | Embeddings for `search_history`. **Must return 1024 dimensions** (below). |
+| `BEACON_AI_EMBED_QUERY_PREFIX` | empty | An instruction some embedders want before search queries (never added to documents). |
+| `BEACON_AI_CONTEXT_TOKENS` | `32768` | The chat model's context; history is trimmed and summarised to fit. |
+| `BEACON_AI_FAST_CONTEXT_TOKENS` | `16384` | The fast model's context. |
+| `BEACON_AI_PROPOSAL_TTL_SECONDS` | `86400` | How long a proposal waits for Approve / Reject. |
+| `BEACON_AI_LEDGER_AUDIENCE` | `cloud` | Ledger entries the chat may read: `cloud` (shared only) or `lan` (also lan-only; only if every model behind the URL runs on your network). |
+
+**Embeddings are 1024-dimensional.** Qwen3-Embedding-0.6B and bge-m3 return 1024 natively. Models
+that can shorten their output (OpenAI's `text-embedding-3-*` and others) need `dimensions: 1024`
+sent with each request: set it in your proxy's entry for the model name you give Beacon. A model
+with a fixed other size does not work; Beacon refuses its vectors with a clear error and keeps
+searching by full text. For Qwen3-Embedding, set the query prefix too, for example
+`BEACON_AI_EMBED_QUERY_PREFIX="Instruct: Given a question about past coding-agent work, retrieve
+passages that answer it\nQuery: "`.
+
+To try the chat without a model, run the fake server the tests use (from `backend/`):
+`uv run python -m tests.fakes.openai_server --port 9999` and set
+`BEACON_AI_BASE_URL=http://localhost:9999/v1`, `BEACON_AI_MODEL=fake`. Design and safety notes:
+[`docs/ai.md`](docs/ai.md).
+
 ## Develop
 
 | Part | Stack | Directory |
