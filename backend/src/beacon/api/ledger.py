@@ -34,6 +34,7 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -51,7 +52,8 @@ from beacon.auth.principals import (
 )
 from beacon.config import Settings
 from beacon.errors import Forbidden, Invalid, NotFound
-from beacon.ledger import append, queries
+from beacon.hookout.contributors import ledger as ledger_hook
+from beacon.ledger import append, digest, queries
 from beacon.ledger.queries import Entry
 from beacon.ledger.schema import Audience, EntryIn, EntryType
 from beacon.models import AgentSession, Project
@@ -507,6 +509,111 @@ async def _search(
         include_hidden=principal.kind == "human",
     )
     return [entry_out(e, project.slug) for e in entries]
+
+
+async def _digest(
+    slug: str | None,
+    db: AsyncSession,
+    settings: Settings,
+    principal: Principal,
+    *,
+    budget_chars: int | None,
+    audience: Audience | None,
+    advance: bool,
+) -> PlainTextResponse:
+    project = await _project(db, principal, slug)
+    readers: list[str] = []
+    git_head = None
+    if principal.kind == "human":
+        # The panel's preview: exactly what an agent of that audience would
+        # get, without moving anybody's cursor.
+        seen_by: Audience = audience or "cloud"
+        budget = budget_chars or digest.CLI_DEFAULT_BUDGET
+    else:
+        row = await db.get_one(AgentSession, principal.session_id)
+        seen_by = await audience_for(db, principal, settings, audience) or "cloud"
+        budget = budget_chars or digest.default_budget(row.tool, settings.ledger_lan_tool_set)
+        readers = ledger_hook.consumers(row.session_id, row.machine, row.tool)
+        git_head = row.git_head
+    now = utcnow()
+    result = await digest.build_digest(
+        db,
+        project,
+        audience=seen_by,
+        budget=budget,
+        consumer_ids=readers,
+        session_id=principal.session_id,
+        git_head=git_head,
+        now=now,
+    )
+    if advance and readers:
+        await digest.advance(db, project.project_id, readers, result.as_of_seq, now)
+        await db.commit()
+    return PlainTextResponse(result.text, headers={"X-Beacon-Ledger-Seq": str(result.as_of_seq)})
+
+
+BudgetQuery = Annotated[
+    int | None,
+    Query(
+        ge=digest.MIN_BUDGET,
+        le=digest.MAX_BUDGET,
+        description="characters; default by tool (codex 8000, local models 5000, else 6000)",
+    ),
+]
+AdvanceQuery = Annotated[bool, Query(description="mark what this digest covers as read")]
+DIGEST_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "content": {"text/plain": {}},
+        "description": "The digest; X-Beacon-Ledger-Seq names the seq it covers",
+    }
+}
+
+
+@router.get(
+    "/projects/{slug}/ledger/digest",
+    response_class=PlainTextResponse,
+    responses=DIGEST_RESPONSES,
+)
+async def digest_route(
+    slug: str,
+    db: Db,
+    settings: SettingsDep,
+    principal: LedgerPrincipal,
+    budget_chars: BudgetQuery = None,
+    audience: AudienceQuery = None,
+    advance: AdvanceQuery = False,
+) -> PlainTextResponse:
+    """The budgeted, fenced digest an agent reads (plain text)."""
+    return await _digest(
+        slug,
+        db,
+        settings,
+        principal,
+        budget_chars=budget_chars,
+        audience=audience,
+        advance=advance,
+    )
+
+
+@router.get("/ledger/digest", response_class=PlainTextResponse, responses=DIGEST_RESPONSES)
+async def digest_own(
+    db: Db,
+    settings: SettingsDep,
+    principal: LedgerPrincipal,
+    budget_chars: BudgetQuery = None,
+    audience: AudienceQuery = None,
+    advance: AdvanceQuery = False,
+) -> PlainTextResponse:
+    """The digest of the calling session's own project."""
+    return await _digest(
+        None,
+        db,
+        settings,
+        principal,
+        budget_chars=budget_chars,
+        audience=audience,
+        advance=advance,
+    )
 
 
 SearchQuery = Annotated[str, Query(min_length=1, max_length=200)]
