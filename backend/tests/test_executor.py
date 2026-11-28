@@ -285,7 +285,7 @@ def test_approve_runs_it_as_the_operator(
     # The model is told in the conversation.
     notice = [m for m in messages(ai_settings, cid) if m.role == "action_result"]
     assert len(notice) == 1
-    assert "approved and executed" in notice[0].content
+    assert "approved proposal" in notice[0].content and "it was executed" in notice[0].content
     # A second click: 409, and nothing runs again.
     again = ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve")
     assert again.status_code == 409
@@ -302,7 +302,8 @@ def test_reject_tells_the_model(
     assert response.json()["status"] == "rejected"
     assert recorder.calls == []
     notice = [m for m in messages(ai_settings, cid) if m.role == "action_result"]
-    assert "rejected; do not retry" in notice[0].content
+    assert "rejected proposal" in notice[0].content
+    assert "do not retry" in notice[0].content
     assert audit(ai_settings)[-1] == ("proposal.rejected", "human", "ok")
     assert ai_client_app.post(f"/api/proposals/{row.proposal_id}/approve").status_code == 409
 

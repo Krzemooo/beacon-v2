@@ -302,12 +302,16 @@ async def decide(
         row = await db.get_one(Proposal, proposal_id, populate_existing=True)
         if approve:
             row = await execute(db, row, actor, settings)
-            verb = (
-                "approved and executed" if row.status == "executed" else "approved, but it failed"
+            outcome = "was executed" if row.status == "executed" else "failed"
+            notice = (
+                f"[Beacon] The operator approved proposal {row.proposal_id} ({row.action}); "
+                f"it {outcome}. "
             )
         else:
-            verb = "rejected; do not retry it unless the operator asks"
-        notice = f"[Beacon] The operator {verb} proposal {row.proposal_id} ({row.action}). "
+            notice = (
+                f"[Beacon] The operator rejected proposal {row.proposal_id} ({row.action}); "
+                "do not retry it unless the operator asks. "
+            )
         await store.append_message(
             db,
             row.conversation_id,

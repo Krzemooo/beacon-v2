@@ -403,6 +403,10 @@ function latest(stored: Proposal[], streamed: Proposal): Proposal {
 
 function firstLine(text: string | null | undefined): string {
   const lines = (text ?? "").split("\n");
-  const line = lines.find((l) => l.trim() && !l.startsWith("The block below")) ?? "";
+  // Skip the untrusted-data note and the fence markers: the chip should
+  // preview the data itself.
+  const line =
+    lines.find((l) => l.trim() && !l.startsWith("The block below") && !l.startsWith("<<<")) ??
+    "";
   return line.length > 100 ? `${line.slice(0, 99)}…` : line;
 }
