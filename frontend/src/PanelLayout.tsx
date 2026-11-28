@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { api, type SessionSummary } from "./api/client";
+import { kbKey } from "./kb";
 import { ledgerKey, useLedgerHealth } from "./ledger";
 import { sessionsKey, useSessions } from "./queries";
 import { upsertSession } from "./sessions";
@@ -59,6 +60,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // A ledger changed. The frame carries ids only (entries are untrusted
     // text), so re-read every ledger query: lists, review queue, health.
     stream.addEventListener("ledger", () => void queryClient.invalidateQueries({ queryKey: ledgerKey }));
+    // The KB link's state changed (a poll, a write, a conflict, an ADR page).
+    // The frame holds no page content: re-read every KB query.
+    stream.addEventListener("kb", () => void queryClient.invalidateQueries({ queryKey: kbKey }));
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
       // whether the failure is an expired login rather than a network blip.
@@ -112,6 +116,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
           </NavLink>
           <NavLink to="/audit" className={tabClass}>
             Audit
+          </NavLink>
+          <NavLink to="/settings" className={tabClass}>
+            Settings
           </NavLink>
         </nav>
         <span className="spacer" />

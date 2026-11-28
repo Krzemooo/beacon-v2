@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api, type Project } from "../api/client";
+import { type PathCheck, kbApi } from "../api/kb";
 import { StatusChip } from "../components/StatusChip";
 import {
   projectKey,
@@ -13,6 +14,7 @@ import {
 import { ago } from "../sessions";
 import { CurrentTab } from "./project/CurrentTab";
 import { DigestPreview } from "./project/DigestPreview";
+import { KbCard } from "./project/KbCard";
 import { LedgerTab } from "./project/LedgerTab";
 import { ReviewQueue } from "./project/ReviewQueue";
 
@@ -23,6 +25,7 @@ const TABS = [
   ["current", "Current"],
   ["review", "Review"],
   ["digest", "Digest"],
+  ["kb", "KB"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -85,6 +88,7 @@ function ProjectDetail({ project }: { project: Project }) {
       {tab === "current" && <CurrentTab slug={slug} />}
       {tab === "review" && <ReviewQueue slug={slug} />}
       {tab === "digest" && <DigestPreview slug={slug} />}
+      {tab === "kb" && <KbCard slug={slug} />}
     </section>
   );
 }
@@ -106,6 +110,8 @@ function EditForm({ project }: { project: Project }) {
       api.updateProject(project.slug, clear ? { kb_path: null } : { name, kb_path: kbPath || null }),
     onSuccess: refresh,
   });
+  // "Check" asks the KB what is at the path before it is saved.
+  const check = useMutation({ mutationFn: () => kbApi.validate(kbPath.trim(), project.slug) });
 
   return (
     <form
@@ -121,8 +127,21 @@ function EditForm({ project }: { project: Project }) {
       </label>
       <label>
         KB path
-        <input value={kbPath} onChange={(e) => setKbPath(e.target.value)} />
+        <input
+          value={kbPath}
+          onChange={(e) => {
+            setKbPath(e.target.value);
+            check.reset();
+          }}
+        />
       </label>
+      <button
+        type="button"
+        disabled={!kbPath.trim() || check.isPending}
+        onClick={() => check.mutate()}
+      >
+        Check
+      </button>
       <button type="submit" disabled={save.isPending}>
         Save
       </button>
@@ -138,7 +157,30 @@ function EditForm({ project }: { project: Project }) {
           {save.error.message}
         </p>
       )}
+      {check.error && (
+        <p className="field-error" role="alert">
+          {check.error.message}
+        </p>
+      )}
+      {check.data && <PathCheckResult check={check.data} />}
     </form>
+  );
+}
+
+function PathCheckResult({ check }: { check: PathCheck }) {
+  if (!check.exists) {
+    return (
+      <p className="field-error" role="status">
+        Nothing in the KB at <span className="mono">{check.path}</span>.
+      </p>
+    );
+  }
+  return (
+    <p className="hint field-note" role="status">
+      <span className="mono">{check.path}</span>: {check.pages} pages
+      {check.has_decisions ? ", has 30-Decisions/" : ", no 30-Decisions/ yet"}
+      {check.template_path ? `, ADR template ${check.template_path}` : ", built-in ADR template"}.
+    </p>
   );
 }
 

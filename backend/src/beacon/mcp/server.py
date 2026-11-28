@@ -78,6 +78,12 @@ class ToolRefused(Exception):
 
 
 ToolFn = Callable[..., Awaitable[Any]]
+# Decides from the settings whether a tool is offered at all.
+ToolEnabled = Callable[[Settings], bool]
+
+
+def _always(settings: Settings) -> bool:
+    return True
 
 
 @dataclass(frozen=True)
@@ -86,6 +92,9 @@ class ToolSpec:
     fn: ToolFn
     requires: Requires
     description: str
+    # A tool whose feature is not configured is not listed at all, so an
+    # agent never sees a tool that could only fail.
+    enabled: ToolEnabled = _always
 
 
 # Filled by @tool at import time; read when an app builds its server.
@@ -93,9 +102,14 @@ tools: dict[str, ToolSpec] = {}
 
 
 def tool(
-    name: str, *, requires: Requires = "machine", description: str | None = None
+    name: str,
+    *,
+    requires: Requires = "machine",
+    description: str | None = None,
+    enabled: ToolEnabled = _always,
 ) -> Callable[[ToolFn], ToolFn]:
-    """Register an MCP tool. ``description`` defaults to the docstring."""
+    """Register an MCP tool. ``description`` defaults to the docstring;
+    ``enabled(settings)`` false leaves the tool out of that app's server."""
 
     def decorator(fn: ToolFn) -> ToolFn:
         if name in tools:
@@ -110,6 +124,7 @@ def tool(
             fn=fn,
             requires=requires,
             description=description or inspect.getdoc(fn) or "",
+            enabled=enabled,
         )
         return fn
 
@@ -119,9 +134,11 @@ def tool(
 class McpFacade:
     """The SDK server for one app: an ASGI endpoint and its lifespan."""
 
-    def __init__(self) -> None:
+    def __init__(self, settings: Settings | None = None) -> None:
         self._server: MCPServer[Any] = MCPServer(name="beacon")
         for spec in tools.values():
+            if settings is not None and not spec.enabled(settings):
+                continue
             self._server.tool(name=spec.name, description=spec.description)(_bind(spec))
         # Called exactly once: it also creates the session manager.
         self._server.streamable_http_app(

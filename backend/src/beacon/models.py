@@ -5,13 +5,14 @@ The migration, not this file, is what creates the tables; the test
 ``test_models_match_migrations`` fails if the two drift apart.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Computed,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -184,7 +185,18 @@ class Project(Base):
     created_at: Mapped[datetime] = mapped_column(Timestamp)
     archived_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
-    __table_args__ = (CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{0,62}$'", name="slug_format"),)
+    __table_args__ = (
+        CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{0,62}$'", name="slug_format"),
+        # Two projects never share a KB space. Partial: any number of
+        # projects may have no kb_path (NULL), which a plain unique
+        # constraint would allow too, but this states the intent.
+        Index(
+            "projects_kb_path_uq",
+            "kb_path",
+            unique=True,
+            postgresql_where=text("kb_path IS NOT NULL"),
+        ),
+    )
 
 
 class ProjectRepo(Base):
@@ -241,7 +253,8 @@ class AuditEntry(Base):
             "'agent_conn', 'system')",
             name="actor_kind",
         ),
-        CheckConstraint("outcome IN ('ok', 'denied', 'error')", name="outcome"),
+        # refused: the KB link declined a write (a conflict or a secret).
+        CheckConstraint("outcome IN ('ok', 'denied', 'error', 'refused')", name="outcome"),
     )
 
 
@@ -766,3 +779,121 @@ class LedgerQuarantine(Base):
         ),
         CheckConstraint("source_kind IN ('machine', 'session')", name="source_kind"),
     )
+
+
+# --- the knowledge-base link (PLAN-007) ---------------------------------------------
+
+KB_PAGE_KINDS = ["adr", "canonical", "other"]
+KB_WRITE_KINDS = ["digest", "daily_log"]
+KB_WRITE_STATES = ["ok", "conflict", "detached", "frozen", "error"]
+KB_ADR_STATES = ["pending", "created", "failed"]
+
+
+class KbPage(Base):
+    """One page of the knowledge base, as the poller last saw it.
+
+    Pages under a linked project's ``kb_path`` are read and carry a title,
+    front matter and status; every other page is listing metadata only.
+    """
+
+    __tablename__ = "kb_pages"
+
+    # The page name without ".md".
+    path: Mapped[str] = mapped_column(Text, primary_key=True)
+    project_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("projects.project_id", ondelete="SET NULL")
+    )
+    title: Mapped[str | None] = mapped_column(Text)
+    # YAML front matter made JSON-safe (dates become ISO strings).
+    front_matter: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    kind: Mapped[str] = mapped_column(Text, server_default=text("'other'"))
+    adr_number: Mapped[int | None] = mapped_column(Integer)
+    # Lower-case: accepted, superseded, rejected, proposed...
+    status: Mapped[str | None] = mapped_column(Text)
+    # The KB's lastModified (milliseconds). Compared for equality only.
+    last_modified: Mapped[int] = mapped_column(BigInteger)
+    size: Mapped[int] = mapped_column(Integer)
+    # NULL: the body was never read (the page is not in a linked project).
+    content_sha256: Mapped[str | None] = mapped_column(Text)
+    seen_at: Mapped[datetime] = mapped_column(Timestamp)
+    deleted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        Index("ix_kb_pages_project_kind", "project_id", "kind"),
+        Index("ix_kb_pages_project_adr", "project_id", "adr_number"),
+        CheckConstraint(f"kind IN {_in(KB_PAGE_KINDS)}", name="kind"),
+    )
+
+
+class KbWrite(Base):
+    """A page Beacon owns in the KB (``<kb_path>/80-Agents/...``) and the
+    baseline its write guard compares against."""
+
+    __tablename__ = "kb_writes"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    path: Mapped[str] = mapped_column(Text, unique=True)
+    project_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("projects.project_id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(Text)
+    # The day a daily log page covers.
+    day: Mapped[date | None] = mapped_column(Date)
+    # X-Last-Modified read back after Beacon's last write. NULL: Beacon
+    # expects no page there (it never wrote one, or it was resolved so).
+    recorded_last_modified: Mapped[int | None] = mapped_column(BigInteger)
+    content_sha256: Mapped[str | None] = mapped_column(Text)
+    written_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    state: Mapped[str] = mapped_column(Text, server_default=text("'ok'"))
+    conflict_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    # Entries left out of the last render because they looked like secrets.
+    withheld_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+
+    __table_args__ = (
+        CheckConstraint(f"kind IN {_in(KB_WRITE_KINDS)}", name="kind"),
+        CheckConstraint(f"state IN {_in(KB_WRITE_STATES)}", name="state"),
+    )
+
+
+class KbAdrRequest(Base):
+    """An ADR page to create for an accepted decision. Unique per decision,
+    which makes acceptance idempotent; Beacon never edits the page after."""
+
+    __tablename__ = "kb_adr_requests"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    project_id: Mapped[str] = mapped_column(
+        Text, ForeignKey("projects.project_id", ondelete="CASCADE")
+    )
+    # The accepted entry (the human's copy of the proposal).
+    ledger_seq: Mapped[int] = mapped_column(BigInteger)
+    entry_id: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text, server_default=text("'pending'"))
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    adr_number: Mapped[int | None] = mapped_column(Integer)
+    kb_ref: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    done_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "ledger_seq"),
+        CheckConstraint(f"state IN {_in(KB_ADR_STATES)}", name="state"),
+    )
+
+
+class KbSyncState(Base):
+    """How the last KB poll went: one row, overwritten."""
+
+    __tablename__ = "kb_sync_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    last_poll_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_ok_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    pages_total: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    pages_indexed: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+
+    __table_args__ = (CheckConstraint("id = 1", name="single_row"),)

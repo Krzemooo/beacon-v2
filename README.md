@@ -94,6 +94,40 @@ looks like a secret is refused before it is stored.
 On a machine, `BEACON_LOG_TIMEOUT` (seconds, default 10) bounds each `beacon-log` request. Design
 and safety notes: [`docs/ledger.md`](docs/ledger.md).
 
+### Optional: knowledge base
+
+Beacon can link each project to a space in a markdown knowledge base: a
+[SilverBullet](https://silverbullet.md) server (its `/.fs` API) or a plain folder of `.md` files.
+It reads the project's ADRs and canonical pages, writes a digest and daily logs of the ledger into
+the project's `80-Agents/` folder, and creates an ADR page when you accept a decision. It never
+overwrites a page someone else edited: it stops and asks in the project's **KB** tab. Everything is
+off until `BEACON_KB_URL` is set, and Beacon writes nothing until `BEACON_KB_WRITE_URL` is set too.
+
+| Setting (`.env`) | Default | What it does |
+|---|---|---|
+| `BEACON_KB_URL` | unset (off) | Where Beacon lists and reads pages: `http://kb.example:3000/.fs` or `file:///kb`. |
+| `BEACON_KB_WRITE_URL` | unset (read-only) | Where it writes (normally the same as `BEACON_KB_URL`). |
+| `BEACON_KB_BROWSE_URL` | unset | The KB's web UI, so the panel can link to pages (`https://kb.example`). |
+| `BEACON_KB_SEARCH_URL` | unset | A semantic search API (`GET /search?q=&n=`); offers agents the MCP tool `kb_search`. |
+| `BEACON_KB_SEARCH_TOKEN` | unset | Its bearer token. |
+| `BEACON_KB_POINTERS_ENABLED` | `false` | Add "Project knowledge" (accepted ADRs, canonical pages) to the `SessionStart` hook answer. |
+| `TZ` | `UTC` | Where a daily log's day starts and ends. |
+
+Then set a project's **KB path** (for example `projects/demo`) on its Overview tab; **Check** shows
+what the KB has there first. A folder KB has to be mounted into both the `app` and the `worker`
+containers at the path the URL names, for example in a `compose.override.yaml`:
+
+```yaml
+services:
+  app:
+    volumes: ["/srv/notes:/kb"]
+  worker:
+    volumes: ["/srv/notes:/kb"]
+```
+
+with `BEACON_KB_URL=file:///kb` and `BEACON_KB_WRITE_URL=file:///kb`. The **Settings** page shows
+how the last poll went. Design and safety notes: [`docs/kb.md`](docs/kb.md).
+
 ## Develop
 
 | Part | Stack | Directory |

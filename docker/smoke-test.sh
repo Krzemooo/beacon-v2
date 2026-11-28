@@ -15,7 +15,9 @@ JAR=$(mktemp)
 FAKE_HOME=$(mktemp -d)
 STREAM=$(mktemp)
 STREAM_PID=""
-compose() { docker compose -p beacon-smoke --env-file "$ENV_FILE" "$@"; }
+# The KB section adds a fake knowledge base with a second compose file.
+COMPOSE_FILES=(-f compose.yaml)
+compose() { docker compose -p beacon-smoke --env-file "$ENV_FILE" "${COMPOSE_FILES[@]}" "$@"; }
 cleanup() {
   status=$?
   [ -z "$STREAM_PID" ] || kill "$STREAM_PID" 2>/dev/null || true
@@ -243,7 +245,7 @@ curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"task.report"'
 
 step "the ledger: migration applied, the project has its partitions"
 expect_code 401 "$URL/api/ledger/review"
-[ "$(db_query "SELECT version_num FROM alembic_version")" = 0008 ]
+[ "$(db_query "SELECT version_num FROM alembic_version")" = 0009 ]
 [ "$(db_query "SELECT count(*) FROM pg_inherits WHERE inhparent = 'ledger'::regclass")" = 1 ]
 
 step "the ledger: the installed beacon-log appends as its session, to its session's project"
@@ -304,6 +306,77 @@ step "the ledger: partition maintenance runs in the worker with a chosen clock"
 compose exec -T worker beacon-worker run-once ledger.partitions --now 2030-01-01
 [ "$(db_query "SELECT to_regclass('ephemeral_d_20300108') IS NOT NULL")" = t ]
 curl -fsS -b "$JAR" "$URL/api/ledger/health" | grep -q '"default_partition_rows":0'
+
+step "the KB link: off by default, and then no KB route does anything"
+curl -fsS -b "$JAR" "$URL/api/kb/status" | grep -q '"enabled":false'
+expect_code 409 -b "$JAR" -X PATCH "$URL/api/projects/smoke" \
+  -H 'Content-Type: application/json' -d '{"kb_path":"projects/smoke"}'
+! mcp '{"jsonrpc":"2.0","id":5,"method":"tools/list"}' | grep -q '"kb_search"'
+[ "$(db_query "SELECT count(*) FROM jobs WHERE kind LIKE 'kb.%'")" = 0 ]
+
+step "the KB link: restart against a fake KB (never a real one)"
+SEARCH_TOKEN=smoke-search-$(openssl rand -hex 8)
+{
+  echo "BEACON_KB_URL=http://fakekb:3000/.fs"
+  echo "BEACON_KB_WRITE_URL=http://fakekb:3000/.fs"
+  echo "BEACON_KB_SEARCH_URL=http://fakekb:3000"
+  echo "BEACON_KB_SEARCH_TOKEN=$SEARCH_TOKEN"
+  echo "BEACON_KB_POINTERS_ENABLED=true"
+} >> "$ENV_FILE"
+COMPOSE_FILES=(-f compose.yaml -f docker/smoke-kb.compose.yaml)
+compose up -d --wait
+fake_page() {  # fake_page <path>: a page as the fake KB holds it
+  compose exec -T app python -c \
+    "import sys, urllib.request; print(urllib.request.urlopen('http://fakekb:3000/.fs/' + sys.argv[1] + '.md').read().decode())" "$1"
+}
+curl -fsS -b "$JAR" "$URL/api/kb/status" | tee /dev/stderr |
+  grep -q '"enabled":true,"writes_enabled":true,"search_enabled":true,"adapter":"silverbullet"'
+
+step "the KB link: check and link a path, poll, write the digest"
+curl -fsS -b "$JAR" "$URL/api/kb/validate?path=projects/smoke" | grep -q '"exists":true'
+curl -fsS -b "$JAR" "$URL/api/kb/validate?path=projects/nowhere" | grep -q '"exists":false'
+curl -fsS -b "$JAR" -X PATCH "$URL/api/projects/smoke" -H 'Content-Type: application/json' \
+  -d '{"kb_path":"projects/smoke"}' | grep -q '"kb_path":"projects/smoke"'
+compose exec -T worker beacon-worker run-once kb.poll
+compose exec -T worker beacon-worker run-once kb.write
+KB_CARD=$(curl -fsS -b "$JAR" "$URL/api/projects/smoke/kb")
+echo "$KB_CARD"
+printf '%s' "$KB_CARD" | grep -q '"title":"ADR-001: Use Postgres"'
+printf '%s' "$KB_CARD" | grep -q '"path":"projects/smoke/80-Agents/digest","kind":"digest"'
+PAGE=$(mktemp)
+fake_page projects/smoke/80-Agents/digest | tee /dev/stderr > "$PAGE"
+grep -q "^generated-by: beacon" "$PAGE"
+grep -q "db/pool: Pool size 8" "$PAGE"
+rm -f "$PAGE"
+curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"kb.write"'
+
+step "the KB link: accepting a decision creates its ADR page"
+ADR_DECISION=$(beacon_log append decision "Cache for 5 minutes" --subject cache/ttl | awk '{print $2}')
+curl -fsS -b "$JAR" -X POST "$URL/api/projects/smoke/ledger/entries/$ADR_DECISION/accept" \
+  -H 'Content-Type: application/json' -d '{}' | grep -q '"status":"accepted"'
+created=""
+for _ in $(seq 1 30); do
+  created=$(curl -fsS -b "$JAR" "$URL/api/projects/smoke/kb" |
+    python3 -c "import json,sys; r=[a for a in json.load(sys.stdin)['adr_requests'] if a['subject']=='cache/ttl']; print(r[0]['kb_ref'] if r and r[0]['state']=='created' else '')")
+  [ -n "$created" ] && break
+  sleep 1
+done
+[ "$created" = projects/smoke/30-Decisions/ADR-002-cache-for-5-minutes ] ||
+  { echo "ADR page not created (got '$created')" >&2; exit 1; }
+fake_page "$created" | grep -q 'Cache for 5 minutes'
+
+step "the KB link: pointers in SessionStart, kb_search over MCP"
+HOOK=$(mktemp)
+curl -fsS -o "$HOOK" -X POST "$URL/events" -H "Authorization: Bearer $MACHINE_TOKEN" \
+  -H 'Content-Type: application/json' -H 'X-Beacon-Hook-Output: context' \
+  -d "$(post_repo_event kb-start-1)"
+grep -q 'Project knowledge' "$HOOK"
+grep -q 'ADR-001: Use Postgres' "$HOOK"
+rm -f "$HOOK"
+mcp '{"jsonrpc":"2.0","id":6,"method":"tools/list"}' | grep -q '"kb_search"'
+SEARCH='{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"kb_search","arguments":{"query":"database","limit":2}}}'
+mcp "$SEARCH" -H 'X-Beacon-Session: project-session' | tee /dev/stderr |
+  grep -q '"path":"projects/smoke/30-Decisions/ADR-001-use-postgres"'
 
 step "a stopped worker does not make the app unhealthy"
 compose stop worker
