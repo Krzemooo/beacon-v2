@@ -100,6 +100,10 @@ session its id at start when the server sets `BEACON_HOOK_PROJECT_NOTICE`) answe
 with its project. A session reported by another machine is refused. Every tool call is recorded in
 the panel's audit log as `mcp.<tool>`.
 
+A session that was assigned a task on Beacon's board reports back with `task_report` (`outcome`:
+`done`, `blocked` or `failed`, plus a short `result`). It needs the session id and acts only on the
+task that session holds; it takes no task id, so a session cannot see or touch other work.
+
 To check the endpoint by hand (stateless, so no `initialize` is needed first):
 
 ```sh
