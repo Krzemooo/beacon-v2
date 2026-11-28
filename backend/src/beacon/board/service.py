@@ -1,0 +1,627 @@
+"""The Board's domain services: every write to tasks and their leases.
+
+The REST routes, the MCP ``task_report`` tool, the lease sweep and (in a
+later package) confirmed chat actions all call these functions, so each rule
+lives in exactly one place. Like ``beacon.projects``, every function:
+
+* takes the acting ``Principal`` and refuses actors that may not do this;
+* raises a ``DomainError`` (``NotFound``, ``Conflict``, ``Forbidden``,
+  ``Invalid``) instead of an HTTP error, so a caller without HTTP can use it;
+* writes one audit row and a ``task`` notification for the panel;
+* never commits: the caller owns the transaction, so the change, its audit
+  row and the notification commit together or not at all.
+
+**Locking order.** Every writer locks the task row first (``FOR UPDATE``),
+then touches its assignment, grants and directives. One order everywhere
+means two writers on the same task queue up instead of deadlocking. The
+lease sweep never waits at all (``SKIP LOCKED``).
+"""
+
+import secrets
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from pydantic import AfterValidator, BaseModel, Field
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from beacon import audit
+from beacon.auth.principals import Principal
+from beacon.board import grants
+from beacon.config import Settings
+from beacon.domain.status import SessionStatus, is_stale
+from beacon.domain.tasks import (
+    HELD_TASK_STATUSES,
+    OUTCOME_FOR_STATUS,
+    TASK_TRANSITIONS,
+    AssignmentOutcome,
+    TaskStatus,
+)
+from beacon.errors import Conflict, Forbidden, Invalid, NotFound
+from beacon.models import AgentSession, Assignment, Project, Task
+from beacon.realtime.bus import notify
+
+MAX_TITLE = 200
+# A framed brief must fit Claude Code's 10,000-character context budget.
+MAX_BRIEF = 6000
+MAX_ACCEPTANCE = 2000
+MAX_RESULT = 8000
+
+# Who may change the board. Machines and sessions may not: a session's only
+# write is reporting on its own task (report_result).
+BOARD_ACTORS = frozenset({"human", "orchestrator", "policy", "system"})
+
+
+def _one_line(value: str) -> str:
+    # A title is shown on one line and goes into the session's context, so
+    # newlines and runs of whitespace become single spaces.
+    return " ".join(value.split())
+
+
+def _title_not_blank(value: str) -> str:
+    value = _one_line(value)
+    if not value:
+        raise ValueError("title must not be blank")
+    return value
+
+
+def _brief_not_blank(value: str) -> str:
+    if not value.strip():
+        raise ValueError("brief must not be blank")
+    return value
+
+
+# Annotated[type, ...] attaches validation to a type, so TaskSpec and
+# TaskPatch share the same rules by sharing the type.
+Title = Annotated[str, Field(min_length=1, max_length=MAX_TITLE), AfterValidator(_title_not_blank)]
+Brief = Annotated[str, Field(min_length=1, max_length=MAX_BRIEF), AfterValidator(_brief_not_blank)]
+Acceptance = Annotated[str, Field(max_length=MAX_ACCEPTANCE)]
+Priority = Annotated[int, Field(ge=-1000, le=1000)]
+MaxAttempts = Annotated[int, Field(ge=1, le=20)]
+Tools = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=grants.MAX_TOOLS)]
+Ident = Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class TaskSpec(BaseModel):
+    """A new task. Also the body of ``POST /api/tasks``."""
+
+    title: Title
+    brief: Brief
+    project_id: Ident | None = None
+    machine: Ident | None = None
+    priority: Priority = 0
+    depends_on: Ident | None = None
+    acceptance: Acceptance | None = None
+    max_attempts: MaxAttempts = 3
+    # Exact tool names the session may be granted while it holds the task.
+    permitted_tools: Tools | None = None
+
+
+class TaskPatch(BaseModel):
+    """Only the fields present change; ``null`` clears an optional field.
+
+    There is no ``status`` here on purpose: a transition has rules and side
+    effects that a title edit must never trigger by accident.
+    """
+
+    title: Title | None = None
+    brief: Brief | None = None
+    project_id: Ident | None = None
+    machine: Ident | None = None
+    priority: Priority | None = None
+    depends_on: Ident | None = None
+    acceptance: Acceptance | None = None
+    max_attempts: MaxAttempts | None = None
+    permitted_tools: Tools | None = None
+
+
+# Fields that may not be cleared with null.
+_REQUIRED = frozenset({"title", "brief", "priority", "max_attempts"})
+
+ReportOutcome = Literal["done", "blocked", "failed"]
+# done goes to review, always: a human (or a confirmed action) judges the
+# result against the task's acceptance criteria.
+REPORT_STATUS: dict[str, TaskStatus] = {
+    "done": TaskStatus.REVIEW,
+    "blocked": TaskStatus.BLOCKED,
+    "failed": TaskStatus.FAILED,
+}
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def new_id() -> str:
+    # 16 hex characters: unguessable enough for ids that appear in URLs.
+    return secrets.token_hex(8)
+
+
+def lease_expires_at(
+    claimed_at: datetime, last_event_received_at: datetime, stale_after: timedelta
+) -> datetime:
+    """When a live lease runs out. Not stored: every event the session sends
+    pushes it further, so a session that keeps working keeps its task. It is
+    the board's own staleness rule, so "gone dark" has one definition."""
+    return max(claimed_at, last_event_received_at) + stale_after
+
+
+def _check_actor(actor: Principal) -> None:
+    if actor.kind not in BOARD_ACTORS:
+        raise Forbidden(f"a {actor.kind} cannot change the board")
+
+
+def _check_tools_actor(actor: Principal, tools: list[str] | None) -> None:
+    """Granting tools is the operator's decision alone. An orchestrator that
+    could do it would turn "decide what runs next" into "decide what runs
+    next, with whatever tools it likes". ``None`` grants nothing, so it passes."""
+    if tools is not None and actor.kind != "human":
+        raise Forbidden("only a human can set permitted_tools")
+
+
+async def announce(db: AsyncSession, task: Task) -> None:
+    """Tell open panels a task changed, once the transaction commits. Small
+    on purpose: the panel re-reads the task list on a ``task`` frame."""
+    await notify(db, "task", {"task_id": task.task_id, "status": task.status.value})
+
+
+async def _lock_task(db: AsyncSession, task_id: str) -> Task:
+    """The task, locked until the transaction ends (``SELECT ... FOR UPDATE``).
+
+    ``populate_existing`` re-reads the row even if this session already holds
+    a copy: after waiting for another writer's lock, the old copy is stale.
+    """
+    task = await db.scalar(
+        select(Task)
+        .where(Task.task_id == task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise NotFound(f"no task {task_id!r}")
+    return task
+
+
+async def _check_project(db: AsyncSession, project_id: str | None) -> None:
+    if project_id is None:
+        return
+    archived = await db.execute(select(Project.archived_at).where(Project.project_id == project_id))
+    row = archived.one_or_none()
+    if row is None:
+        raise NotFound(f"no project {project_id!r}")
+    if row.archived_at is not None:
+        raise Conflict("that project is archived")
+
+
+async def _check_dependency(db: AsyncSession, task_id: str | None, depends_on: str) -> None:
+    """``depends_on`` exists and following the chain never comes back to
+    ``task_id`` (a cycle would make both tasks unassignable forever)."""
+    if await db.scalar(select(Task.task_id).where(Task.task_id == depends_on)) is None:
+        raise NotFound(f"no task {depends_on!r} to depend on")
+    seen: set[str] = set()
+    current: str | None = depends_on
+    # `seen` stops the walk on an older cycle, which is not this edit's doing.
+    while current is not None and current not in seen:
+        if current == task_id:
+            raise Invalid("a task cannot depend on itself, directly or through others")
+        seen.add(current)
+        current = await db.scalar(select(Task.depends_on).where(Task.task_id == current))
+
+
+async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Task:
+    """Queue a new task.
+
+    ``depends_on`` is checked for existence here and for completion at
+    assign time: a plan is written before its first step runs, so queueing
+    B before A is done is normal; starting B early is the error.
+    """
+    _check_actor(actor)
+    _check_tools_actor(actor, spec.permitted_tools)
+    tools = grants.normalise_tools(spec.permitted_tools)
+    await _check_project(db, spec.project_id)
+    if spec.depends_on is not None:
+        await _check_dependency(db, None, spec.depends_on)
+
+    now = utcnow()
+    task = Task(
+        task_id=new_id(),
+        title=spec.title,
+        brief=spec.brief,
+        project_id=spec.project_id,
+        machine=spec.machine,
+        status=TaskStatus.QUEUED,
+        priority=spec.priority,
+        depends_on=spec.depends_on,
+        acceptance=spec.acceptance,
+        attempts=0,
+        max_attempts=spec.max_attempts,
+        permitted_tools=tools,
+        created_at=now,
+        updated_at=now,
+        created_by_kind=actor.kind,
+        created_by_id=actor.id,
+    )
+    db.add(task)
+    await db.flush()
+    audit.record(db, actor, "task.create", target=task.task_id, payload=spec.model_dump())
+    await announce(db, task)
+    return task
+
+
+async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: TaskPatch) -> Task:
+    """Edit a task. Editing a held task changes the next attempt only: the
+    brief a session already received was a snapshot."""
+    _check_actor(actor)
+    sent = patch.model_fields_set
+    for name in sent & _REQUIRED:
+        if getattr(patch, name) is None:
+            raise Invalid(f"{name} cannot be cleared")
+    if "permitted_tools" in sent:
+        _check_tools_actor(actor, patch.permitted_tools)
+
+    task = await _lock_task(db, task_id)
+    changes: dict[str, Any] = {}
+    for name in sorted(sent):
+        value = getattr(patch, name)
+        if name == "permitted_tools":
+            value = grants.normalise_tools(value)
+        elif name == "project_id":
+            await _check_project(db, value)
+        elif name == "depends_on" and value is not None:
+            await _check_dependency(db, task_id, value)
+        if getattr(task, name) != value:
+            changes[name] = value
+    if not changes:
+        return task  # an empty or no-op PATCH changes nothing and audits nothing
+
+    for name, value in changes.items():
+        setattr(task, name, value)
+    task.updated_at = utcnow()
+    await db.flush()
+    audit.record(db, actor, "task.update", target=task_id, payload=changes)
+    await announce(db, task)
+    return task
+
+
+async def live_assignment(db: AsyncSession, task_id: str) -> Assignment | None:
+    return await db.scalar(
+        select(Assignment).where(Assignment.task_id == task_id, Assignment.released_at.is_(None))
+    )
+
+
+async def assign_task(
+    db: AsyncSession, actor: Principal, task_id: str, session_id: str, *, settings: Settings
+) -> Task:
+    """Lease a queued task to one session.
+
+    Checks, each a different way the assignment would be wrong: the task is
+    queued; the session exists, is not done and not stale; the machine and
+    project match; a dependency is done; attempts remain; the session holds
+    no other task. The claim itself is a conditional UPDATE (``WHERE status =
+    'queued'``) that must return one row, backed by two partial unique
+    indexes, so of two concurrent assigns exactly one wins.
+    """
+    _check_actor(actor)
+    task = await _lock_task(db, task_id)
+    if task.status is not TaskStatus.QUEUED:
+        raise Conflict(f"only a queued task can be assigned (this one is {task.status.value})")
+
+    session = await db.get(AgentSession, session_id, populate_existing=True)
+    if session is None:
+        raise NotFound(f"no session {session_id!r}")
+    now = utcnow()
+    if session.status is SessionStatus.DONE:
+        raise Conflict("that session has ended")
+    if is_stale(session.status, session.last_event_received_at, now, settings.stale_after):
+        raise Conflict("that session is stale (it has not reported recently)")
+    if task.machine is not None and task.machine != session.machine:
+        raise Conflict(
+            f"task is pinned to machine {task.machine!r}, session is on {session.machine!r}"
+        )
+    if task.project_id is not None and task.project_id != session.project_id:
+        raise Conflict("the session belongs to a different project than the task")
+    if task.depends_on is not None:
+        parent = await db.scalar(select(Task.status).where(Task.task_id == task.depends_on))
+        if parent is not TaskStatus.DONE:
+            shown = parent.value if parent is not None else "missing"
+            raise Conflict(f"depends on task {task.depends_on}, which is {shown}, not done")
+    if task.attempts >= task.max_attempts:
+        raise Conflict(
+            f"already attempted {task.attempts} times (max_attempts={task.max_attempts})"
+        )
+    held = await db.scalar(
+        select(Assignment.task_id).where(
+            Assignment.session_id == session_id, Assignment.released_at.is_(None)
+        )
+    )
+    if held is not None:
+        raise Conflict(f"that session already holds task {held}")
+
+    # A SAVEPOINT around every write: if the insert below loses a race on a
+    # unique index, the task's UPDATE is undone with it, even for a caller
+    # that catches the Conflict and commits something else.
+    try:
+        async with db.begin_nested():
+            claimed = await db.scalar(
+                update(Task)
+                .where(Task.task_id == task_id, Task.status == TaskStatus.QUEUED)
+                .values(status=TaskStatus.ASSIGNED, attempts=Task.attempts + 1, updated_at=now)
+                .returning(Task.task_id)
+            )
+            if claimed is None:
+                raise Conflict("the task was claimed by someone else")
+            assignment = Assignment(
+                assignment_id=new_id(),
+                task_id=task_id,
+                session_id=session_id,
+                machine=session.machine,
+                claimed_at=now,
+            )
+            db.add(assignment)
+            await db.flush()
+            await _on_assigned(db, actor, task, assignment, settings=settings, now=now)
+    except IntegrityError:
+        raise Conflict("the task or the session was assigned at the same moment") from None
+
+    await db.refresh(task)
+    audit.record(db, actor, "task.assign", target=task_id, payload={"session_id": session_id})
+    await announce(db, task)
+    return task
+
+
+async def _on_assigned(
+    db: AsyncSession,
+    actor: Principal,
+    task: Task,
+    assignment: Assignment,
+    *,
+    settings: Settings,
+    now: datetime,
+) -> None:
+    """What else an assignment creates (a brief to deliver, tool grants).
+    Filled in by the directive and grant steps."""
+
+
+async def end_attempt(
+    db: AsyncSession,
+    actor: Principal,
+    task: Task,
+    outcome: AssignmentOutcome,
+    *,
+    tell_session: bool,
+    settings: Settings,
+) -> Assignment | None:
+    """Release the task's live lease, if any, recording why. Idempotent.
+
+    Also ends everything that hangs off the lease: its tool grants, and any
+    brief not yet delivered. ``tell_session``: if the brief *was* delivered,
+    queue a ``withdraw_task`` so the session learns the work is no longer its
+    own (not when the session itself reported, or has ended).
+    """
+    now = utcnow()
+    # RETURNING an entity: SQLAlchemy builds the Assignment object from the
+    # row the UPDATE changed, in the same round trip.
+    released: Assignment | None = await db.scalar(
+        update(Assignment)
+        .where(Assignment.task_id == task.task_id, Assignment.released_at.is_(None))
+        .values(released_at=now, outcome=outcome.value)
+        .returning(Assignment)
+        .execution_options(populate_existing=True)
+    )
+    if released is None:
+        return None
+    await _on_released(db, actor, task, released, tell_session=tell_session, settings=settings)
+    return released
+
+
+async def _on_released(
+    db: AsyncSession,
+    actor: Principal,
+    task: Task,
+    assignment: Assignment,
+    *,
+    tell_session: bool,
+    settings: Settings,
+) -> None:
+    """Revoke grants and withdraw briefs. Filled in by the directive and grant steps."""
+
+
+async def release_task(
+    db: AsyncSession, actor: Principal, task_id: str, *, settings: Settings
+) -> Task:
+    """Take the work back from its session and put it back in the queue.
+
+    ``attempts`` is kept: the session did get a go, and refunding it would
+    let a task be released around its retry bound forever.
+    """
+    _check_actor(actor)
+    task = await _lock_task(db, task_id)
+    if task.status not in HELD_TASK_STATUSES:
+        raise Conflict(f"a {task.status.value} task is not held by any session")
+    await end_attempt(
+        db, actor, task, AssignmentOutcome.RELEASED, tell_session=True, settings=settings
+    )
+    task.status = TaskStatus.QUEUED
+    task.updated_at = utcnow()
+    await db.flush()
+    audit.record(db, actor, "task.release", target=task_id)
+    await announce(db, task)
+    return task
+
+
+def _check_result(result: str | None) -> None:
+    if result is not None and len(result) > MAX_RESULT:
+        raise Invalid(f"result is longer than {MAX_RESULT} characters")
+
+
+def _allowed(current: TaskStatus) -> str:
+    return ", ".join(sorted(s.value for s in TASK_TRANSITIONS[current])) or "nothing"
+
+
+async def _move(
+    db: AsyncSession,
+    actor: Principal,
+    task: Task,
+    target: TaskStatus,
+    result: str | None,
+    *,
+    tell_session: bool,
+    settings: Settings,
+) -> bool:
+    """Move ``task`` to ``target`` (already locked). False when it was
+    already there (idempotent: only the result is updated)."""
+    current = task.status
+    if target is current:
+        if result is not None:
+            task.result = result
+            task.updated_at = utcnow()
+        return False
+    if target not in TASK_TRANSITIONS[current]:
+        raise Conflict(
+            f"cannot move a {current.value} task to {target.value} (allowed: {_allowed(current)})"
+        )
+    if current in HELD_TASK_STATUSES and target not in HELD_TASK_STATUSES:
+        await end_attempt(
+            db,
+            actor,
+            task,
+            OUTCOME_FOR_STATUS[target],
+            tell_session=tell_session,
+            settings=settings,
+        )
+    task.status = target
+    if result is not None:
+        task.result = result
+    task.updated_at = utcnow()
+    return True
+
+
+async def set_task_status(
+    db: AsyncSession,
+    actor: Principal,
+    task_id: str,
+    status: TaskStatus,
+    result: str | None = None,
+    *,
+    settings: Settings,
+) -> Task:
+    """Move a task through its lifecycle (``domain/tasks.TASK_TRANSITIONS``).
+
+    An illegal move is a ``Conflict`` naming the allowed ones; re-asserting
+    the current status is idempotent. Leaving a held state ends the attempt,
+    with the new status as the assignment's outcome.
+    """
+    _check_actor(actor)
+    _check_result(result)
+    if status is TaskStatus.ASSIGNED:
+        raise Invalid("assign a task to a session with the assign action, not by status")
+    task = await _lock_task(db, task_id)
+    previous = task.status
+    moved = await _move(db, actor, task, status, result, tell_session=True, settings=settings)
+    await db.flush()
+    if moved or result is not None:
+        audit.record(
+            db,
+            actor,
+            "task.status",
+            target=task_id,
+            payload={"from": previous.value, "to": status.value, "result": result},
+        )
+        await announce(db, task)
+    return task
+
+
+async def report_result(
+    db: AsyncSession,
+    session: Principal,
+    outcome: ReportOutcome,
+    result: str,
+    *,
+    settings: Settings,
+) -> Task:
+    """A worker session reports on the task it holds (MCP ``task_report``).
+
+    There is no task id argument: the session acts on its own live lease
+    and nothing else, so it can enumerate nothing. A session that lost its
+    lease (released, swept) holds nothing and is refused. ``result`` is
+    truncated, not refused: losing a long report would be worse.
+    """
+    if session.kind != "session" or session.session_id is None:
+        raise Forbidden("only a session can report on its task")
+    target = REPORT_STATUS[outcome]
+    result = result[:MAX_RESULT]
+
+    held = await db.scalar(
+        select(Assignment.task_id).where(
+            Assignment.session_id == session.session_id, Assignment.released_at.is_(None)
+        )
+    )
+    if held is None:
+        raise NotFound("this session holds no task")
+    task = await _lock_task(db, held)
+    # Re-checked under the task's lock: the lease may have been released
+    # between the lookup above and the lock.
+    lease = await db.scalar(
+        select(Assignment)
+        .where(
+            Assignment.task_id == task.task_id,
+            Assignment.session_id == session.session_id,
+            Assignment.released_at.is_(None),
+        )
+        .execution_options(populate_existing=True)
+    )
+    if lease is None or task.status not in HELD_TASK_STATUSES:
+        raise Conflict("this session no longer holds that task")
+    if session.machine_name is not None and lease.machine != session.machine_name:
+        raise Forbidden("the lease belongs to another machine")
+
+    previous = task.status
+    await _move(db, session, task, target, result, tell_session=False, settings=settings)
+    await db.flush()
+    audit.record(
+        db,
+        session,
+        "task.report",
+        target=task.task_id,
+        payload={"from": previous.value, "outcome": outcome, "result": result},
+    )
+    await announce(db, task)
+    return task
+
+
+async def list_tasks(
+    db: AsyncSession,
+    *,
+    status: TaskStatus | None = None,
+    project_id: str | None = None,
+    machine: str | None = None,
+    session_id: str | None = None,
+    limit: int = 500,
+) -> tuple[Sequence[Task], dict[str, Assignment]]:
+    """The board, best work first: priority descending, then FIFO. Two
+    queries (tasks, then their live leases), however many tasks there are."""
+    query = select(Task)
+    if status is not None:
+        query = query.where(Task.status == status)
+    if project_id is not None:
+        query = query.where(Task.project_id == project_id)
+    if machine is not None:
+        query = query.where(Task.machine == machine)
+    if session_id is not None:
+        query = query.where(
+            Task.task_id.in_(
+                select(Assignment.task_id).where(
+                    Assignment.session_id == session_id, Assignment.released_at.is_(None)
+                )
+            )
+        )
+    tasks = (
+        await db.scalars(query.order_by(Task.priority.desc(), Task.created_at).limit(limit))
+    ).all()
+    ids = [task.task_id for task in tasks]
+    live = await db.scalars(
+        select(Assignment).where(Assignment.task_id.in_(ids), Assignment.released_at.is_(None))
+    )
+    return tasks, {a.task_id: a for a in live}
