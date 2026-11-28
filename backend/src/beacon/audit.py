@@ -38,15 +38,21 @@ def record(
     target: str | None = None,
     payload: Any = None,
     outcome: Outcome = "ok",
+    *,
+    payload_sha256: str | None = None,
 ) -> AuditEntry:
-    """Add one audit row to ``db``'s transaction (the caller commits)."""
+    """Add one audit row to ``db``'s transaction (the caller commits).
+
+    ``payload_sha256`` replaces the digest of ``payload`` when the thing
+    written is bytes rather than JSON (a KB page: its SHA-256 proves which
+    exact bytes were written)."""
     entry = AuditEntry(
         at=datetime.now(UTC),
         actor_kind=actor.kind,
         actor_id=actor.id,
         action=action,
         target=target,
-        payload_digest=digest(payload),
+        payload_digest=payload_sha256 or digest(payload),
         outcome=outcome,
     )
     db.add(entry)
