@@ -45,7 +45,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
         session: SessionSummary;
       };
       queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-        upsertSession(current ?? [], session, { inPlace: pointerOverTable.current }),
+        upsertSession(current ?? [], session, {
+          inPlace: pointerOverTable.current,
+        }),
       );
     });
     stream.onerror = () => {
@@ -81,6 +83,12 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
           </NavLink>
           <NavLink to="/machines" className={tabClass}>
             Machines
+          </NavLink>
+          <NavLink to="/projects" className={tabClass}>
+            Projects
+          </NavLink>
+          <NavLink to="/audit" className={tabClass}>
+            Audit
           </NavLink>
         </nav>
         <span className="spacer" />

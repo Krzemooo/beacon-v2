@@ -1,7 +1,14 @@
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
-import { FakeEventSource, json, renderWithProviders, routeFetch, session } from "../test/fakes";
+import {
+  FakeEventSource,
+  json,
+  project,
+  renderWithProviders,
+  routeFetch,
+  session,
+} from "../test/fakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -10,7 +17,9 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 test("lists sessions once the stream says hello", async () => {
-  routeFetch({ "GET /api/sessions": () => json(200, [session({ project: "mopla" })]) });
+  routeFetch({
+    "GET /api/sessions": () => json(200, [session({ project: "mopla" })]),
+  });
   renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
   expect(await screen.findByText("mopla")).toBeInTheDocument();
@@ -29,7 +38,12 @@ test("a streamed session update replaces its row", async () => {
     last_message: "Claude needs your permission to use Bash",
     last_event_received_at: "2026-11-21T12:01:00Z",
   });
-  act(() => FakeEventSource.latest().emit("session", { type: "session", session: waiting }));
+  act(() =>
+    FakeEventSource.latest().emit("session", {
+      type: "session",
+      session: waiting,
+    }),
+  );
 
   expect(await screen.findByText("waiting")).toBeInTheDocument();
   expect(screen.queryByText("working")).not.toBeInTheDocument();
@@ -52,7 +66,9 @@ test("ack silences an alerting session", async () => {
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/sessions/s1/ack",
     expect.objectContaining({
-      body: JSON.stringify({ seen_event_received_at: alerting.last_event_received_at }),
+      body: JSON.stringify({
+        seen_event_received_at: alerting.last_event_received_at,
+      }),
     }),
   );
   expect(within(row).queryByRole("button", { name: "Ack" })).not.toBeInTheDocument();
@@ -66,4 +82,15 @@ test("closes the stream when the board goes away", () => {
   const { unmount } = renderWithProviders("/sessions");
   unmount();
   expect(FakeEventSource.latest().closed).toBe(true);
+});
+
+test("a session in a project links to the project", async () => {
+  routeFetch({
+    "GET /api/sessions": () => json(200, [session({ project: "beacon", project_id: "p1" })]),
+    "GET /api/projects": () => json(200, [project({ slug: "demo" })]),
+  });
+  renderWithProviders("/sessions");
+  act(() => FakeEventSource.latest().emit("hello", {}));
+  const link = await screen.findByRole("link", { name: "beacon" });
+  expect(link).toHaveAttribute("href", "/projects/demo");
 });

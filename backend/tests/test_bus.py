@@ -15,6 +15,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from beacon import projects
+from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.hub import Hub, Message
@@ -224,3 +226,65 @@ def test_a_failing_rehydrator_is_logged_and_the_listener_keeps_working(
     finally:
         rehydrators.pop("boom_kind")
     assert any("cannot rehydrate a boom_kind" in r.getMessage() for r in caplog.records)
+
+
+def _assign(client: TestClient, remote: str) -> None:
+    client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
+    assert client.post("/api/projects/demo/repos", json={"remote_url": remote}).status_code == 200
+
+
+def test_assigning_and_unassigning_a_repo_announces_each_session(
+    client: TestClient, user_client: TestClient, settings: Settings
+) -> None:
+    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
+    post_event(user_client, session_id="s-b", git_remote="github.com/example/demo")
+
+    async def scenario(b: Bench) -> None:
+        await asyncio.to_thread(_assign, user_client, "github.com/example/demo")
+        frames = [await b.next(), await b.next()]
+        assert {f["session"]["session_id"] for f in frames} == {"s-a", "s-b"}
+        assert all(f["type"] == "session" and f["session"]["project_id"] for f in frames)
+
+        await asyncio.to_thread(
+            user_client.delete,
+            "/api/projects/demo/repos",
+            params={"remote": "github.com/example/demo"},
+        )
+        frames = [await b.next(), await b.next()]
+        assert all(f["session"]["project_id"] is None for f in frames)
+
+    run(settings, scenario)
+
+
+def test_a_big_reassignment_sends_one_resync(
+    user_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("beacon.projects.FRAME_LIMIT", 1)
+    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
+    post_event(user_client, session_id="s-b", git_remote="github.com/example/demo")
+
+    async def scenario(b: Bench) -> None:
+        await asyncio.to_thread(_assign, user_client, "github.com/example/demo")
+        assert await b.next() == {"type": "resync"}
+
+    run(settings, scenario)
+
+
+def test_a_rolled_back_assignment_announces_nothing(
+    user_client: TestClient, settings: Settings
+) -> None:
+    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
+    user_client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
+    actor = Principal(kind="human", id="tester")
+
+    async def scenario(b: Bench) -> None:
+        async with b.publisher() as db:
+            await projects.add_repo(db, actor, "demo", "github.com/example/demo")
+            await db.rollback()
+        async with b.publisher() as db:
+            await notify(db, "ping", {"n": "marker"})
+            await db.commit()
+        # The marker is the first frame: the rolled-back change sent none.
+        assert await b.next() == {"type": "ping", "n": "marker"}
+
+    run(settings, scenario)

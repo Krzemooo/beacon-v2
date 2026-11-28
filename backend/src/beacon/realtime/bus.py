@@ -81,6 +81,18 @@ async def notify(
     )
 
 
+async def notify_ref(db: AsyncSession, kind: str, ref: str, *, channel: str = CHANNEL) -> None:
+    """Announce that row ``ref`` of ``kind`` changed, without building it here.
+
+    Sends the same ``{"type": kind, "ref": id}`` message a too-big payload
+    falls back to, so the listener rebuilds it with the kind's rehydrator.
+    Useful for callers (like the project service) that know a row changed
+    but should not know how a panel renders it.
+    """
+    data = json.dumps({"type": kind, "ref": ref}, separators=(",", ":"))
+    await db.execute(text("SELECT pg_notify(:channel, :data)"), {"channel": channel, "data": data})
+
+
 def asyncpg_dsn(database_url: str) -> str:
     """``postgresql+asyncpg://…`` (SQLAlchemy's form) -> ``postgresql://…``
     (what asyncpg itself accepts)."""

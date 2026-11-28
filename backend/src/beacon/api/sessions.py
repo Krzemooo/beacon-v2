@@ -1,10 +1,13 @@
 """The board: list sessions, look at one, acknowledge its alert."""
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon import projects
 from beacon.api.deps import CurrentUser, Db, SettingsDep, utcnow
 from beacon.api.schemas import EventSummary, SessionDetail, SessionSummary
 from beacon.config import Settings
@@ -38,11 +41,17 @@ LIST_LIMIT = 500
 
 
 @router.get("", response_model=list[SessionSummary])
-async def list_sessions(db: Db, settings: SettingsDep) -> list[SessionSummary]:
-    """Newest activity first."""
-    rows = await db.scalars(
-        select(AgentSession).order_by(AgentSession.last_event_received_at.desc()).limit(LIST_LIMIT)
-    )
+async def list_sessions(
+    db: Db, settings: SettingsDep, project: Annotated[str | None, Query()] = None
+) -> list[SessionSummary]:
+    """Newest activity first; ``?project=<slug>`` keeps one project's sessions."""
+    query = select(AgentSession).order_by(AgentSession.last_event_received_at.desc())
+    if project is not None:
+        # Raises NotFound (a 404) for an unknown slug, so a typo is not
+        # mistaken for "a project with no sessions".
+        found = await projects.get_by_slug(db, project)
+        query = query.where(AgentSession.project_id == found.project_id)
+    rows = await db.scalars(query.limit(LIST_LIMIT))
     now = utcnow()
     return [SessionSummary.build(row, now, settings.stale_after) for row in rows]
 
