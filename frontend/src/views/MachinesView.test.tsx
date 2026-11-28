@@ -1,10 +1,13 @@
-import { render, screen, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import type { MachineSummary } from "../api/client";
-import { json, routeFetch } from "../test/fakes";
-import { MachinesView } from "./MachinesView";
+import { FakeEventSource, json, renderWithProviders, routeFetch } from "../test/fakes";
 
+beforeEach(() => {
+  FakeEventSource.instances = [];
+  vi.stubGlobal("EventSource", FakeEventSource);
+});
 afterEach(() => vi.unstubAllGlobals());
 
 function machine(overrides: Partial<MachineSummary> = {}): MachineSummary {
@@ -29,7 +32,7 @@ test("add machine shows the one-time install command", async () => {
         command: "curl -fsSL http://beacon/install.sh | sh -s -- be_abc",
       }),
   });
-  render(<MachinesView onLoggedOut={() => {}} />);
+  renderWithProviders("/machines");
   await userEvent.click(screen.getByRole("button", { name: "Add machine" }));
   expect(
     await screen.findByText("curl -fsSL http://beacon/install.sh | sh -s -- be_abc"),
@@ -46,7 +49,7 @@ test("revoking asks first, then revokes", async () => {
       return json(200, machine({ revoked_at: "2026-11-21T11:00:00Z" }));
     },
   });
-  render(<MachinesView onLoggedOut={() => {}} />);
+  renderWithProviders("/machines");
   const row = (await screen.findByText("studio")).closest("tr")!;
 
   await userEvent.click(within(row).getByRole("button", { name: "Revoke" }));

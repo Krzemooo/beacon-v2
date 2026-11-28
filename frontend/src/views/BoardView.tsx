@@ -1,97 +1,41 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError, type SessionSummary } from "../api/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useOutletContext } from "react-router";
+import { api, type SessionSummary } from "../api/client";
 import { StatusChip } from "../components/StatusChip";
+import type { PanelContext } from "../PanelLayout";
+import { sessionsKey, useSessions } from "../queries";
 import { ago, sortSessions, upsertSession } from "../sessions";
 
-type Connection = "connecting" | "live" | "reconnecting";
-
-// The stream only reports changes. Staleness changes with nothing happening
-// (a machine just goes quiet), so the list is also re-read on this interval.
-const REFRESH_MS = 30_000;
 const CLOCK_MS = 5_000;
 
-export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
-  const [sessions, setSessions] = useState<SessionSummary[]>([]);
-  const [connection, setConnection] = useState<Connection>("connecting");
-  const [error, setError] = useState<string | null>(null);
+export function BoardView() {
+  // The stream, the title and the cache updates live in PanelLayout; this
+  // page only shows what is in the ["sessions"] cache entry.
+  const { connection, pointerOverTable } = useOutletContext<PanelContext>();
+  const queryClient = useQueryClient();
+  const query = useSessions();
+  const sessions = query.data ?? [];
   const [now, setNow] = useState(() => Date.now());
-  // A ref, not state: the stream handler reads the current value without the
-  // effect having to re-subscribe whenever the pointer moves.
-  const pointerOverTable = useRef(false);
-
-  // useCallback keeps the same function object between renders, so the
-  // effects below that depend on it do not re-run on every render.
-  const handleError = useCallback(
-    (err: unknown) => {
-      if (err instanceof ApiError && err.status === 401) onLoggedOut();
-      else setError(err instanceof Error ? err.message : String(err));
-    },
-    [onLoggedOut],
-  );
-
-  const load = useCallback(() => {
-    api
-      .sessions()
-      .then((list) => {
-        setSessions(sortSessions(list));
-        setError(null);
-      })
-      .catch(handleError);
-  }, [handleError]);
 
   useEffect(() => {
-    const stream = new EventSource("/api/stream");
-    // The server says hello on every (re)connect. Anything published while
-    // we were disconnected was missed, so re-read the whole list.
-    stream.addEventListener("hello", () => {
-      setConnection("live");
-      load();
-    });
-    // The server lost its database LISTEN connection and got it back:
-    // the stream stayed open, but updates may have been missed in between.
-    stream.addEventListener("resync", () => load());
-    stream.addEventListener("session", (event) => {
-      const { session } = JSON.parse((event as MessageEvent<string>).data) as {
-        session: SessionSummary;
-      };
-      setSessions((current) =>
-        upsertSession(current, session, { inPlace: pointerOverTable.current }),
-      );
-    });
-    stream.onerror = () => {
-      // EventSource retries by itself. It cannot see the HTTP status, so ask
-      // whether the failure is an expired login rather than a network blip.
-      setConnection("reconnecting");
-      api
-        .me()
-        .then((state) => {
-          if (!state.authenticated) onLoggedOut();
-        })
-        .catch(() => undefined);
-    };
-    const refresh = window.setInterval(load, REFRESH_MS);
     const clock = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
-    // The cleanup function runs when the view goes away.
-    return () => {
-      stream.close();
-      window.clearInterval(refresh);
-      window.clearInterval(clock);
-    };
-  }, [load, onLoggedOut]);
+    return () => window.clearInterval(clock);
+  }, []);
+
+  // `seen` is the timestamp the row displayed: the server silences only
+  // events up to it, never one that arrived meanwhile.
+  const ack = useMutation({
+    mutationFn: ({ sessionId, seen }: { sessionId: string; seen: string }) =>
+      api.ack(sessionId, seen),
+    onSuccess: (updated: SessionSummary) =>
+      queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
+        upsertSession(current ?? [], updated, { inPlace: true }),
+      ),
+  });
 
   const alerting = sessions.filter((s) => s.alerting).length;
-  useEffect(() => {
-    document.title = alerting > 0 ? `(${alerting}) Beacon` : "Beacon";
-  }, [alerting]);
-
-  function acknowledge(sessionId: string, seen: string) {
-    api
-      .ack(sessionId, seen)
-      .then((updated) =>
-        setSessions((current) => upsertSession(current, updated, { inPlace: true })),
-      )
-      .catch(handleError);
-  }
+  const error = query.error ?? ack.error;
 
   return (
     <section>
@@ -101,7 +45,7 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
         <span className="spacer" />
         {alerting > 0 && <span className="needs-you">{alerting} need you</span>}
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error.message}</p>}
       {sessions.length === 0 ? (
         <p className="empty">No sessions yet. Connect a machine and start Claude Code.</p>
       ) : (
@@ -110,7 +54,10 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
           onMouseEnter={() => (pointerOverTable.current = true)}
           onMouseLeave={() => {
             pointerOverTable.current = false;
-            setSessions(sortSessions); // catch up on the order we held back
+            // catch up on the order we held back
+            queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
+              current && sortSessions(current),
+            );
           }}
         >
           <table>
@@ -146,7 +93,9 @@ export function BoardView({ onLoggedOut }: { onLoggedOut: () => void }) {
                   </td>
                   <td>
                     {s.alerting && (
-                      <button type="button" onClick={() => acknowledge(s.session_id, s.last_event_received_at)}>
+                      <button type="button" onClick={() =>
+                          ack.mutate({ sessionId: s.session_id, seen: s.last_event_received_at })
+                        }>
                         Ack
                       </button>
                     )}

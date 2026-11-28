@@ -1,0 +1,101 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, Outlet } from "react-router";
+import { api, type SessionSummary } from "./api/client";
+import { sessionsKey, useSessions } from "./queries";
+import { upsertSession } from "./sessions";
+
+export type Connection = "connecting" | "live" | "reconnecting";
+
+/** What the layout hands to the page below it (read with `useOutletContext`). */
+export type PanelContext = {
+  connection: Connection;
+  /** True while the pointer is over the board table: rows then update in place. */
+  pointerOverTable: { current: boolean };
+};
+
+/**
+ * Header plus the single live stream.
+ *
+ * The EventSource lives here, not in a page, so it stays open while you move
+ * between pages and the alert count and tab title keep following it.
+ */
+export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
+  const queryClient = useQueryClient();
+  const [connection, setConnection] = useState<Connection>("connecting");
+  // A ref, not state: the stream handler reads the current value without the
+  // effect having to re-subscribe whenever the pointer moves.
+  const pointerOverTable = useRef(false);
+
+  useEffect(() => {
+    const stream = new EventSource("/api/stream");
+    // The server says hello on every (re)connect. Anything published while
+    // we were disconnected was missed, so re-read everything on screen.
+    stream.addEventListener("hello", () => {
+      setConnection("live");
+      void queryClient.invalidateQueries();
+    });
+    // The server lost its database LISTEN connection and got it back:
+    // the stream stayed open, but updates may have been missed in between.
+    stream.addEventListener("resync", () => void queryClient.invalidateQueries());
+    // One session changed: write it straight into the cache, no refetch.
+    // Other kinds of frame are ignored, so the server can add new ones.
+    stream.addEventListener("session", (event) => {
+      const { session } = JSON.parse((event as MessageEvent<string>).data) as {
+        session: SessionSummary;
+      };
+      queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
+        upsertSession(current ?? [], session, { inPlace: pointerOverTable.current }),
+      );
+    });
+    stream.onerror = () => {
+      // EventSource retries by itself. It cannot see the HTTP status, so ask
+      // whether the failure is an expired login rather than a network blip.
+      setConnection("reconnecting");
+      api
+        .me()
+        .then((state) => {
+          if (!state.authenticated) onLoggedOut();
+        })
+        .catch(() => undefined);
+    };
+    return () => stream.close();
+  }, [queryClient, onLoggedOut]);
+
+  // Reading the same ["sessions"] query as the board: one cache entry, no
+  // second request. Here (not in the board) so the title works on every page.
+  const sessions = useSessions().data;
+  const alerting = sessions?.filter((s) => s.alerting).length ?? 0;
+  useEffect(() => {
+    document.title = alerting > 0 ? `(${alerting}) Beacon` : "Beacon";
+  }, [alerting]);
+
+  const context: PanelContext = { connection, pointerOverTable };
+  return (
+    <main>
+      <header className="bar">
+        <h1>Beacon</h1>
+        <nav>
+          <NavLink to="/sessions" className={tabClass}>
+            Sessions
+          </NavLink>
+          <NavLink to="/machines" className={tabClass}>
+            Machines
+          </NavLink>
+        </nav>
+        <span className="spacer" />
+        <button type="button" onClick={() => api.logout().finally(onLoggedOut)}>
+          Log out
+        </button>
+      </header>
+      <Outlet context={context} />
+    </main>
+  );
+}
+
+// NavLink sets aria-current="page" on the active link by itself.
+const tabClass = ({ isActive }: { isActive: boolean }) => (isActive ? "tab active" : "tab");
+
+export function NotFound() {
+  return <p className="empty">Page not found.</p>;
+}

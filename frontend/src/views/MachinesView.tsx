@@ -1,32 +1,24 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, type EnrollmentCreated, type MachineSummary } from "../api/client";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api } from "../api/client";
+import { machinesKey, useMachines } from "../queries";
 import { ago } from "../sessions";
 
-export function MachinesView({ onLoggedOut }: { onLoggedOut: () => void }) {
-  const [machines, setMachines] = useState<MachineSummary[]>([]);
-  const [enrollment, setEnrollment] = useState<EnrollmentCreated | null>(null);
+export function MachinesView() {
+  const queryClient = useQueryClient();
+  const query = useMachines();
+  const machines = query.data ?? [];
   const [confirming, setConfirming] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
-  const handleError = useCallback(
-    (err: unknown) => {
-      if (err instanceof ApiError && err.status === 401) onLoggedOut();
-      else setError(err instanceof Error ? err.message : String(err));
-    },
-    [onLoggedOut],
-  );
-
-  const load = useCallback(() => {
-    api.machines().then(setMachines).catch(handleError);
-  }, [handleError]);
-
-  useEffect(load, [load]);
-
-  function addMachine() {
-    setCopied(false);
-    api.enroll().then(setEnrollment).catch(handleError);
-  }
+  const enroll = useMutation({ mutationFn: api.enroll, onMutate: () => setCopied(false) });
+  const revokeMachine = useMutation({
+    mutationFn: api.revoke,
+    // The machine list changed on the server: mark it stale and re-read it.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: machinesKey }),
+  });
+  const enrollment = enroll.data;
+  const error = query.error ?? enroll.error ?? revokeMachine.error;
 
   function copy(text: string) {
     // The Clipboard API needs a secure context (HTTPS or localhost); on plain
@@ -39,19 +31,16 @@ export function MachinesView({ onLoggedOut }: { onLoggedOut: () => void }) {
 
   function revoke(machineId: string) {
     setConfirming(null);
-    api
-      .revoke(machineId)
-      .then(load)
-      .catch(handleError);
+    revokeMachine.mutate(machineId);
   }
 
   return (
     <section>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error.message}</p>}
       <div className="bar">
         <h2>Machines</h2>
         <span className="spacer" />
-        <button type="button" onClick={addMachine}>
+        <button type="button" onClick={() => enroll.mutate()}>
           Add machine
         </button>
       </div>

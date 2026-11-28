@@ -5,6 +5,7 @@ import { App } from "./App";
 import { FakeEventSource, json, routeFetch, session } from "./test/fakes";
 
 beforeEach(() => {
+  window.history.replaceState({}, "", "/"); // the browser router reads the real URL
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
@@ -51,14 +52,36 @@ test("shows an unreachable backend", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("HTTP 502");
 });
 
-test("the machines tab keeps the board's stream open", async () => {
+test("the machines page keeps the board's stream open", async () => {
   routeFetch({
     "GET /api/auth/me": () => json(200, { configured: true, authenticated: true }),
     "GET /api/sessions": () => json(200, []),
     "GET /api/machines": () => json(200, []),
   });
   render(<App />);
-  await userEvent.click(await screen.findByRole("button", { name: "Machines" }));
+  await userEvent.click(await screen.findByRole("link", { name: "Machines" }));
   expect(await screen.findByRole("button", { name: "Add machine" })).toBeInTheDocument();
+  expect(window.location.pathname).toBe("/machines");
+  expect(FakeEventSource.instances).toHaveLength(1);
   expect(FakeEventSource.latest().closed).toBe(false);
+});
+
+test("a deep link opens that page", async () => {
+  window.history.replaceState({}, "", "/machines");
+  routeFetch({
+    "GET /api/auth/me": () => json(200, { configured: true, authenticated: true }),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/machines": () => json(200, []),
+  });
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "Add machine" })).toBeInTheDocument();
+});
+
+test("a 401 from a query shows the login screen", async () => {
+  routeFetch({
+    "GET /api/auth/me": () => json(200, { configured: true, authenticated: true }),
+    "GET /api/sessions": () => json(401, { detail: "not logged in" }),
+  });
+  render(<App />);
+  expect(await screen.findByLabelText("Password")).toBeInTheDocument();
 });

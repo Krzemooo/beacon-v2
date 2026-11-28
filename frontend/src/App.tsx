@@ -1,16 +1,32 @@
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
-import { api } from "./api/client";
-import { BoardView } from "./views/BoardView";
+import { createBrowserRouter } from "react-router";
+import { RouterProvider } from "react-router/dom";
+import { api, ApiError } from "./api/client";
+import { panelRoutes } from "./routes";
 import { LoginView } from "./views/LoginView";
-import { MachinesView } from "./views/MachinesView";
 import "./styles.css";
 
 type Screen = "loading" | "unconfigured" | "login" | "panel" | { error: string };
-type Tab = "sessions" | "machines";
 
 export function App() {
   const [screen, setScreen] = useState<Screen>("loading");
-  const [tab, setTab] = useState<Tab>("sessions");
+
+  // One client for the whole app. A 401 from any query or mutation means the
+  // login expired, so every request ends up at the same place: the login screen.
+  const [queryClient] = useState(() => {
+    const onError = (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) setScreen("login");
+    };
+    return new QueryClient({
+      queryCache: new QueryCache({ onError }),
+      mutationCache: new MutationCache({ onError }),
+      defaultOptions: {
+        // Retrying a 4xx never helps; network blips and 5xx get two more tries.
+        queries: { retry: (count, err) => !(err instanceof ApiError) && count < 2 },
+      },
+    });
+  });
 
   const check = useCallback(() => {
     api
@@ -24,6 +40,10 @@ export function App() {
 
   useEffect(check, [check]);
   const loggedOut = useCallback(() => setScreen("login"), []);
+  // Nothing cached under the old login may show after the next one.
+  useEffect(() => {
+    if (screen === "login") queryClient.clear();
+  }, [screen, queryClient]);
 
   if (screen === "loading") return <p className="center">Loading…</p>;
   if (screen === "login") return <LoginView onLoggedIn={check} />;
@@ -45,34 +65,15 @@ export function App() {
       </p>
     );
 
+  return <Panel queryClient={queryClient} onLoggedOut={loggedOut} />;
+}
+
+function Panel({ queryClient, onLoggedOut }: { queryClient: QueryClient; onLoggedOut: () => void }) {
+  // Created once per login; the routes are shared with the tests.
+  const [router] = useState(() => createBrowserRouter(panelRoutes(onLoggedOut)));
   return (
-    <main>
-      <header className="bar">
-        <h1>Beacon</h1>
-        <nav>
-          {(["sessions", "machines"] as const).map((name) => (
-            <button
-              key={name}
-              type="button"
-              className={tab === name ? "tab active" : "tab"}
-              aria-current={tab === name ? "page" : undefined}
-              onClick={() => setTab(name)}
-            >
-              {name === "sessions" ? "Sessions" : "Machines"}
-            </button>
-          ))}
-        </nav>
-        <span className="spacer" />
-        <button type="button" onClick={() => api.logout().finally(loggedOut)}>
-          Log out
-        </button>
-      </header>
-      {/* The board stays mounted (only hidden) on the Machines tab, so its live
-          stream, alert count and tab title keep working there too. */}
-      <div hidden={tab !== "sessions"}>
-        <BoardView onLoggedOut={loggedOut} />
-      </div>
-      {tab === "machines" && <MachinesView onLoggedOut={loggedOut} />}
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   );
 }
