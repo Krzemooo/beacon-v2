@@ -9,6 +9,7 @@ import contextlib
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -32,11 +33,26 @@ from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
 from beacon.hub import Hub
+from beacon.ledger import partitions as ledger_partitions
 from beacon.limits import BodyLimitMiddleware
 from beacon.mcp.auth import McpAuth
 from beacon.mcp.server import McpFacade
 from beacon.realtime.bus import Listener
 from beacon.spa import SpaStaticFiles
+
+log = logging.getLogger(__name__)
+
+
+async def _reconcile_ledger(app: FastAPI) -> None:
+    """Ledger partitions for projects that predate the ledger, and the next
+    days' ephemeral partitions. Best effort: the worker's daily job does the
+    same, so a failure here is logged, not fatal."""
+    try:
+        async with app.state.session_factory() as db:
+            await ledger_partitions.reconcile(db, datetime.now(UTC).date())
+            await db.commit()
+    except Exception:
+        log.exception("ledger partition reconcile failed at startup")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -57,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.session_factory = create_session_factory(app.state.engine)
         app.state.hub = Hub()
         app.state.login_throttle = LoginThrottle()
+        await _reconcile_ledger(app)
         # Receives every NOTIFY on beacon_events (from this process or the
         # worker) and hands it to the hub, which feeds the SSE connections.
         app.state.listener = Listener(

@@ -16,6 +16,7 @@ MODULES: tuple[str, ...] = (
     "beacon.board.mcp_tools",
     "beacon.board.sweep",
     "beacon.hookout.contributors.project_notice",
+    "beacon.ledger.partitions",
     "beacon.mcp.tools.core",
     "beacon.worker.builtin",
 )
