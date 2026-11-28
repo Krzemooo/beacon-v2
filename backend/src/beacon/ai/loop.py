@@ -156,6 +156,10 @@ async def build_messages(db: AsyncSession, state: TurnState) -> list[dict[str, A
     rows = list(await store.messages(db, state.conversation_id))
     if conversation.summary and conversation.summary_upto_seq:
         rows = [r for r in rows if r.seq > conversation.summary_upto_seq]
+    # Session text read in an earlier turn is still in the model's context,
+    # and can still steer it: such a turn counts as having read it.
+    if conversation.summary or any(r.untrusted for r in rows):
+        state.read_untrusted = True
     system = prompts.ORCHESTRATOR
     if conversation.summary:
         system += f"\n\n{prompts.SUMMARY_NOTE}\n{fence.fence(conversation.summary, 'summary')}"

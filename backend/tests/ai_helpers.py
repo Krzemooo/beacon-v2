@@ -1,6 +1,7 @@
 """Shared helpers for the AI chat tests: events with session text, and
 running a read tool against the test database."""
 
+import asyncio
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -8,8 +9,14 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# The write actions plug into the loop when this is imported (as plugins.load does).
+import beacon.ai.executor  # noqa: F401
+from beacon.ai import store
+from beacon.ai.client import AiClient
+from beacon.ai.loop import TurnEvent, TurnState, run_turn
 from beacon.ai.tools import read
 from beacon.config import Settings
+from beacon.db import create_engine, create_session_factory
 from beacon.domain.status import SessionStatus
 from beacon.models import AgentSession, Event
 from tests.board_helpers import add_session, run_db
@@ -84,3 +91,48 @@ def execute(settings: Settings, sql: str, **params: Any) -> None:
         await db.execute(text(sql), params)
 
     run_db(settings, go)
+
+
+def new_conversation(settings: Settings) -> str:
+    async def go(db: Any) -> str:
+        return (await store.create_conversation(db, "t")).conversation_id
+
+    return run_db(settings, go)
+
+
+def turn(
+    settings: Settings,
+    cid: str,
+    message: str | None = "hello",
+    *,
+    cancel_on: str | None = None,
+) -> list[TurnEvent]:
+    """Run one turn to the end; ``cancel_on``: set the cancel flag when the
+    first event of that kind arrives (a closed tab)."""
+
+    async def go() -> list[TurnEvent]:
+        engine = create_engine(settings.database_url)
+        ai = AiClient(settings)
+        state = TurnState(
+            conversation_id=cid,
+            model=settings.ai_model or "",
+            settings=settings,
+            session_factory=create_session_factory(engine),
+            ai=ai,
+        )
+        events: list[TurnEvent] = []
+        try:
+            async for event in run_turn(state, message):
+                events.append(event)
+                if cancel_on == event.kind:
+                    state.cancel.set()
+        finally:
+            await ai.close()
+            await engine.dispose()
+        return events
+
+    return asyncio.run(go())
+
+
+def kinds(events: list[TurnEvent]) -> list[str]:
+    return [e.kind for e in events]

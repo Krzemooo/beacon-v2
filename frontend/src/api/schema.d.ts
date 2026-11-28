@@ -818,6 +818,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Proposals
+         * @description Newest first; ``?status=pending`` for what waits for a click.
+         */
+        get: operations["list_proposals_api_proposals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{proposal_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve
+         * @description Run it now, as the operator. 409 unless it is pending.
+         */
+        post: operations["approve_api_proposals__proposal_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{proposal_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject
+         * @description Refuse it; the model is told. 409 unless it is pending.
+         */
+        post: operations["reject_api_proposals__proposal_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/repos/unassigned": {
         parameters: {
             query?: never;
@@ -890,6 +950,43 @@ export interface paths {
          *     user saw. Idempotent.
          */
         post: operations["acknowledge_api_sessions__session_id__ack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/action-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Policies */
+        get: operations["list_policies_api_settings_action_policies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/action-policies/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Policy
+         * @description 422 for ``auto`` on a hard-floor action (ADR-037).
+         */
+        put: operations["set_policy_api_settings_action_policies__action__put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1077,6 +1174,31 @@ export interface components {
              * Format: date-time
              */
             seen_event_received_at: string;
+        };
+        /**
+         * ActionName
+         * @description Every write the chat model can ask for. There is no other: no shell,
+         *     no free-form command, behind any flag. A new action is a code change
+         *     plus a migration (the CHECK constraint lists them).
+         * @enum {string}
+         */
+        ActionName: "create_task" | "assign_task" | "answer_permission" | "send_to_session" | "start_session" | "stop_session" | "ack_session";
+        /** ActionPolicyOut */
+        ActionPolicyOut: {
+            action: components["schemas"]["ActionName"];
+            /** Allowed */
+            allowed: components["schemas"]["Policy"][];
+            /** Description */
+            description: string;
+            /** Hard Floor */
+            hard_floor: boolean;
+            /** Is Default */
+            is_default: boolean;
+            policy: components["schemas"]["Policy"];
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string | null;
         };
         /** AdrPreview */
         AdrPreview: {
@@ -1781,6 +1903,15 @@ export interface components {
             /** Template Path */
             template_path: string | null;
         };
+        /**
+         * Policy
+         * @enum {string}
+         */
+        Policy: "auto" | "confirm" | "deny";
+        /** PolicyIn */
+        PolicyIn: {
+            policy: components["schemas"]["Policy"];
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /** Kb Path */
@@ -1889,6 +2020,11 @@ export interface components {
             /** Tool Call Id */
             tool_call_id: string | null;
         };
+        /**
+         * ProposalStatus
+         * @enum {string}
+         */
+        ProposalStatus: "pending" | "approved" | "rejected" | "denied" | "executed" | "failed" | "expired";
         /**
          * ProvenanceOut
          * @description Stamped by Beacon from the credential, never by the client.
@@ -3951,6 +4087,100 @@ export interface operations {
             };
         };
     };
+    list_proposals_api_proposals_get: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ProposalStatus"] | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_api_proposals__proposal_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_proposals__proposal_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     unassigned_repos_api_repos_unassigned_get: {
         parameters: {
             query?: never;
@@ -4055,6 +4285,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_policies_api_settings_action_policies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionPolicyOut"][];
+                };
+            };
+        };
+    };
+    set_policy_api_settings_action_policies__action__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action: components["schemas"]["ActionName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionPolicyOut"];
                 };
             };
             /** @description Validation Error */

@@ -9,61 +9,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from beacon.ai import loop
-from beacon.ai.client import AiClient
-from beacon.ai.loop import TurnEvent, TurnState, run_turn
+from beacon.ai.loop import TurnEvent
 from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings
-from beacon.db import create_engine, create_session_factory
-from tests.ai_helpers import execute, injected_session
-from tests.board_helpers import add_session, fetch, run_db
+from beacon.db import create_engine
+from tests.ai_helpers import execute, injected_session, kinds, new_conversation, turn
+from tests.board_helpers import add_session, fetch
 from tests.fakes.openai_server import FakeOpenAI, Reply, ToolCall
-
-
-def new_conversation(settings: Settings) -> str:
-    from beacon.ai import store
-
-    async def go(db: Any) -> str:
-        return (await store.create_conversation(db, "t")).conversation_id
-
-    return run_db(settings, go)
-
-
-def turn(
-    settings: Settings,
-    cid: str,
-    message: str | None = "hello",
-    *,
-    cancel_on: str | None = None,
-) -> list[TurnEvent]:
-    """Run one turn to the end; ``cancel_on``: set the cancel flag when the
-    first event of that kind arrives (a closed tab)."""
-
-    async def go() -> list[TurnEvent]:
-        engine = create_engine(settings.database_url)
-        ai = AiClient(settings)
-        state = TurnState(
-            conversation_id=cid,
-            model=settings.ai_model or "",
-            settings=settings,
-            session_factory=create_session_factory(engine),
-            ai=ai,
-        )
-        events: list[TurnEvent] = []
-        try:
-            async for event in run_turn(state, message):
-                events.append(event)
-                if cancel_on == event.kind:
-                    state.cancel.set()
-        finally:
-            await ai.close()
-            await engine.dispose()
-        return events
-
-    return asyncio.run(go())
-
-
-def kinds(events: list[TurnEvent]) -> list[str]:
-    return [e.kind for e in events]
 
 
 def stored(settings: Settings, cid: str) -> list[Any]:

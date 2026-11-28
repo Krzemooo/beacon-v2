@@ -1,0 +1,376 @@
+"""Proposals: how a write the model asks for becomes (or does not become) a
+change (ADR-034, ADR-037).
+
+The model never acts directly. A write tool call becomes a ``proposals`` row,
+audited, under the action's policy:
+
+* ``deny``: the row is ``denied`` at once and the model is told why;
+* ``confirm``: it waits (``pending``) for the operator's Approve or Reject;
+* ``auto``: it runs at once, in the turn, with ``policy`` as the actor.
+
+**A turn that read session text never auto-runs anything** (PLAN-008 open
+question 1, the plan's recommendation): if the model's context held fenced
+data, an ``auto`` proposal is made ``confirm``. Injected text can at worst
+propose something from the closed list, visible on a card before it runs.
+
+Deciding is a *claim*: ``UPDATE proposals SET status = 'approved' WHERE
+proposal_id = ... AND status = 'pending' RETURNING ...``. Postgres runs two
+such updates of one row one after the other, and the second no longer sees
+``pending``, so of two clicks (two tabs, a retry) exactly one executes; the
+other gets 409.
+
+Executing calls the action's handler from a registry
+(``dict[ActionName, Handler]``) inside a SAVEPOINT, so a refused action
+rolls back its own writes but the proposal's ``failed`` row and audit still
+commit. A refusal's message is kept verbatim: it is what the operator and
+the model need to read.
+"""
+
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from beacon import audit
+from beacon.ai import actions, fence, loop, store
+from beacon.ai.actions import Payload
+from beacon.ai.policy import effective_policy
+from beacon.ai.schemas import ProposalOut
+from beacon.ai.tools import read
+from beacon.auth.principals import ORCHESTRATOR, SYSTEM, Principal
+from beacon.config import Settings
+from beacon.domain.actions import ActionName, Policy, ProposalStatus
+from beacon.errors import Conflict, DomainError, NotFound
+from beacon.models import Proposal
+from beacon.realtime.bus import notify
+
+log = logging.getLogger(__name__)
+
+# Actions run under `auto` are done by the policy itself (PLAN-004 §2.3).
+POLICY = Principal(kind="policy", id="policy")
+
+
+class ActionFailed(Exception):
+    """The action could not be done; the message is shown verbatim."""
+
+
+@dataclass
+class ActionContext:
+    db: AsyncSession
+    # The approving human, or POLICY for an `auto` run.
+    actor: Principal
+    settings: Settings
+    proposal: Proposal
+
+
+# A handler gets the context and the validated payload and returns a small
+# JSON-able result. It raises DomainError / ActionFailed to refuse.
+Handler = Callable[[ActionContext, Any], Awaitable[dict[str, Any]]]
+HANDLERS: dict[ActionName, Handler] = {}
+# Actions whose results can carry session text (from the machine agent):
+# their result is fenced before the model reads it.
+UNTRUSTED_RESULTS = frozenset(
+    {ActionName.SEND_TO_SESSION, ActionName.START_SESSION, ActionName.STOP_SESSION}
+)
+
+
+def handles(action: ActionName) -> Callable[[Handler], Handler]:
+    """Register the handler of ``action`` (dependency injection through a
+    dict: the executor knows the registry, not the Board or the agent)."""
+
+    def decorator(fn: Handler) -> Handler:
+        HANDLERS[action] = fn
+        return fn
+
+    return decorator
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def ttl(action: ActionName, settings: Settings) -> timedelta:
+    # answer_permission is only useful while the request is fresh (v1: a
+    # short TTL); everything else waits a day by default (open question 3).
+    if action is ActionName.ANSWER_PERMISSION:
+        return timedelta(seconds=settings.permission_answer_ttl_seconds)
+    return timedelta(seconds=settings.ai_proposal_ttl_seconds)
+
+
+async def announce(db: AsyncSession, row: Proposal) -> None:
+    """The global stream's ``proposal`` kind: ids and status only."""
+    await notify(
+        db,
+        "proposal",
+        {
+            "proposal_id": row.proposal_id,
+            "conversation_id": row.conversation_id,
+            "status": row.status,
+        },
+    )
+    await store.announce(db, row.conversation_id)
+
+
+def _audit_payload(row: Proposal) -> dict[str, Any]:
+    return {"action": row.action, "payload": row.payload}
+
+
+async def propose(
+    db: AsyncSession,
+    *,
+    conversation_id: str,
+    message_id: str | None,
+    tool_call_id: str | None,
+    payload: Payload,
+    read_untrusted: bool,
+    settings: Settings,
+) -> Proposal:
+    """Store a proposal under its policy (the caller commits)."""
+    action = ActionName(payload.model_dump()["action"])
+    policy = await effective_policy(db, action)
+    if read_untrusted and policy is Policy.AUTO:
+        policy = Policy.CONFIRM
+    now = utcnow()
+    data = actions.stored(payload)
+    row = Proposal(
+        proposal_id=store.new_id(),
+        conversation_id=conversation_id,
+        message_id=message_id,
+        tool_call_id=tool_call_id,
+        action=action.value,
+        payload=data,
+        payload_digest=audit.digest(data) or "",
+        policy=policy.value,
+        status=ProposalStatus.PENDING.value,
+        read_untrusted=read_untrusted,
+        expires_at=now + ttl(action, settings),
+        created_at=now,
+    )
+    if policy is Policy.DENY:
+        row.status = ProposalStatus.DENIED.value
+        row.decided_by_kind = POLICY.kind
+        row.decided_at = now
+    db.add(row)
+    await db.flush()
+    audit.record(db, ORCHESTRATOR, "proposal.created", target=row.proposal_id, payload=data)
+    if policy is Policy.DENY:
+        audit.record(
+            db,
+            POLICY,
+            "proposal.denied",
+            target=row.proposal_id,
+            payload=_audit_payload(row),
+            outcome="denied",
+        )
+    await announce(db, row)
+    return row
+
+
+async def claim(
+    db: AsyncSession, proposal_id: str, to: ProposalStatus, actor: Principal
+) -> Proposal:
+    """Move a pending proposal to ``to`` (approved or rejected), or raise:
+    NotFound, or Conflict when it is no longer pending (someone else
+    decided, it ran, it expired). The caller commits."""
+    now = utcnow()
+    claimed = await db.scalar(
+        update(Proposal)
+        .where(
+            Proposal.proposal_id == proposal_id,
+            Proposal.status == ProposalStatus.PENDING.value,
+            Proposal.expires_at > now,
+        )
+        .values(status=to.value, decided_by_kind=actor.kind, decided_at=now)
+        .returning(Proposal)
+        .execution_options(populate_existing=True)
+    )
+    if claimed is not None:
+        verb = "approved" if to is ProposalStatus.APPROVED else "rejected"
+        audit.record(
+            db, actor, f"proposal.{verb}", target=proposal_id, payload=_audit_payload(claimed)
+        )
+        await announce(db, claimed)
+        return claimed
+    row = await db.get(Proposal, proposal_id, populate_existing=True)
+    if row is None:
+        raise NotFound(f"no proposal {proposal_id!r}")
+    if row.status == ProposalStatus.PENDING.value:
+        # Past its time, not swept yet (the worker's proposal_expiry job).
+        raise Conflict("this proposal has expired")
+    raise Conflict(f"this proposal is {row.status}, not pending")
+
+
+async def expire(db: AsyncSession, row: Proposal) -> None:
+    row.status = ProposalStatus.EXPIRED.value
+    row.decided_at = utcnow()
+    row.decided_by_kind = SYSTEM.kind
+    await db.flush()
+    audit.record(
+        db, SYSTEM, "proposal.expired", target=row.proposal_id, payload=_audit_payload(row)
+    )
+    await announce(db, row)
+
+
+async def execute(
+    db: AsyncSession, row: Proposal, actor: Principal, settings: Settings
+) -> Proposal:
+    """Run an approved proposal through its handler (the caller commits).
+
+    Re-validates the stored payload: the world may have changed since it was
+    proposed, and the services the handlers call check it again too.
+    """
+    action = ActionName(row.action)
+    handler = HANDLERS.get(action)
+    try:
+        payload = actions.parse(action, row.payload)
+        if handler is None:
+            raise ActionFailed(f"Beacon has no executor for {action.value} yet")
+        ctx = ActionContext(db=db, actor=actor, settings=settings, proposal=row)
+        # A SAVEPOINT: a refusal rolls back the handler's writes only.
+        async with db.begin_nested():
+            result = await handler(ctx, payload)
+    except (DomainError, ActionFailed, ValidationError, ValueError) as exc:
+        message = exc.message if isinstance(exc, DomainError) else str(exc)
+        row.status = ProposalStatus.FAILED.value
+        row.error = message[:2000]
+        row.executed_at = utcnow()
+        await db.flush()
+        audit.record(
+            db,
+            actor,
+            "proposal.failed",
+            target=row.proposal_id,
+            payload=_audit_payload(row),
+            outcome="error",
+        )
+    else:
+        row.status = ProposalStatus.EXECUTED.value
+        row.result = result
+        row.executed_at = utcnow()
+        await db.flush()
+        audit.record(
+            db, actor, "proposal.executed", target=row.proposal_id, payload=_audit_payload(row)
+        )
+    await announce(db, row)
+    return row
+
+
+def outcome_text(row: Proposal) -> str:
+    """What the model is told about a proposal, as compact JSON. A result
+    that can carry session text is fenced."""
+    data: dict[str, Any] = {"proposal_id": row.proposal_id, "action": row.action}
+    if row.status == ProposalStatus.PENDING.value:
+        data["status"] = "pending_confirmation"
+        data["note"] = "Waiting for the operator's Approve/Reject; it has not run."
+    elif row.status == ProposalStatus.DENIED.value:
+        data["status"] = "denied"
+        data["reason"] = "policy"
+        data["note"] = "The operator's policy forbids this action. Do not retry or work around it."
+    else:
+        data["status"] = row.status
+        if row.error:
+            data["error"] = row.error
+        if row.result is not None:
+            if ActionName(row.action) in UNTRUSTED_RESULTS:
+                data["result"] = fence.fence(row.result, "action-result")
+            else:
+                data["result"] = row.result
+    return fence.to_json(data)
+
+
+async def decide(
+    session_factory: async_sessionmaker[AsyncSession],
+    proposal_id: str,
+    *,
+    approve: bool,
+    actor: Principal,
+    settings: Settings,
+) -> Proposal:
+    """The operator's Approve or Reject, then the outcome as a notice in the
+    conversation (``action_result``). Two transactions: the claim commits
+    first, so a slow or failing action can never leave a proposal pending."""
+    to = ProposalStatus.APPROVED if approve else ProposalStatus.REJECTED
+    async with session_factory() as db:
+        row = await claim(db, proposal_id, to, actor)
+        await db.commit()
+    async with session_factory() as db:
+        row = await db.get_one(Proposal, proposal_id, populate_existing=True)
+        if approve:
+            row = await execute(db, row, actor, settings)
+            verb = (
+                "approved and executed" if row.status == "executed" else "approved, but it failed"
+            )
+        else:
+            verb = "rejected; do not retry it unless the operator asks"
+        notice = f"[Beacon] The operator {verb} proposal {row.proposal_id} ({row.action}). "
+        await store.append_message(
+            db,
+            row.conversation_id,
+            "action_result",
+            notice + outcome_text(row),
+            untrusted=ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None,
+        )
+        await db.commit()
+    return row
+
+
+# --- the loop's side: write tools ------------------------------------------------------
+
+
+def action_schemas(settings: Settings) -> list[dict[str, Any]]:
+    return [actions.tool_schema(action) for action in ActionName]
+
+
+async def dispatch_action(
+    state: loop.TurnState, call_id: str, name: str, arguments: str
+) -> loop.ActionResult | None:
+    """A write tool call from the model: validate, propose, maybe run."""
+    try:
+        action = ActionName(name)
+    except ValueError:
+        return None
+    if state.proposals >= loop.MAX_PROPOSALS:
+        return read.refused(
+            f"at most {loop.MAX_PROPOSALS} proposals per turn; let the operator decide first"
+        ), []
+    try:
+        payload = actions.parse(action, arguments)
+    except (ValidationError, ValueError) as exc:
+        detail = read.problems(exc) if isinstance(exc, ValidationError) else str(exc)
+        return read.refused(f"invalid arguments for {name}: {detail}"), []
+    state.proposals += 1
+    async with state.session_factory() as db:
+        row = await propose(
+            db,
+            conversation_id=state.conversation_id,
+            message_id=state.message_id,
+            tool_call_id=call_id,
+            payload=payload,
+            read_untrusted=state.read_untrusted,
+            settings=state.settings,
+        )
+        await db.commit()
+    if row.policy == Policy.AUTO.value:
+        async with state.session_factory() as db:
+            row = await claim(db, row.proposal_id, ProposalStatus.APPROVED, POLICY)
+            row = await execute(db, row, POLICY, state.settings)
+            await db.commit()
+    output = read.ToolOutput(
+        content=outcome_text(row),
+        ok=row.status not in (ProposalStatus.FAILED.value, ProposalStatus.DENIED.value),
+        untrusted=ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None,
+        preview=f"{row.action}: {row.status}",
+    )
+    card = ProposalOut.build(row).model_dump(mode="json")
+    return output, [loop.TurnEvent("proposal", card)]
+
+
+# Plug the write tools into the loop. Done at import; beacon/plugins.py
+# imports this module in every process.
+loop.action_dispatch = dispatch_action
+loop.action_schemas = action_schemas

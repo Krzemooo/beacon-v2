@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.config import Settings
 from beacon.errors import NotFound
 from beacon.models import ChatMessage, Conversation, Proposal
 from beacon.realtime.bus import notify
@@ -55,6 +56,15 @@ async def create_conversation(
     await db.flush()
     await announce(db, conversation.conversation_id)
     return conversation
+
+
+def model_for(conversation: Conversation, settings: Settings) -> str:
+    """The conversation's model if it is still offered, else the default."""
+    if conversation.model is not None and conversation.model in settings.ai_model_list:
+        return conversation.model
+    if settings.ai_model is None:
+        raise ValueError("AI is not configured")
+    return settings.ai_model
 
 
 async def append_message(

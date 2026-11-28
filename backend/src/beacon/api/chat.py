@@ -16,11 +16,12 @@ from sqlalchemy import select
 
 from beacon.ai import store
 from beacon.ai.runner import ChatRunner, TurnHandle
+from beacon.ai.schemas import ProposalOut
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.stream import sse_frame
 from beacon.config import Settings
 from beacon.errors import Conflict, Unprocessable
-from beacon.models import ChatMessage, Conversation, Proposal
+from beacon.models import ChatMessage, Conversation
 
 router = APIRouter(prefix="/chat", tags=["chat"], dependencies=[CurrentUser])
 
@@ -80,48 +81,6 @@ class MessageOut(BaseModel):
             completion_tokens=row.completion_tokens,
             untrusted=row.untrusted,
             state=row.state,
-            created_at=row.created_at,
-        )
-
-
-class ProposalOut(BaseModel):
-    proposal_id: str
-    conversation_id: str
-    message_id: str | None
-    tool_call_id: str | None
-    action: str
-    payload: dict[str, Any]
-    policy: str
-    status: str
-    # The turn that made it had read session text: it waits for a click
-    # whatever the action's policy says.
-    read_untrusted: bool
-    decided_by_kind: str | None
-    decided_at: datetime | None
-    executed_at: datetime | None
-    expires_at: datetime
-    result: dict[str, Any] | None
-    error: str | None
-    created_at: datetime
-
-    @classmethod
-    def build(cls, row: Proposal) -> "ProposalOut":
-        return cls(
-            proposal_id=row.proposal_id,
-            conversation_id=row.conversation_id,
-            message_id=row.message_id,
-            tool_call_id=row.tool_call_id,
-            action=row.action,
-            payload=row.payload,
-            policy=row.policy,
-            status=row.status,
-            read_untrusted=row.read_untrusted,
-            decided_by_kind=row.decided_by_kind,
-            decided_at=row.decided_at,
-            executed_at=row.executed_at,
-            expires_at=row.expires_at,
-            result=row.result,
-            error=row.error,
             created_at=row.created_at,
         )
 
@@ -211,14 +170,6 @@ class MessageIn(BaseModel):
     content: Annotated[str, Field(min_length=1, max_length=MAX_MESSAGE)]
 
 
-def model_for(conversation: Conversation, settings: Settings) -> str:
-    """The conversation's model if it is still offered, else the default."""
-    if conversation.model in settings.ai_model_list:
-        return conversation.model
-    assert settings.ai_model is not None  # checked by the caller (ai_enabled)
-    return settings.ai_model
-
-
 async def _frames(handle: TurnHandle) -> AsyncIterator[str]:
     """The response body: the turn's events as SSE frames, until it ends.
 
@@ -269,7 +220,7 @@ async def post_message(
             media_type="text/event-stream",
             headers=SSE_HEADERS,
         )
-    model = model_for(conversation, settings)
+    model = store.model_for(conversation, settings)
     # End the read: the turn uses sessions of its own. (A rollback expires
     # the loaded rows, so everything needed from them is read before.)
     await db.rollback()

@@ -15,6 +15,84 @@
         "title": "AckRequest",
         "type": "object"
       },
+      "ActionName": {
+        "description": "Every write the chat model can ask for. There is no other: no shell,\nno free-form command, behind any flag. A new action is a code change\nplus a migration (the CHECK constraint lists them).",
+        "enum": [
+          "create_task",
+          "assign_task",
+          "answer_permission",
+          "send_to_session",
+          "start_session",
+          "stop_session",
+          "ack_session"
+        ],
+        "title": "ActionName",
+        "type": "string"
+      },
+      "ActionPolicyOut": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ActionName"
+          },
+          "allowed": {
+            "items": {
+              "$ref": "#/components/schemas/Policy"
+            },
+            "title": "Allowed",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "hard_floor": {
+            "title": "Hard Floor",
+            "type": "boolean"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "action",
+          "description",
+          "policy",
+          "is_default",
+          "hard_floor",
+          "allowed",
+          "updated_at",
+          "updated_by"
+        ],
+        "title": "ActionPolicyOut",
+        "type": "object"
+      },
       "AdrPreview": {
         "properties": {
           "markdown": {
@@ -2408,6 +2486,28 @@
         "title": "PathCheckOut",
         "type": "object"
       },
+      "Policy": {
+        "enum": [
+          "auto",
+          "confirm",
+          "deny"
+        ],
+        "title": "Policy",
+        "type": "string"
+      },
+      "PolicyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          }
+        },
+        "required": [
+          "policy"
+        ],
+        "title": "PolicyIn",
+        "type": "object"
+      },
       "ProjectCreate": {
         "properties": {
           "kb_path": {
@@ -2769,6 +2869,19 @@
         ],
         "title": "ProposalOut",
         "type": "object"
+      },
+      "ProposalStatus": {
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "denied",
+          "executed",
+          "failed",
+          "expired"
+        ],
+        "title": "ProposalStatus",
+        "type": "string"
       },
       "ProvenanceOut": {
         "description": "Stamped by Beacon from the credential, never by the client.",
@@ -7166,6 +7279,158 @@
         ]
       }
     },
+    "/api/proposals": {
+      "get": {
+        "description": "Newest first; ``?status=pending`` for what waits for a click.",
+        "operationId": "list_proposals_api_proposals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ProposalStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProposalOut"
+                  },
+                  "title": "Response List Proposals Api Proposals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Proposals",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/proposals/{proposal_id}/approve": {
+      "post": {
+        "description": "Run it now, as the operator. 409 unless it is pending.",
+        "operationId": "approve_api_proposals__proposal_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/proposals/{proposal_id}/reject": {
+      "post": {
+        "description": "Refuse it; the model is told. 409 unless it is pending.",
+        "operationId": "reject_api_proposals__proposal_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reject",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/repos/unassigned": {
       "get": {
         "description": "Remotes seen on sessions that belong to no project, most recent first.",
@@ -7338,6 +7603,83 @@
         "summary": "Acknowledge",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/settings/action-policies": {
+      "get": {
+        "operationId": "list_policies_api_settings_action_policies_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActionPolicyOut"
+                  },
+                  "title": "Response List Policies Api Settings Action Policies Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Policies",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/settings/action-policies/{action}": {
+      "put": {
+        "description": "422 for ``auto`` on a hard-floor action (ADR-037).",
+        "operationId": "set_policy_api_settings_action_policies__action__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ActionName"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionPolicyOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Policy",
+        "tags": [
+          "chat"
         ]
       }
     },
