@@ -1,0 +1,83 @@
+"""Project knowledge for agents: pointers to vetted KB pages.
+
+An agent starting in a linked project gets the paths and titles of the
+project's **accepted ADRs** (newest first) and its **canonical pages**
+(``index``, ``00-Canonical/``, ``00-Concept/``), and is told to read the
+details through KB search. Only pages a human wrote or accepted: Beacon's
+own ``80-Agents/`` pages are never pointed to.
+
+Database only (the ``kb_pages`` index the poller keeps): the hook composer
+allows contributors no network calls, so nothing here talks to the KB.
+"""
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from beacon.ledger.digest import clean
+from beacon.models import KbPage
+
+# Slot 3 of the composer never takes more than this (PLAN-004 §2.2).
+MAX_CHARS = 2_000
+HEADER = "## Project knowledge (from the knowledge base)"
+INTRO = (
+    "Accepted decisions and canonical pages a human wrote. Read a page through KB search "
+    "(the kb_search tool, if available) before relying on its details; titles may be stale."
+)
+
+
+async def pages(db: AsyncSession, project_id: str) -> tuple[list[KbPage], list[KbPage]]:
+    """(accepted ADRs newest first, canonical pages by path)."""
+    rows = list(
+        await db.scalars(
+            select(KbPage).where(
+                KbPage.project_id == project_id,
+                KbPage.deleted_at.is_(None),
+                or_(
+                    (KbPage.kind == "adr") & (KbPage.status == "accepted"),
+                    KbPage.kind == "canonical",
+                ),
+            )
+        )
+    )
+    adrs = sorted(
+        (r for r in rows if r.kind == "adr"), key=lambda r: (-(r.adr_number or 0), r.path)
+    )
+    canonical = sorted((r for r in rows if r.kind == "canonical"), key=lambda r: r.path)
+    return adrs, canonical
+
+
+def _line(page: KbPage) -> str:
+    title = clean(page.title or "", 100)
+    return f"- {clean(page.path, 200)}" + (f" — {title}" if title else "")
+
+
+async def project_knowledge(db: AsyncSession, project_id: str, budget: int) -> str:
+    """The section, within ``min(budget, MAX_CHARS)`` characters (whole lines
+    only); empty when the project has no such pages or nothing fits."""
+    limit = min(budget, MAX_CHARS)
+    adrs, canonical = await pages(db, project_id)
+    if not adrs and not canonical:
+        return ""
+    lines = [HEADER, INTRO]
+    used = sum(len(line) + 1 for line in lines)
+    if used > limit:
+        return ""
+    omitted = 0
+    for title, group in (("Accepted decisions:", adrs), ("Canonical pages:", canonical)):
+        title_cost = len(title) + 1
+        for page in group:
+            line = _line(page)
+            cost = len(line) + 1 + title_cost
+            # Keep room for the "N more" line.
+            if used + cost + 40 > limit:
+                omitted += 1
+                continue
+            if title_cost:
+                lines.append(title)
+                used += title_cost
+                title_cost = 0
+            lines.append(line)
+            used += len(line) + 1
+    if omitted:
+        lines.append(f"({omitted} more pages; use KB search)")
+    return "\n".join(lines)[:limit]

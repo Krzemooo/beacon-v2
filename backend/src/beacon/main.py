@@ -65,7 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # before the first request.
     plugins.load()
     # One MCP server per app: its session manager can run only once.
-    mcp = McpFacade() if settings.mcp_enabled else None
+    mcp = McpFacade(settings) if settings.mcp_enabled else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
