@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { api, type SessionSummary } from "./api/client";
+import { ledgerKey, useLedgerHealth } from "./ledger";
 import { sessionsKey, useSessions } from "./queries";
 import { upsertSession } from "./sessions";
 import { tasksKey } from "./tasks";
@@ -55,6 +56,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // lease sweep). The frame names only the task, so re-read the board and
     // any open task: every ["tasks", ...] query.
     stream.addEventListener("task", () => void queryClient.invalidateQueries({ queryKey: tasksKey }));
+    // A ledger changed. The frame carries ids only (entries are untrusted
+    // text), so re-read every ledger query: lists, review queue, health.
+    stream.addEventListener("ledger", () => void queryClient.invalidateQueries({ queryKey: ledgerKey }));
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
       // whether the failure is an expired login rather than a network blip.
@@ -77,6 +81,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     document.title = alerting > 0 ? `(${alerting}) Beacon` : "Beacon";
   }, [alerting]);
 
+  const health = useLedgerHealth().data;
+  const pending = health?.pending_reviews ?? 0;
+
   const context: PanelContext = { connection, pointerOverTable };
   return (
     <main>
@@ -95,6 +102,14 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
           <NavLink to="/projects" className={tabClass}>
             Projects
           </NavLink>
+          <NavLink to="/review" className={tabClass}>
+            Review
+            {pending > 0 && (
+              <span className="badge" aria-label={`${pending} waiting for review`}>
+                {pending}
+              </span>
+            )}
+          </NavLink>
           <NavLink to="/audit" className={tabClass}>
             Audit
           </NavLink>
@@ -104,6 +119,13 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
           Log out
         </button>
       </header>
+      {health && health.default_partition_rows > 0 && (
+        <p role="alert" className="banner">
+          {health.default_partition_rows} ledger status entries landed in the default partition:
+          the daily <code>ledger.partitions</code> job has not run or failed. Check the worker's
+          log; the next run moves them.
+        </p>
+      )}
       <Outlet context={context} />
     </main>
   );

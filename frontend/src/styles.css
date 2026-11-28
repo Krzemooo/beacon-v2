@@ -376,3 +376,34 @@ pre.text {
   display: grid;
   gap: 0.4rem;
 }
+.badge {
+  display: inline-block;
+  min-width: 1.2rem;
+  margin-left: 0.3rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  text-align: center;
+  color: #fff;
+  background: var(--waiting);
+}
+.banner {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--error);
+  border-radius: 6px;
+}
+.chip-ledger {
+  background: var(--working);
+}
+.chip-quarantined {
+  background: var(--error);
+}
+.ledger-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.ledger-list .card.stale {
+  opacity: 0.6;
+}
