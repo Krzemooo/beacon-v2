@@ -12,6 +12,12 @@ Both the app (``create_app``) and, later, the worker call ``load()``.
 import importlib
 
 MODULES: tuple[str, ...] = (
+    "beacon.ai.executor",
+    "beacon.ai.handlers",
+    "beacon.ai.jobs",
+    "beacon.ai.summaries",
+    "beacon.ai.tools.history",
+    "beacon.ai.tools.knowledge",
     "beacon.board.hookout",
     "beacon.board.mcp_tools",
     "beacon.board.sweep",
@@ -25,6 +31,8 @@ MODULES: tuple[str, ...] = (
     "beacon.ledger.mcp_tools",
     "beacon.ledger.partitions",
     "beacon.mcp.tools.core",
+    "beacon.retrieval.embed_job",
+    "beacon.retrieval.enqueue",
     "beacon.worker.builtin",
 )
 

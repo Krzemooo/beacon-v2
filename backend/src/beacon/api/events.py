@@ -24,10 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
 from beacon.api.deps import Db, SettingsDep, utcnow
-from beacon.api.sessions import announce
 from beacon.auth.principals import Principal, authenticate_ingest
 from beacon.config import Settings
 from beacon.domain.remotes import MAX_LENGTH, normalize_remote
+from beacon.domain.sessions import announce
 from beacon.domain.status import SessionStatus, status_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body

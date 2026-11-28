@@ -237,6 +237,7 @@ test("the settings page shows the KB link's status", async () => {
         pages_total: 120,
         pages_indexed: 9,
       }),
+    "GET /api/settings/action-policies": () => json(200, []),
   });
   renderWithProviders("/settings");
   expect(await screen.findByText("silverbullet")).toBeInTheDocument();

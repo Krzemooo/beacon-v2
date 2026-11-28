@@ -9,7 +9,7 @@ and checked on a running container on its own, but nothing is announced until al
 | **Board** | Tasks and assignments (leases); work handed to a session through the hook response at `Stop` / `SessionStart` | Planned |
 | **Agent ledger** | A per-project, append-only record of what agents found and decided, for agents of any vendor: REST, `beacon-log` CLI and MCP tools, budgeted digests at session start, human review of proposals ([`ledger.md`](ledger.md)) | In review |
 | **KB link** | Connect a project to a knowledge base: show, search and link its pages | Planned |
-| **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector | Planned |
+| **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`ai.md`](ai.md)) | In review |
 | **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions | Planned |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for other agent CLIs | Planned |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | Planned |

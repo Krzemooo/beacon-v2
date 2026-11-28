@@ -245,7 +245,7 @@ curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"task.report"'
 
 step "the ledger: migration applied, the project has its partitions"
 expect_code 401 "$URL/api/ledger/review"
-[ "$(db_query "SELECT version_num FROM alembic_version")" = 0009 ]
+[ "$(db_query "SELECT version_num FROM alembic_version")" = 0011 ]
 [ "$(db_query "SELECT count(*) FROM pg_inherits WHERE inhparent = 'ledger'::regclass")" = 1 ]
 
 step "the ledger: the installed beacon-log appends as its session, to its session's project"
@@ -377,6 +377,120 @@ mcp '{"jsonrpc":"2.0","id":6,"method":"tools/list"}' | grep -q '"kb_search"'
 SEARCH='{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"kb_search","arguments":{"query":"database","limit":2}}}'
 mcp "$SEARCH" -H 'X-Beacon-Session: project-session' | tee /dev/stderr |
   grep -q '"path":"projects/smoke/30-Decisions/ADR-001-use-postgres"'
+
+step "the AI chat: off by default, and then the rest of Beacon is unaffected"
+curl -fsS -b "$JAR" "$URL/api/ai/status" | grep -q '"configured":false'
+CHAT=$(curl -fsS -b "$JAR" -X POST "$URL/api/chat/conversations" -H 'Content-Type: application/json' -d '{}' |
+  python3 -c "import json,sys; print(json.load(sys.stdin)['conversation_id'])")
+curl -fsS -N -b "$JAR" -X POST "$URL/api/chat/conversations/$CHAT/messages" \
+  -H 'Content-Type: application/json' -d '{"content":"hello"}' | grep -q '"state":"unconfigured"'
+curl -fsS -b "$JAR" "$URL/api/chat/conversations/$CHAT" | grep -q '"messages":\[\]'
+
+step "the AI chat: restart against the fake model server (never a real model)"
+{
+  echo "BEACON_AI_BASE_URL=http://fakeai:9999/v1"
+  echo "BEACON_AI_API_KEY=smoke-ai-key-$(openssl rand -hex 4)"
+  echo "BEACON_AI_MODEL=test-orchestrator"
+  echo "BEACON_AI_MODELS=test-orchestrator,test-strong"
+  echo "BEACON_AI_FAST_MODEL=test-fast"
+  echo "BEACON_AI_EMBED_MODEL=test-embed"
+} >> "$ENV_FILE"
+COMPOSE_FILES+=(-f docker/smoke-ai.compose.yaml)
+compose up -d --wait
+STATUS=$(curl -fsS -b "$JAR" "$URL/api/ai/status")
+echo "$STATUS"
+printf '%s' "$STATUS" | grep -q '"configured":true'
+printf '%s' "$STATUS" | grep -q '"reachable":true'
+if printf '%s' "$STATUS" | grep -q 'smoke-ai-key'; then echo "the API key leaked" >&2; exit 1; fi
+
+step "the AI chat: a turn streams, with its tool call, and is stored"
+CHAT=$(curl -fsS -b "$JAR" -X POST "$URL/api/chat/conversations" -H 'Content-Type: application/json' -d '{}' |
+  python3 -c "import json,sys; print(json.load(sys.stdin)['conversation_id'])")
+say() {  # say <text>: one chat turn's event stream. Retried on 409: after an
+  # Approve click the model's own follow-up turn may still be running.
+  local out
+  for _ in $(seq 1 30); do
+    out=$(curl -sS -N -b "$JAR" -w '\n%{http_code}' -X POST \
+      "$URL/api/chat/conversations/$CHAT/messages" \
+      -H 'Content-Type: application/json' -d "{\"content\":\"$1\"}")
+    if [ "${out##*$'\n'}" != 409 ]; then printf '%s\n' "${out%$'\n'*}"; return 0; fi
+    sleep 1
+  done
+  echo "the conversation stayed busy" >&2; exit 1
+}
+TURN=$(say "what is going on?")
+for want in '^event: tool_call' '"name":"list_sessions"' '^event: delta' '^event: done'; do
+  printf '%s\n' "$TURN" | grep -c "$want" >/dev/null
+done
+curl -fsS -b "$JAR" "$URL/api/chat/conversations/$CHAT" | grep -q '"model":"test-orchestrator"'
+
+step "the AI chat: the hard floor holds in the API"
+expect_code 422 -b "$JAR" -X PUT "$URL/api/settings/action-policies/start_session" \
+  -H 'Content-Type: application/json' -d '{"policy":"auto"}'
+expect_code 200 -b "$JAR" -X PUT "$URL/api/settings/action-policies/stop_session" \
+  -H 'Content-Type: application/json' -d '{"policy":"deny"}'
+
+step "the AI chat: a proposal waits for a click; approve runs it once"
+# Into a variable first: `grep -q` stops reading at the first match, and
+# with pipefail the writer's SIGPIPE would fail the script.
+TURN=$(say "create a task: smoke chat task and give it to a free session")
+printf '%s\n' "$TURN" | grep -c '"action":"create_task"' >/dev/null
+PROPOSAL=$(curl -fsS -b "$JAR" "$URL/api/proposals?status=pending" |
+  python3 -c "import json,sys; print([p for p in json.load(sys.stdin) if p['action'] == 'create_task'][0]['proposal_id'])")
+curl -fsS -b "$JAR" -X POST "$URL/api/proposals/$PROPOSAL/approve" | grep -q '"status":"executed"'
+expect_code 409 -b "$JAR" -X POST "$URL/api/proposals/$PROPOSAL/approve"
+curl -fsS -b "$JAR" "$URL/api/tasks" | grep -q '"title":"smoke chat task"'
+curl -fsS -b "$JAR" "$URL/api/audit?limit=50" | grep -q '"action":"proposal.executed"'
+
+step "the AI chat: a denied action is refused and never runs"
+say "stop smoke-session" >/dev/null
+# The answer streams in token-sized deltas; the stored message is whole.
+curl -fsS -b "$JAR" "$URL/api/chat/conversations/$CHAT" | grep -c 'not allowed' >/dev/null
+curl -fsS -b "$JAR" "$URL/api/proposals?status=denied" | grep -q '"action":"stop_session"'
+
+step "the AI chat: the alert one-liner from the command line"
+compose exec -T app python -m beacon.ai.alerts smoke-session | grep -q '^working: '
+
+step "the AI chat: history is queued, embedded and searchable"
+compose exec -T worker python - <<'PY'
+import asyncio
+
+from beacon.ai.client import AiClient
+from beacon.config import Settings
+from beacon.db import create_engine, create_session_factory
+from beacon.retrieval import embed_job, enqueue, search
+
+
+async def main() -> None:
+    settings = Settings()
+    engine = create_engine(settings.database_url)
+    ai = AiClient(settings)
+    try:
+        async with create_session_factory(engine)() as db:
+            queued = await enqueue.scan(db, settings)
+            embedded = await embed_job.drain(db, ai, settings, max_batches=50)
+            await db.commit()
+            found = await search.search(db, ai, settings, "smoke chat task")
+        print(f"queued {queued}, embedded {embedded}, mode {found.mode}")
+        assert queued > 0 and embedded == queued and found.mode == "hybrid"
+        assert any("smoke chat task" in hit.content for hit in found.hits)
+    finally:
+        await ai.close()
+        await engine.dispose()
+
+
+asyncio.run(main())
+PY
+curl -fsS -b "$JAR" "$URL/api/ai/status" | grep -q '"embed_backlog":0'
+
+step "the AI chat: the model host goes down; the chat says offline, the board keeps working"
+compose stop fakeai
+sleep 16  # the reachability answer is cached for 15 s
+curl -fsS -b "$JAR" "$URL/api/ai/status" | grep -q '"reachable":false'
+TURN=$(say "what is going on?")
+printf '%s\n' "$TURN" | grep -c '"state":"offline"' >/dev/null
+curl -fsS -b "$JAR" "$URL/api/sessions" | grep -q '"session_id":"smoke-session"'
+compose start fakeai
 
 step "a stopped worker does not make the app unhealthy"
 compose stop worker

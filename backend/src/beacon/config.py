@@ -8,8 +8,9 @@ so the rest of the code receives typed values instead of raw strings.
 from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
@@ -150,6 +151,37 @@ class Settings(BaseSettings):
     # exposes nothing. Set to false to make /mcp a plain 404.
     mcp_enabled: bool = True
 
+    # --- AI chat and retrieval (docs/ai.md) -----------------------------------
+    # Any OpenAI-compatible endpoint (LiteLLM, llama.cpp, Ollama, a hosted
+    # API): ``https://llm.example/v1``. Unset means AI is off: no chat, no
+    # embeddings, no model calls of any kind, and everything else works.
+    ai_base_url: str | None = None
+    # Sent as the bearer token. Optional: a local server may need none.
+    ai_api_key: SecretStr | None = None
+    # The orchestrator's model (the chat). Required once ai_base_url is set.
+    ai_model: str | None = None
+    # One-line alert summaries and chat summaries. Unset: ai_model.
+    ai_fast_model: str | None = None
+    # Embeddings for search_history. Unset: history search is full-text only.
+    ai_embed_model: str | None = None
+    # The models offered in the chat's per-conversation switch,
+    # comma-separated. Unset: only ai_model.
+    ai_models: str | None = None
+    # Prompt budgets in tokens, per model class (local models differ).
+    ai_context_tokens: int = Field(default=32768, ge=2048)
+    ai_fast_context_tokens: int = Field(default=16384, ge=2048)
+    # Prepended to search *queries* only, never to stored documents. Some
+    # embedders want an instruction there (Qwen3-Embedding does); most want
+    # nothing.
+    ai_embed_query_prefix: str = ""
+    # How long a proposal waits for a click before it expires
+    # (answer_permission uses permission_answer_ttl_seconds instead).
+    ai_proposal_ttl_seconds: int = Field(default=86_400, ge=60)
+    # Which agent-ledger entries the chat model may read: "cloud" (shared
+    # only) unless every model behind ai_base_url runs inside your network,
+    # in which case "lan" also lets it read lan-only and private entries.
+    ai_ledger_audience: Literal["cloud", "lan"] = "cloud"
+
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = 2.0
@@ -173,7 +205,9 @@ class Settings(BaseSettings):
     # `env_ignore_empty` does not cover blanks made of spaces, or values passed
     # to Settings(...) directly. A "field validator" runs on each listed field
     # after pydantic has converted it to its type.
-    @field_validator("ingest_secret", "panel_password_hash", "secret_key", "kb_search_token")
+    @field_validator(
+        "ingest_secret", "panel_password_hash", "secret_key", "kb_search_token", "ai_api_key"
+    )
     @classmethod
     def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None or not value.get_secret_value().strip():
@@ -192,6 +226,40 @@ class Settings(BaseSettings):
         if not value.startswith(("http://", "https://", "file:///")):
             raise ValueError("a KB URL starts with http://, https:// or file:///")
         return value
+
+    @field_validator("ai_base_url")
+    @classmethod
+    def ai_url_scheme(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("BEACON_AI_BASE_URL starts with http:// or https://")
+        return value
+
+    # A "model validator" runs once all fields are set, so it can check
+    # fields against each other. mode="after" gets the built Settings.
+    @model_validator(mode="after")
+    def ai_needs_a_model(self) -> Self:
+        if self.ai_base_url is not None and not (self.ai_model or "").strip():
+            raise ValueError("BEACON_AI_BASE_URL is set but BEACON_AI_MODEL is not")
+        return self
+
+    @property
+    def ai_enabled(self) -> bool:
+        return self.ai_base_url is not None
+
+    @property
+    def ai_model_list(self) -> list[str]:
+        """The models a conversation may switch to; the default comes first."""
+        if self.ai_model is None:
+            return []
+        extra = [m.strip() for m in (self.ai_models or "").split(",") if m.strip()]
+        return list(dict.fromkeys([self.ai_model, *extra]))
+
+    @property
+    def ai_fast(self) -> str | None:
+        return self.ai_fast_model or self.ai_model
 
     @property
     def kb_enabled(self) -> bool:

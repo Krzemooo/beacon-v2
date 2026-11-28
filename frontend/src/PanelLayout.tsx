@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router";
 import { api, type SessionSummary } from "./api/client";
+import { chatKey } from "./chat";
 import { kbKey } from "./kb";
 import { ledgerKey, useLedgerHealth } from "./ledger";
 import { sessionsKey, useSessions } from "./queries";
@@ -63,6 +64,13 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // The KB link's state changed (a poll, a write, a conflict, an ADR page).
     // The frame holds no page content: re-read every KB query.
     stream.addEventListener("kb", () => void queryClient.invalidateQueries({ queryKey: kbKey }));
+    // A conversation changed (in another tab, or a continuation after an
+    // Approve click). Ids only: re-read the chat queries.
+    stream.addEventListener("chat", () => void queryClient.invalidateQueries({ queryKey: chatKey }));
+    // A proposal was made, decided, run or expired: its card changes.
+    stream.addEventListener("proposal", () =>
+      void queryClient.invalidateQueries({ queryKey: chatKey }),
+    );
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
       // whether the failure is an expired login rather than a network blip.
@@ -105,6 +113,9 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
           </NavLink>
           <NavLink to="/projects" className={tabClass}>
             Projects
+          </NavLink>
+          <NavLink to="/chat" className={tabClass}>
+            Chat
           </NavLink>
           <NavLink to="/review" className={tabClass}>
             Review
