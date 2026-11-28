@@ -291,8 +291,12 @@ def test_list_sessions_returns_the_managed_sessions(tmp_path: Path) -> None:
             cfg = make_config(tmp_path, beacon.port)
             executor = SessionExecutor(cfg)
             executor.registry.add(
+                # This test's own pid: a run that is still alive.
                 Managed(
-                    session_id="3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c", mode="headless", cwd="/w"
+                    session_id="3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c",
+                    mode="headless",
+                    cwd="/w",
+                    pid=os.getpid(),
                 )
             )
             agent = make_agent(cfg, executor)

@@ -27,9 +27,18 @@ class SessionSummary(BaseModel):
     # Derived at read time, so the board and every other consumer agree.
     stale: bool
     alerting: bool
+    # Started through a machine agent (PLAN-009), not by a human.
+    started_by_beacon: bool
 
     @classmethod
-    def build(cls, row: AgentSession, now: datetime, stale_after: timedelta) -> "SessionSummary":
+    def build(
+        cls,
+        row: AgentSession,
+        now: datetime,
+        stale_after: timedelta,
+        *,
+        started_by_beacon: bool = False,
+    ) -> "SessionSummary":
         return cls(
             session_id=row.session_id,
             machine=row.machine,
@@ -48,6 +57,7 @@ class SessionSummary(BaseModel):
             git_head=row.git_head,
             stale=is_stale(row.status, row.last_event_received_at, now, stale_after),
             alerting=is_alerting(row.status, row.last_event_received_at, row.acked_at),
+            started_by_beacon=started_by_beacon,
         )
 
 

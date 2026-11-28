@@ -38,6 +38,11 @@ class Managed:
     exit_code: int | None = None
     # How many runs this session has had (1 + resumes).
     runs: int = 1
+    # What it was started with; a resume runs with the same.
+    permission_mode: str = "default"
+    allowed_tools: list[str] = field(default_factory=list)
+    model: str | None = None
+    name: str | None = None
 
     def public(self) -> dict[str, Any]:
         """What ``hello`` and ``list_sessions`` report."""

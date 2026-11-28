@@ -2331,6 +2331,8 @@ export interface components {
             session_id: string;
             /** Stale */
             stale: boolean;
+            /** Started By Beacon */
+            started_by_beacon: boolean;
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
@@ -2381,6 +2383,8 @@ export interface components {
             session_id: string;
             /** Stale */
             stale: boolean;
+            /** Started By Beacon */
+            started_by_beacon: boolean;
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;

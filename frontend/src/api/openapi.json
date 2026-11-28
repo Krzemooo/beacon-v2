@@ -3611,6 +3611,10 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "started_by_beacon": {
+            "title": "Started By Beacon",
+            "type": "boolean"
+          },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
@@ -3637,6 +3641,7 @@
           "git_head",
           "stale",
           "alerting",
+          "started_by_beacon",
           "recent_events"
         ],
         "title": "SessionDetail",
@@ -3775,6 +3780,10 @@
             "title": "Stale",
             "type": "boolean"
           },
+          "started_by_beacon": {
+            "title": "Started By Beacon",
+            "type": "boolean"
+          },
           "status": {
             "$ref": "#/components/schemas/SessionStatus"
           },
@@ -3800,7 +3809,8 @@
           "git_branch",
           "git_head",
           "stale",
-          "alerting"
+          "alerting",
+          "started_by_beacon"
         ],
         "title": "SessionSummary",
         "type": "object"
