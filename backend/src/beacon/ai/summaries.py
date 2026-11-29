@@ -7,16 +7,20 @@ everything but the last ``KEEP_VERBATIM`` messages. The loop then sends
 the summary (fenced: it was written from messages that quote session data)
 followed by the messages after ``summary_upto_seq``, word for word.
 
-The job takes the conversation's advisory lock (the same key the chat
-runner holds during a turn) with ``pg_try_advisory_xact_lock``: a
-conversation answering right now is skipped and summarised next time. The
-lock is released by the transaction's end, whatever happens.
+The model call runs with no lock and no open transaction. A short
+transaction then takes the conversation's advisory lock (the same key the
+chat runner holds during a turn) with ``pg_try_advisory_xact_lock`` and its
+row lock, checks that nobody summarised it meanwhile and writes. A
+conversation answering right now is skipped and summarised next time. Each
+conversation is its own transaction; the lock is released by its end,
+whatever happens.
 
 The summary is queued for embedding at once, so ``search_history`` finds
 earlier conversations too.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -27,6 +31,7 @@ from beacon.ai import budget, client, fence, prompts, store
 from beacon.ai.client import AiClient
 from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings, get_settings
+from beacon.errors import NotFound
 from beacon.models import ChatMessage, Conversation
 from beacon.retrieval import chunk, enqueue
 from beacon.worker.registry import periodic
@@ -68,18 +73,38 @@ def _fits(rows: list[ChatMessage], cut: int, settings: Settings) -> int:
     return fit
 
 
-async def summarize(
-    db: AsyncSession, ai: AiClient, settings: Settings, conversation_id: str
-) -> bool:
-    """Fold the older messages of one conversation into its summary (the
-    caller commits). False when there was nothing to do or it was busy."""
+@dataclass(frozen=True)
+class FoldPlan:
+    """What the summariser read before the model call: the prompt, and the
+    state of the conversation it was read from (to notice a change)."""
+
+    title: str
+    previous_summary: str | None
+    previous_upto: int
+    # The last message folded in: the new ``summary_upto_seq``.
+    folded_upto: int
+    prompt: list[dict[str, Any]]
+
+
+async def _is_busy(db: AsyncSession, conversation_id: str) -> bool:
+    """True while a chat turn holds the conversation's advisory lock.
+
+    ``pg_try_advisory_xact_lock``: a lock taken here lasts until the end of
+    the transaction, so it can never leak.
+    """
     locked = await db.scalar(
         text("SELECT pg_try_advisory_xact_lock(:cls, hashtext(:cid))"),
         {"cls": LOCK_CLASS, "cid": conversation_id},
     )
-    if not locked:
-        return False
-    conversation = await store.get_conversation(db, conversation_id, for_update=True)
+    return not locked
+
+
+async def _plan(db: AsyncSession, settings: Settings, conversation_id: str) -> FoldPlan | None:
+    """Read what to fold, without locking anything. None: nothing to do, or
+    a turn is running right now (checked early only to save a model call)."""
+    if await _is_busy(db, conversation_id):
+        return None
+    conversation = await store.get_conversation(db, conversation_id)
     upto = conversation.summary_upto_seq or 0
     rows = [r for r in await store.messages(db, conversation_id) if r.seq > upto]
     cut = len(rows) - KEEP_VERBATIM
@@ -88,10 +113,10 @@ async def summarize(
     while 0 < cut < len(rows) and rows[cut].role != "user":
         cut += 1
     if cut < MIN_TO_FOLD or cut >= len(rows):
-        return False
+        return None
     cut = _fits(rows, cut, settings)
     if cut < MIN_TO_FOLD:
-        return False
+        return None
     old = rows[:cut]
     parts = []
     if conversation.summary:
@@ -99,17 +124,41 @@ async def summarize(
     parts.append(
         "Messages to fold in:\n" + fence.fence("\n".join(_render(r) for r in old), "conversation")
     )
-    model = settings.ai_fast
-    assert model is not None  # ai_on: a base URL needs a model (config validation)
-    summary = await ai.complete_text(
-        model=model,
-        messages=[
+    return FoldPlan(
+        title=conversation.title,
+        previous_summary=conversation.summary,
+        previous_upto=upto,
+        folded_upto=old[-1].seq,
+        prompt=[
             {"role": "system", "content": prompts.SUMMARIZER},
             {"role": "user", "content": "\n\n".join(parts)},
         ],
     )
+
+
+async def _store_summary(
+    db: AsyncSession, settings: Settings, conversation_id: str, plan: FoldPlan, summary: str
+) -> bool:
+    """Write ``summary`` if the conversation is still as the plan found it.
+
+    Messages appended during the model call do not matter: the summary
+    covers ``plan.folded_upto`` and everything after it stays verbatim.
+    Another summary, or a deleted conversation, does: False, and the next
+    run starts again from what is there.
+    """
+    if await _is_busy(db, conversation_id):
+        return False
+    try:
+        conversation = await store.get_conversation(db, conversation_id, for_update=True)
+    except NotFound:
+        return False
+    unchanged = (
+        conversation.summary_upto_seq or 0
+    ) == plan.previous_upto and conversation.summary == plan.previous_summary
+    if not unchanged:
+        return False
     conversation.summary = summary.strip()[:MAX_SUMMARY]
-    conversation.summary_upto_seq = old[-1].seq
+    conversation.summary_upto_seq = plan.folded_upto
     await db.flush()
     await store.announce(db, conversation_id)
     if enqueue.embed_on(settings):
@@ -118,13 +167,37 @@ async def summarize(
             enqueue.Source(
                 kind="chat_summary",
                 source_id=conversation_id,
-                chunks=chunk.summary_chunks(conversation.title, conversation.summary),
+                chunks=chunk.summary_chunks(plan.title, conversation.summary),
                 source_at=datetime.now(UTC),
                 replace=True,
             ),
             datetime.now(UTC),
         )
     return True
+
+
+async def summarize(
+    db: AsyncSession, ai: AiClient, settings: Settings, conversation_id: str
+) -> bool:
+    """Fold the older messages of one conversation into its summary. False
+    when there was nothing to do, it was busy, or it changed meanwhile.
+
+    Unlike most services this one commits, twice, because it must not hold
+    a transaction open across the model call (up to 120 s, during which the
+    chat would answer "already answering" and an Approve click would wait on
+    the row lock): a read-only transaction to plan, no transaction during
+    the call, then a short one that locks, re-checks and writes.
+    """
+    plan = await _plan(db, settings, conversation_id)
+    await db.rollback()  # end the read transaction: no snapshot or connection held
+    if plan is None:
+        return False
+    model = settings.ai_fast
+    assert model is not None  # ai_on: a base URL needs a model (config validation)
+    summary = await ai.complete_text(model=model, messages=plan.prompt)
+    stored = await _store_summary(db, settings, conversation_id, plan, summary)
+    await db.commit()  # also releases the advisory lock
+    return stored
 
 
 async def idle_candidates(db: AsyncSession, now: datetime) -> list[str]:

@@ -103,14 +103,26 @@ async def write_project(
     zone: tzinfo,
     settings: Settings,
 ) -> list[PageWrite]:
+    """Write the project's pages, committing after each one.
+
+    This is a deliberate exception to "the caller commits" (the worker's
+    ``kb.write`` job is the caller): a page written to the KB cannot be
+    rolled back with the database, so its baseline must be committed
+    straight away. Otherwise a timeout or a crash on a later page would
+    discard the baselines of the pages already written, and the next cycle
+    would report each of them as "edited outside Beacon".
+    """
     done = [await write_digest(db, kb, project, now=now, settings=settings)]
+    await db.commit()
     if now.astimezone(zone).time() >= FREEZE_AFTER:
         final = await write_log(
             db, kb, project, now=now, zone=zone, settings=settings, yesterday=True
         )
+        await db.commit()
         if final is not None:
             done.append(final)
     today = await write_log(db, kb, project, now=now, zone=zone, settings=settings)
+    await db.commit()
     if today is not None:
         done.append(today)
     return done
@@ -135,7 +147,8 @@ async def rewrite(
 async def run(
     db: AsyncSession, kb: KnowledgeBase, *, now: datetime, zone: tzinfo, settings: Settings
 ) -> list[PageWrite]:
-    """One writer cycle over every live, linked project."""
+    """One writer cycle over every live, linked project. Commits after every
+    page (see ``write_project``)."""
     projects = await db.scalars(
         select(Project)
         .where(Project.kb_path.is_not(None), Project.archived_at.is_(None))
