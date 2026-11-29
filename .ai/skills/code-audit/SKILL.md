@@ -22,9 +22,13 @@ description: >
    | `python-reviewer` | `PY-n` | typing, layering, size, errors, idioms, duplication |
    | `test-auditor` | `TST-n` | module→test map, untested branches, weak assertions, CI gaps |
 
+   Models (see `rules/model-selection.md`): `security-reviewer`, `logic-reviewer` and `python-reviewer` start on Opus at `high`
+   effort, `test-auditor` on Sonnet at `high`; raise a single reviewer to Fable when its slice is a state-machine or concurrency invariant that Opus left
+   unresolved. Do not downgrade the security reviewer.
+
    Give each: scope, the repo rules to read first, "read-only", evidence format (`path:line`, why,
    fix), and a ≤1800-word cap with a "patterns worth codifying" section.
-3. **Merge**: dedupe across agents, re-verify every CRITICAL/HIGH yourself by reading the cited lines
+3. **Merge**: dedupe across agents, re-verify every CRITICAL/HIGH yourself (on the same or a stronger tier than the reviewer that found it) by reading the cited lines
    (drop what does not reproduce), rank by *impact × likelihood*, group into fix batches that touch
    disjoint files.
 4. **Write the report to the KB, not to the repo.** The repository is public, so a list of open

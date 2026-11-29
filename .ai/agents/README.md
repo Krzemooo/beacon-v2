@@ -15,6 +15,13 @@ Canonical definitions live in `.ai/agents/`; `.claude/agents` is a symlink to it
 | Test-suite audit | `test-auditor` | `rules/testing.md` |
 | Whole-repo audit | all four reviewers in parallel | `code-audit`, command `/audit` |
 
+## Which model
+
+The `model:` in an agent's front matter is only its default. Choose the model and effort for each
+task from its difficulty (`rules/model-selection.md`): Haiku for mechanical work, Sonnet for
+scoped implementation, Opus for review and design-bearing work, Fable only when Opus at high effort
+fell short. Reviewers of auth, tokens, ingest, KB visibility and AI actions start at Opus.
+
 ## Precedence
 
 - Process skills beat agent defaults: `tdd-workflow` (test first), `verify-before-complete` (evidence

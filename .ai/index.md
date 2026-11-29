@@ -7,7 +7,8 @@
 
 ## Rules
 [python-style](./rules/python-style.md) · [python-async](./rules/python-async.md) ·
-[security](./rules/security.md) · [testing](./rules/testing.md) · [audit-lessons](./rules/audit-lessons.md)
+[security](./rules/security.md) · [testing](./rules/testing.md) · [audit-lessons](./rules/audit-lessons.md) ·
+[model-selection](./rules/model-selection.md)
 
 ## Skills
 `brainstorming` · `tdd-workflow` · `verify-before-complete` · `python-clean-code` ·

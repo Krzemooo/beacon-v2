@@ -17,6 +17,7 @@ the knowledge base, or a roadmap change by the owner) — never silently worked 
 | Characterise before refactor | Refactor starts with tests pinning current behaviour; structure and behaviour changes are separate commits | skill `python-clean-code` |
 | Review before merge | Non-trivial PR gets `python-reviewer`; anything touching auth, tokens, ingest, KB fetching, MCP or AI actions also gets `security-reviewer` | `agents/README.md` |
 | Audit results stay out of the repo | The repository is public. Audit and review reports, lists of open findings and exploit details go to the knowledge base (KB), never to a file, a commit message or a PR description in the repo. The repo gets the *fix*, the *test* and, for patterns, a rule in `rules/audit-lessons.md` | skill `code-audit` |
+| Model fits the task | Delegated work gets a model and effort chosen for *that task's* difficulty (Haiku mechanical, Sonnet scoped, Opus design-bearing and review, Fable only after Opus at high effort fell short), not the agent type's default; risky reviews are never downgraded for cost | `rules/model-selection.md` |
 | Docs in the same commit | A user-visible or structural change updates `README.md` / `docs/*.md` / `.ai/context/` in the same commit | skill `update-docs` |
 
 ## Architectural invariants
@@ -41,6 +42,7 @@ the knowledge base, or a roadmap change by the owner) — never silently worked 
 - Async, FastAPI, SQLAlchemy, Pydantic → `rules/python-async.md`
 - Security → `rules/security.md`
 - Testing and coverage → `rules/testing.md`
+- Which model runs which task → `rules/model-selection.md`
 - Module map and data flow → `context/architecture.md`
 - Recurring problems found by audits → `rules/audit-lessons.md` (patterns only; the reports live in the KB)
 

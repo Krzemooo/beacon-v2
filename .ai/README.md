@@ -8,7 +8,7 @@ commands, hooks and settings. Tool-specific folders (`.claude/`) are symlinks in
 
 | Path | What | Loaded |
 |---|---|---|
-| `rules/` | Non-negotiables and conventions (constitution, Python style, async/FastAPI/SQLAlchemy, security, testing, audit lessons) | automatically; scoped rules via `paths:` front matter |
+| `rules/` | Non-negotiables and conventions (constitution, Python style, async/FastAPI/SQLAlchemy, security, testing, audit lessons, model selection) | automatically; scoped rules via `paths:` front matter |
 | `skills/<name>/SKILL.md` | Step-by-step workflows (+ optional `references/`) | on demand, by `description` |
 | `agents/` | Subagent roles (reviewers are read-only) and `README.md` routing | when spawned |
 | `commands/` | Slash commands: `/check`, `/check-frontend`, `/api-sync`, `/review`, `/audit`, `/new-migration`, `/new-endpoint`, `/explain-python` | when invoked |
