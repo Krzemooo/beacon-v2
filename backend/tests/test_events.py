@@ -11,6 +11,7 @@ from beacon.api import events
 from beacon.config import Settings
 from beacon.db import create_engine
 from beacon.main import create_app
+from tests.board_helpers import fetch
 from tests.conftest import auth_for, make_event, post_event
 
 
@@ -218,3 +219,56 @@ def test_an_overlong_git_remote_is_ignored_not_rejected(user_client: TestClient)
     # Truncating could turn it into a different, valid-looking repository.
     post_event(user_client, git_remote="https://github.com/ex/" + "a" * 600)
     assert _session(user_client)["git_remote"] is None
+
+
+def _times(settings: Settings) -> tuple[datetime, datetime]:
+    row = fetch(settings, "SELECT last_event_at, last_event_received_at FROM sessions")[0]
+    return row.last_event_at, row.last_event_received_at
+
+
+def test_a_fast_clock_cannot_push_the_session_far_into_the_future(
+    user_client: TestClient, settings: Settings
+) -> None:
+    # One event dated a day ahead would otherwise make every later (correctly
+    # dated) event count as "older" for a day.
+    post_event(user_client, timestamp=(datetime.now(UTC) + timedelta(days=1)).isoformat())
+
+    at, received = _times(settings)
+    assert at <= received + timedelta(minutes=5, seconds=1)
+
+
+def test_an_event_from_a_skewed_clock_still_proves_the_session_is_alive(
+    user_client: TestClient, settings: Settings
+) -> None:
+    # Staleness and lease sweeps run on *receive* time, so they must not be
+    # fooled by what a machine's clock says (the docs promise that).
+    post_event(user_client, timestamp=(datetime.now(UTC) + timedelta(hours=1)).isoformat())
+    _, first = _times(settings)
+
+    post_event(user_client, hook_event_name="Stop", status="idle")  # a correct clock
+    _, second = _times(settings)
+
+    assert second > first
+
+
+def test_a_late_older_event_refreshes_liveness_but_not_state(
+    user_client: TestClient, settings: Settings
+) -> None:
+    now = datetime.now(UTC)
+    post_event(user_client, hook_event_name="Stop", status="idle", timestamp=now.isoformat())
+    at_before, received_before = _times(settings)
+    earlier = (now - timedelta(seconds=30)).isoformat()
+    post_event(user_client, hook_event_name="PreToolUse", status="working", timestamp=earlier)
+
+    at_after, received_after = _times(settings)
+    assert (at_after, _session(user_client)["status"]) == (at_before, "idle")
+    assert received_after > received_before
+
+
+def test_nul_characters_are_stripped_not_a_server_error(user_client: TestClient) -> None:
+    # Postgres refuses NUL in text, and the reporter swallows errors, so a 500
+    # would silently drop the event.
+    post_event(user_client, message="a\x00b", cwd="/work\x00dir", project="be\x00acon")
+
+    session = _session(user_client)
+    assert (session["last_message"], session["project"]) == ("ab", "beacon")

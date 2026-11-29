@@ -188,9 +188,25 @@ class EntryIn(BaseModel):
             self.status = None
         if self.type == "answer" and self.answers is None:
             raise ValueError("an answer needs `answers`: the id of the question")
+        # Postgres refuses NUL in text and jsonb: say 422 here, not 500 there.
+        free_text: list[Any] = [self.model, [p.model_dump() for p in self.body]]
+        if self.git is not None:
+            free_text.append(self.git.model_dump())
+        if _contains_nul(free_text):
+            raise ValueError("text must not contain a NUL character")
         if len(json.dumps([p.model_dump() for p in self.body])) > MAX_BODY_BYTES:
             raise ValueError(f"body is over {MAX_BODY_BYTES} bytes")
         return self
+
+
+def _contains_nul(value: Any) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul(k) or _contains_nul(v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_contains_nul(item) for item in value)
+    return False
 
 
 def body_json(parts: list[TextPart | DataPart | FilePart]) -> list[dict[str, Any]]:

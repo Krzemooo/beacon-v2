@@ -245,6 +245,17 @@ class Settings(BaseSettings):
             raise ValueError("BEACON_AI_BASE_URL is set but BEACON_AI_MODEL is not")
         return self
 
+    @model_validator(mode="after")
+    def status_entries_outlive_nothing(self) -> Self:
+        # Day partitions are dropped after the retention period: a status
+        # entry still visible by its TTL would disappear with them.
+        if self.ledger_status_ttl_days > self.ledger_ephemeral_retention_days:
+            raise ValueError(
+                "BEACON_LEDGER_STATUS_TTL_DAYS must not exceed "
+                "BEACON_LEDGER_EPHEMERAL_RETENTION_DAYS"
+            )
+        return self
+
     @property
     def ai_enabled(self) -> bool:
         return self.ai_base_url is not None
