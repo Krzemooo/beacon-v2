@@ -1,5 +1,5 @@
-"""The agent's settings: ``~/.beacon/agent/config.toml``, written by
-``beacon-agent install`` and read once at start.
+"""The agent's settings: ``~/.beacon/agent/config.toml``, written by hand
+(see agent/README.md) and read once at start.
 
 Example::
 
@@ -12,23 +12,33 @@ Example::
     tmux_socket = ""                            # optional `tmux -L` name
     ca_file = ""                                # optional private CA bundle
     tls_allow_legacy_ca = false
+    allow_insecure_http = false                 # see below
+
+``beacon_url`` must be ``https://``: the socket carries the machine token
+and the commands that start sessions, so on a plain ``http://`` connection
+anyone on the network path could read the one and forge the other. Only a
+loopback address (Beacon on this machine) is accepted over ``http://``
+without ``allow_insecure_http = true``, which is the operator's explicit
+choice for a network they trust.
 
 Two environment variables override the file, as for the reporter:
 ``BEACON_CA_FILE`` and ``BEACON_TLS_ALLOW_LEGACY_CA=1``. ``BEACON_AGENT_HOME``
 moves the whole directory (tests use it; nobody else needs to).
 
-``tomllib`` (standard library since 3.11) only reads TOML; the installer
-writes the file with ``render()`` below.
+``tomllib`` (standard library since 3.11) only reads TOML; ``render()``
+below writes a file it can read.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 DEFAULT_MAX_CONCURRENT = 2
 TRUE = ("1", "true", "yes", "on")
@@ -59,6 +69,7 @@ class Config:
     tmux_socket: str = ""
     ca_file: Path | None = None
     tls_allow_legacy_ca: bool = False
+    allow_insecure_http: bool = False
     # How long an interactive session gets to draw its first screen before
     # the prompt is pasted in.
     interactive_ready_s: float = 15.0
@@ -121,13 +132,22 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         with path.open("rb") as handle:
             raw = tomllib.load(handle)
     except FileNotFoundError:
-        raise ConfigError(f"{path} does not exist; run `beacon-agent install` first") from None
+        raise ConfigError(f"{path} does not exist; create it (see agent/README.md)") from None
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
 
     url = raw.get("beacon_url")
     if not isinstance(url, str) or not url.startswith(("http://", "https://")):
         raise ConfigError("beacon_url must be an http:// or https:// URL")
+    insecure = raw.get("allow_insecure_http", False)
+    if not isinstance(insecure, bool):
+        raise ConfigError("allow_insecure_http must be true or false")
+    if url.startswith("http://") and not insecure and not is_loopback(url):
+        raise ConfigError(
+            "beacon_url must be https:// (the connection carries the machine token and "
+            "the commands that start sessions); set allow_insecure_http = true only for "
+            "a network you trust"
+        )
     token_file = _path(raw.get("token_file"), "token_file")
     if token_file is None:
         token_file = Path.home() / ".beacon" / "token"
@@ -165,6 +185,7 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         ca_file=ca_file,
         tls_allow_legacy_ca=legacy,
         interactive_ready_s=float(ready),
+        allow_insecure_http=insecure,
         extra={k: v for k, v in raw.items() if k not in KNOWN_KEYS},
     )
 
@@ -181,8 +202,20 @@ KNOWN_KEYS = frozenset(
         "ca_file",
         "tls_allow_legacy_ca",
         "interactive_ready_s",
+        "allow_insecure_http",
     }
 )
+
+
+def is_loopback(url: str) -> bool:
+    """Does ``url`` name this machine (``localhost`` or a loopback address)?"""
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _toml_str(value: str) -> str:

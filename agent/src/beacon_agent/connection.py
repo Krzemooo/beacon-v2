@@ -224,7 +224,7 @@ class Agent:
         if status in (401, CLOSE_REVOKED):
             fix = "the machine token is unknown or revoked; re-enroll this machine"
         else:
-            fix = "enable the agent for this machine on Beacon's Machines page"
+            fix = "the agent is not enabled for this machine (or on this Beacon); ask its operator"
         log.warning("Beacon refused the agent (%s %s): %s", status, detail, fix)
         self._set_status("refused", f"{status}: {fix}")
 
@@ -383,7 +383,7 @@ class Agent:
 
     async def _execute(self, action: protocol.Action) -> None:
         try:
-            result = await self.executor.run(action)
+            result = protocol.sendable_result(await self.executor.run(action))
             self.actionlog.finish(action.action_id, result)
         finally:
             self._inflight.discard(action.action_id)

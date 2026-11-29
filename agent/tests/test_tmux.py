@@ -177,3 +177,22 @@ def test_interactive_start_obeys_the_allowed_roots(
 
     assert run(scenario()) == "cwd_not_allowed"
     assert _sessions(socket_name) == []
+
+
+def test_a_directory_with_a_hash_in_its_name_is_taken_literally(
+    tmp_path: Path, fake_claude: Path, socket_name: str
+) -> None:
+    """tmux expands formats in the start directory; the agent's cwd is a
+    path, never a format."""
+
+    async def scenario() -> tuple[Path, Harness]:
+        async with harness(tmp_path, fake_claude, socket_name) as h:
+            odd = h.root / "a#{session_name}b"
+            odd.mkdir()
+            ok(await h.do("start_session", mode="interactive", cwd=str(odd), prompt="hi"))
+            await _typed(h, 1)
+            return odd, h
+
+    odd, h = run(scenario())
+    launch = next(c for c in h.calls() if c.get("interactive"))
+    assert Path(launch["cwd"]).resolve() == odd.resolve()

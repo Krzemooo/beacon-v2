@@ -31,8 +31,9 @@ PENDING = "pending"
 
 
 def write_private(path: Path, text: str) -> None:
-    """Write ``text`` atomically (temp file, then rename), mode 0600."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Write ``text`` atomically (temp file, then rename), mode 0600, in a
+    directory only the user may read (if this creates it)."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
@@ -75,7 +76,7 @@ class ActionLog:
         """One line in actions.jsonl."""
         record = {"at": iso(utcnow()), "event": event, **fields}
         line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._rotate_if_needed()
         # O_APPEND: every write goes to the end, even with two writers.
         # The mode applies only when the file is created.

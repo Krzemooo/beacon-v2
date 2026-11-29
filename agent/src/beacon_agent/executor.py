@@ -10,6 +10,7 @@ clear reason rather than failing later (PLAN-009 "Claude Code flag drift").
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any
@@ -34,6 +35,9 @@ class SessionExecutor(Executor):
         super().__init__()
         self.config = config
         self.registry = Registry(config.state_file)
+        # Held from "is there room for one more session" until the new one
+        # is registered, so concurrent starts cannot exceed max_concurrent.
+        self.launching = asyncio.Lock()
         self.caps: dict[str, Any] = {"headless": False, "interactive": False, "resume": False}
         # Why there is no headless capability, when there is none.
         self.claude_problem: str | None = None

@@ -9,8 +9,8 @@ Linux), so a human can ``tmux attach -t beacon-<id>`` and take over.
   newline inside the text does not submit early) and, to submit,
   ``send-keys Enter``. Nothing is ever typed through ``send-keys`` text,
   and nothing passes through a shell.
-* stop: paste ``/exit`` and Enter, then ``kill-session`` after the grace
-  period.
+* stop: Escape (so no open permission dialog takes the Enter), paste
+  ``/exit`` and Enter, then ``kill-session`` after the grace period.
 
 Only sessions this agent started (managed) are ever touched. Every tmux
 call is bounded and never raises, like the reporter's ``tmux_capture``.
@@ -26,6 +26,7 @@ import subprocess
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from beacon_agent import procs
 from beacon_agent.actions import guards
 from beacon_agent.actions.base import ActionFailed
 from beacon_agent.config import Config
@@ -44,6 +45,12 @@ TMUX_VERSION = re.compile(r"(\d+)\.(\d+)")
 
 def session_name(session_id: str) -> str:
     return "beacon-" + session_id[:8]
+
+
+def tmux_literal(text: str) -> str:
+    """``text`` as tmux reads it literally where it expands formats (the
+    ``-c`` directory): ``#`` starts a format there, ``##`` is a plain ``#``."""
+    return text.replace("#", "##")
 
 
 class Tmux:
@@ -82,8 +89,7 @@ class Tmux:
                 TMUX_TIMEOUT_S,
             )
         except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                proc.kill()
+            await procs.kill_and_reap(proc)
             return -1, "tmux timed out"
         return proc.returncode or 0, out.decode("utf-8", "replace")
 
@@ -128,7 +134,6 @@ class Tmux:
         if not self.executor.caps.get("interactive"):
             raise ActionFailed("unsupported", "interactive sessions are not available here")
         cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
-        guards.capacity(self.executor.running(), self.config.max_concurrent)
         claude = guards.claude_executable(self.config.claude_path)
         session_id = str(uuid.uuid4())
         name = session_name(session_id)
@@ -137,22 +142,27 @@ class Tmux:
             command += ["--model", params.model]
         if params.allowed_tools:
             command += ["--allowedTools", *params.allowed_tools]
-        code, out = await self.tmux(
-            "new-session", "-d", "-s", name, "-c", str(cwd), "-x", "200", "-y", "50", "--", *command
-        )
-        if code != 0:
-            raise ActionFailed("spawn_failed", f"tmux new-session failed: {out.strip()[:200]}")
-        managed = Managed(
-            session_id=session_id,
-            mode="interactive",
-            cwd=str(cwd),
-            tmux_target=name,
-            permission_mode=params.permission_mode,
-            allowed_tools=list(params.allowed_tools),
-            model=params.model,
-            name=params.name,
-        )
-        self.registry.add(managed)
+        # Checking the limit and counting the new session are one step (see
+        # SessionExecutor.launching); the prompt is pasted after, unlocked.
+        async with self.executor.launching:
+            guards.capacity(self.executor.running(), self.config.max_concurrent)
+            code, out = await self.tmux(
+                "new-session", "-d", "-s", name, "-c", tmux_literal(str(cwd)),
+                "-x", "200", "-y", "50", "--", *command,
+            )  # fmt: skip
+            if code != 0:
+                raise ActionFailed("spawn_failed", f"tmux new-session failed: {out.strip()[:200]}")
+            managed = Managed(
+                session_id=session_id,
+                mode="interactive",
+                cwd=str(cwd),
+                tmux_target=name,
+                permission_mode=params.permission_mode,
+                allowed_tools=list(params.allowed_tools),
+                model=params.model,
+                name=params.name,
+            )
+            self.registry.add(managed)
         self._ensure_watcher()
         if params.prompt is not None:
             await self._wait_ready(name)
@@ -172,6 +182,10 @@ class Tmux:
         if not await self.alive(name):
             await self._report(managed)
             return {"session_id": managed.session_id, "already_exited": True}
+        # Escape first: if Claude Code is showing a permission dialog, the
+        # Enter that submits /exit would otherwise answer it, and "yes" is
+        # its default. Escape declines it and leaves the input box.
+        await self.tmux("send-keys", "-t", f"={name}:", "Escape")
         with contextlib.suppress(ActionFailed):
             await self.paste(name, "/exit", submit=True)
         loop = asyncio.get_running_loop()

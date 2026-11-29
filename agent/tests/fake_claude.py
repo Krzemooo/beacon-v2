@@ -76,8 +76,9 @@ def interactive(argv: list) -> int:
     print("fake claude ready >", flush=True)
     for line in sys.stdin:
         text = line.rstrip("\n")
-        # Bracketed paste markers, if the terminal added them.
-        text = text.replace("\x1b[200~", "").replace("\x1b[201~", "")
+        # Bracketed paste markers, if the terminal added them, and a lone
+        # Escape (a real claude closes a dialog or clears with it).
+        text = text.replace("\x1b[200~", "").replace("\x1b[201~", "").replace("\x1b", "")
         record({"typed": text})
         print(f"got: {text}", flush=True)
         if text.strip() == "/exit":

@@ -18,15 +18,23 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import os
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from beacon_agent import procs
 from beacon_agent.actions import guards
 from beacon_agent.actions.base import ActionFailed
 from beacon_agent.config import Config
-from beacon_agent.protocol import RESULT_TEXT_LIMIT, SendInput, StartSession, StopSession
+from beacon_agent.protocol import (
+    RESULT_TEXT_LIMIT,
+    SendInput,
+    StartSession,
+    StopSession,
+    clean_text,
+)
 from beacon_agent.registry import Managed, Registry
 
 if TYPE_CHECKING:  # only for the type checker: no import cycle at run time
@@ -39,8 +47,15 @@ TAIL_BYTES = 1024 * 1024
 WATCH_POLL_S = 1.0
 
 
+def open_private(path: Path) -> BinaryIO:
+    """``path`` opened for appending, created with mode 0600 if new."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    return os.fdopen(fd, "ab")
+
+
 def outcome(run_file: Path) -> dict[str, Any]:
-    """What the run's last ``result`` line says (stream-json)."""
+    """What the run's last ``result`` line says (stream-json), made safe to
+    send: no control characters, no cost that is not a finite number."""
     try:
         with run_file.open("rb") as handle:
             size = handle.seek(0, 2)
@@ -58,9 +73,9 @@ def outcome(run_file: Path) -> dict[str, Any]:
             found = item
     data: dict[str, Any] = {}
     if isinstance(found.get("result"), str):
-        data["result_text"] = found["result"][:RESULT_TEXT_LIMIT]
+        data["result_text"] = clean_text(found["result"])[:RESULT_TEXT_LIMIT]
     cost = found.get("total_cost_usd")
-    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and math.isfinite(cost):
         data["cost_usd"] = float(cost)
     if isinstance(found.get("is_error"), bool):
         data["is_error"] = found["is_error"]
@@ -97,13 +112,13 @@ class Headless:
 
     async def _launch(self, managed: Managed, text: str, *, resume: bool) -> int:
         argv = self._argv(managed, resume=resume)
-        self.config.runs_dir.mkdir(parents=True, exist_ok=True)
+        # The transcripts are the user's: only they may read the directory,
+        # and each file is created 0600 (not created, then narrowed).
+        self.config.runs_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         run_file = self.run_file(managed.session_id)
         err_file = run_file.with_suffix(".err")
         # Append: a resumed session's output follows its first run's.
-        with run_file.open("ab") as out, err_file.open("ab") as err:
-            run_file.chmod(0o600)
-            err_file.chmod(0o600)
+        with open_private(run_file) as out, open_private(err_file) as err:
             try:
                 proc = await procs.spawn(
                     argv, cwd=Path(managed.cwd), stdin_text=text, stdout=out, stderr=err
@@ -116,7 +131,6 @@ class Headless:
 
     async def start(self, params: StartSession) -> dict[str, Any]:
         cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
-        guards.capacity(self.executor.running(), self.config.max_concurrent)
         if not self.executor.caps.get("headless"):
             raise ActionFailed("unsupported", self.executor.claude_problem or "no headless claude")
         assert params.prompt is not None  # the protocol requires one for headless
@@ -129,29 +143,36 @@ class Headless:
             model=params.model,
             name=params.name,
         )
-        pid = await self._launch(managed, params.prompt, resume=False)
-        managed.pid = pid
-        self.registry.add(managed)
+        # Checking the limit and counting the new run are one step, so two
+        # starts arriving together cannot both pass the check.
+        async with self.executor.launching:
+            guards.capacity(self.executor.running(), self.config.max_concurrent)
+            pid = await self._launch(managed, params.prompt, resume=False)
+            managed.pid = pid
+            self.registry.add(managed)
         return {"session_id": managed.session_id, "mode": "headless", "pid": pid}
 
     async def send(self, managed: Managed, params: SendInput) -> dict[str, Any]:
         """Resume a finished headless session with ``text`` as the next turn."""
-        if managed.state == "running":
-            raise ActionFailed("busy", "the session's run has not finished; send it later")
         if not params.submit:
             raise ActionFailed("invalid_params", "a headless session takes whole messages")
         if not self.executor.caps.get("resume"):
             raise ActionFailed("unsupported", "this claude cannot resume sessions")
         # The cwd is checked again: the roots may have changed since.
         guards.allowed_cwd(managed.cwd, self.config.allowed_roots)
-        guards.capacity(self.executor.running(), self.config.max_concurrent)
-        pid = await self._launch(managed, params.text, resume=True)
-        managed.state = "running"
-        managed.pid = pid
-        managed.exited_at = None
-        managed.exit_code = None
-        managed.runs += 1
-        self.registry.save()
+        # The same lock as a start: two inputs arriving together must not
+        # both resume the session.
+        async with self.executor.launching:
+            if managed.state == "running":
+                raise ActionFailed("busy", "the session's run has not finished; send it later")
+            guards.capacity(self.executor.running(), self.config.max_concurrent)
+            pid = await self._launch(managed, params.text, resume=True)
+            managed.state = "running"
+            managed.pid = pid
+            managed.exited_at = None
+            managed.exit_code = None
+            managed.runs += 1
+            self.registry.save()
         return {"session_id": managed.session_id, "mode": "headless", "pid": pid, "resumed": True}
 
     async def stop(self, managed: Managed, params: StopSession) -> dict[str, Any]:
@@ -197,7 +218,7 @@ class Headless:
         for managed in self.registry.running():
             if managed.mode != "headless":
                 continue
-            if managed.pid is not None and procs.pid_alive(managed.pid):
+            if managed.pid is not None and await procs.is_run_of(managed.pid, managed.session_id):
                 self._watch(managed.session_id, managed.pid, None)
             else:
                 await self._report(managed.session_id, None)

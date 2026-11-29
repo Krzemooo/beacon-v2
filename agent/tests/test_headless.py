@@ -17,6 +17,7 @@ from typing import Any, TypeVar
 import pytest
 
 from beacon_agent import procs, protocol
+from beacon_agent.actions.headless import outcome
 from beacon_agent.executor import SessionExecutor
 from beacon_agent.registry import Managed
 from tests.fakes import make_config
@@ -154,6 +155,7 @@ def test_start_runs_claude_with_its_own_session_id(tmp_path: Path, fake_claude: 
     assert '"type": "result"' in run_file.read_text()
     if sys.platform != "win32":
         assert stat.S_IMODE(run_file.stat().st_mode) == 0o600
+        assert stat.S_IMODE(h.config.runs_dir.stat().st_mode) == 0o700
     listed = h.executor.registry.get(session_id)
     assert listed is not None and listed.state == "exited"
 
@@ -209,6 +211,41 @@ def test_max_concurrent(tmp_path: Path, fake_claude: Path) -> None:
             return error(third)
 
     assert run(scenario()) == "limit_reached"
+
+
+def test_starts_arriving_together_stay_within_max_concurrent(
+    tmp_path: Path, fake_claude: Path
+) -> None:
+    async def scenario() -> list[dict[str, Any]]:
+        async with Harness(tmp_path, fake_claude, max_concurrent=1) as h:
+            start = {"mode": "headless", "cwd": str(h.root), "prompt": "SLEEP 30"}
+            return list(
+                await asyncio.gather(h.do("start_session", **start), h.do("start_session", **start))
+            )
+
+    results = run(scenario())
+    assert sorted(r["ok"] for r in results) == [False, True]
+    assert [r["error"]["code"] for r in results if not r["ok"]] == ["limit_reached"]
+
+
+def test_two_inputs_arriving_together_resume_the_session_once(
+    tmp_path: Path, fake_claude: Path
+) -> None:
+    async def scenario() -> tuple[list[dict[str, Any]], int]:
+        async with Harness(tmp_path, fake_claude) as h:
+            started = ok(await h.do("start_session", mode="headless", cwd=str(h.root), prompt="go"))
+            await h.wait_exit()
+            sid = started["session_id"]
+            results = await asyncio.gather(
+                h.do("send_input", session_id=sid, text="SLEEP 30"),
+                h.do("send_input", session_id=sid, text="SLEEP 30"),
+            )
+            return list(results), len(h.executor.headless.procs)
+
+    results, running = run(scenario())
+    assert sorted(r["ok"] for r in results) == [False, True]
+    assert [r["error"]["code"] for r in results if not r["ok"]] == ["busy"]
+    assert running == 1  # one claude --resume, not two
 
 
 def test_send_input_resumes_a_finished_session_and_is_busy_while_running(
@@ -320,6 +357,33 @@ def test_runs_that_ended_while_the_agent_was_down_are_reported(
 
     exits = run(scenario())
     assert exits[0]["result_text"] == "done earlier" and exits[0]["exit_code"] is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no ps; the pid check alone")
+def test_a_reused_pid_is_not_taken_for_an_earlier_run(tmp_path: Path, fake_claude: Path) -> None:
+    """After a reboot the pid in state.json can be some other process: it is
+    reported as ended, never watched (or later signalled) as the run."""
+
+    async def scenario() -> list[dict[str, Any]]:
+        h = Harness(tmp_path, fake_claude)
+        sid = str(uuid.uuid4())
+        # This test's own process: alive, and certainly not that run.
+        h.executor.registry.add(
+            Managed(session_id=sid, mode="headless", cwd=str(h.root), pid=os.getpid())
+        )
+        async with h:
+            return await h.wait_exit()
+
+    exits = run(scenario())
+    assert exits[0]["exit_code"] is None
+
+
+def test_the_reported_outcome_carries_no_control_characters(tmp_path: Path) -> None:
+    run_file = tmp_path / "run.jsonl"
+    line = {"type": "result", "result": "done\x00\x1b[2J ok\n", "total_cost_usd": float("nan")}
+    run_file.write_text(json.dumps(line) + "\n")
+
+    assert outcome(run_file) == {"result_text": "done[2J ok\n"}
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable bit")

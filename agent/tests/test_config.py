@@ -66,6 +66,7 @@ def test_http_url_maps_to_ws(tmp_path: Path) -> None:
         {"max_concurrent": True},
         {"claude_path": "claude"},
         {"tmux_socket": "a b"},
+        {"allow_insecure_http": "yes"},
     ],
 )
 def test_invalid_settings(tmp_path: Path, values: dict[str, object]) -> None:
@@ -74,7 +75,7 @@ def test_invalid_settings(tmp_path: Path, values: dict[str, object]) -> None:
 
 
 def test_missing_file(tmp_path: Path) -> None:
-    with pytest.raises(ConfigError, match="beacon-agent install"):
+    with pytest.raises(ConfigError, match="does not exist"):
         config.load(tmp_path / "nope.toml", env={})
 
 
@@ -99,3 +100,28 @@ def test_check_prints_what_it_would_do(tmp_path: Path, capsys: pytest.CaptureFix
 def test_check_fails_without_a_token(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["--config", str(write(tmp_path)), "check"]) == 1
     assert "cannot read the machine token" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://beacon.example", "http://192.0.2.10:8000", "http://localhost.example"],
+)
+def test_plain_http_to_another_host_is_refused(tmp_path: Path, url: str) -> None:
+    with pytest.raises(ConfigError, match="https://"):
+        config.load(write(tmp_path, beacon_url=url), env={})
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8000", "http://127.0.0.1:8000", "http://[::1]"])
+def test_plain_http_to_this_machine_is_accepted(tmp_path: Path, url: str) -> None:
+    assert config.load(write(tmp_path, beacon_url=url), env={}).ws_url.startswith("ws://")
+
+
+def test_plain_http_elsewhere_needs_the_operators_choice(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "token").write_text("bm_abc\n")
+    path = write(tmp_path, beacon_url="http://beacon.example", allow_insecure_http=True)
+
+    assert config.load(path, env={}).allow_insecure_http
+    assert main(["--config", str(path), "check"]) == 0
+    assert "not encrypted" in capsys.readouterr().out

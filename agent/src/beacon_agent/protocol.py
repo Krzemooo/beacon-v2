@@ -73,9 +73,14 @@ PERMISSION_MODES = frozenset({"default", "acceptEdits", "plan"})
 
 # Permission-rule syntax: a tool name, optionally with a specifier in
 # parentheses ("Bash(npm test *)", "mcp__server__tool"). No control
-# characters: each rule becomes one argv item, never shell text.
-TOOL_RULE = re.compile(r"[A-Za-z0-9_.*\-]{1,100}(\([^\x00-\x1f\x7f]{0,180}\))?")
-MODEL_ALIAS = re.compile(r"[A-Za-z0-9._\-\[\]]{1,100}")
+# characters: each rule becomes one argv item, never shell text. Neither a
+# rule nor a model may start with "-": claude would read it as another flag.
+TOOL_RULE = re.compile(r"[A-Za-z0-9_.*][A-Za-z0-9_.*\-]{0,99}(\([^\x00-\x1f\x7f]{0,180}\))?")
+MODEL_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}")
+# Control characters a prompt or typed text may not hold: all but tab,
+# newline and carriage return. An escape character could end a terminal's
+# bracketed paste early and turn the rest of the text into keystrokes.
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 SESSION_NAME = re.compile(r"[A-Za-z0-9._\- ]{1,100}")
 
 
@@ -184,6 +189,19 @@ def _opt_str(value: Any, name: str, *, max_len: int) -> str | None:
     return None if value is None else _str(value, name, max_len=max_len)
 
 
+def _text(value: Any, name: str) -> str:
+    """A prompt or text typed into a session."""
+    text = _str(value, name, max_len=MAX_TEXT)
+    if CONTROL_CHARS.search(text):
+        raise ProtocolError(f"{name} contains control characters")
+    return text
+
+
+def clean_text(text: str) -> str:
+    """Session output reported to Beacon, without control characters."""
+    return CONTROL_CHARS.sub("", text)
+
+
 def _int(value: Any, name: str, *, low: int, high: int) -> int:
     if type(value) is not int or not low <= value <= high:
         raise ProtocolError(f"{name} must be an integer {low}-{high}")
@@ -270,7 +288,7 @@ def parse_params(kind: str, params: Any) -> Params:
         cwd = _str(params["cwd"], "cwd", max_len=MAX_PATH)
         if not is_absolute(cwd):
             raise ProtocolError("cwd must be an absolute path")
-        prompt = _opt_str(params.get("prompt"), "prompt", max_len=MAX_TEXT)
+        prompt = None if params.get("prompt") is None else _text(params["prompt"], "prompt")
         if mode == "headless" and prompt is None:
             raise ProtocolError("a headless session needs a prompt")
         permission_mode = params.get("permission_mode", "default")
@@ -306,7 +324,7 @@ def parse_params(kind: str, params: Any) -> Params:
         _keys(params, {"session_id", "text"}, {"submit"}, kind)
         return SendInput(
             session_id=_uuid(params["session_id"], "session_id"),
-            text=_str(params["text"], "text", max_len=MAX_TEXT),
+            text=_text(params["text"], "text"),
             submit=_bool(params.get("submit", True), "submit"),
         )
     _keys(params, {"session_id"}, {"grace_s"}, kind)
@@ -482,3 +500,13 @@ def result_ok(action_id: str, result: dict[str, Any]) -> dict[str, Any]:
 
 def result_error(action_id: str, code: ErrorCode, message: str) -> dict[str, Any]:
     return {"action_id": action_id, "ok": False, "error": {"code": code, "message": message[:2000]}}
+
+
+def sendable_result(result: dict[str, Any]) -> dict[str, Any]:
+    """``result`` if its frame fits in MAX_FRAME_BYTES, else an error saying
+    so: a frame that cannot be sent would leave the action without an answer."""
+    try:
+        encode("action_result", result)
+    except ProtocolError:
+        return result_error(result["action_id"], "internal", "the result is too large to send")
+    return result

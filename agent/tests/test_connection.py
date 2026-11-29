@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -108,10 +109,10 @@ def test_refused_upgrade_waits_the_auth_backoff(tmp_path: Path, status: int) -> 
 
     early, detail = asyncio.run(scenario())
     assert early == 1
-    assert ("Machines page" if status == 403 else "re-enroll") in detail
+    assert ("ask its operator" if status == 403 else "re-enroll") in detail
 
 
-@pytest.mark.parametrize(("code", "word"), [(4401, "re-enroll"), (4403, "Machines page")])
+@pytest.mark.parametrize(("code", "word"), [(4401, "re-enroll"), (4403, "ask its operator")])
 def test_close_4401_and_4403_wait_the_auth_backoff(tmp_path: Path, code: int, word: str) -> None:
     async def revoke(beacon: FakeBeacon, ws: ServerConnection) -> None:
         await ws.close(code, "no")
@@ -286,18 +287,19 @@ def test_list_sessions_returns_the_managed_sessions(tmp_path: Path) -> None:
         await ws.send(action("list_sessions", {}))
         await beacon.collect(ws)
 
+    session_id = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
+    # A run of that session that is still alive: a process whose command
+    # line names it, as claude's does.
+    still_running = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "--session-id", session_id]
+    )
+
     async def scenario() -> dict[str, Any]:
         async with FakeBeacon(script) as beacon:
             cfg = make_config(tmp_path, beacon.port)
             executor = SessionExecutor(cfg)
             executor.registry.add(
-                # This test's own pid: a run that is still alive.
-                Managed(
-                    session_id="3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c",
-                    mode="headless",
-                    cwd="/w",
-                    pid=os.getpid(),
-                )
+                Managed(session_id=session_id, mode="headless", cwd="/w", pid=still_running.pid)
             )
             agent = make_agent(cfg, executor)
             run = asyncio.create_task(agent.run_forever())
@@ -308,6 +310,10 @@ def test_list_sessions_returns_the_managed_sessions(tmp_path: Path) -> None:
             assert hello["managed"][0]["session_id"].startswith("3f0c")
             return result["data"]
 
-    result = asyncio.run(scenario())
+    try:
+        result = asyncio.run(scenario())
+    finally:
+        still_running.kill()
+        still_running.wait()
     assert result["ok"] is True
     assert [s["session_id"][:4] for s in result["result"]["sessions"]] == ["3f0c"]

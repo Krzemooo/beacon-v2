@@ -46,6 +46,8 @@ def describe(config: Config) -> list[str]:
         lines.append(f"CA file:         {config.ca_file}")
     if config.tls_allow_legacy_ca:
         lines.append("TLS:             private CAs without keyUsage accepted")
+    if config.ws_url.startswith("ws://"):
+        lines.append("Warning:         plain http://, the token and commands are not encrypted")
     for key in sorted(config.extra):
         lines.append(f"Unknown setting: {key} (ignored)")
     return lines
@@ -87,6 +89,9 @@ def cmd_run(args: argparse.Namespace) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    # websockets logs every request header at DEBUG, the Authorization
+    # header (the machine token) included: never let --verbose print it.
+    logging.getLogger("websockets").setLevel(logging.INFO)
     try:
         config = _config(args)
         token = config.read_token()

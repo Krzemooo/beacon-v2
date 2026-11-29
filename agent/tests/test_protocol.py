@@ -119,3 +119,50 @@ def test_binary_frames_are_refused() -> None:
 @pytest.mark.parametrize("cwd", ["/home/u", "C:\\Users\\u\\src", "\\\\server\\share\\x"])
 def test_absolute_paths_of_either_os(cwd: str) -> None:
     assert protocol.is_absolute(cwd)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["\x00", "ok\x1b[201~more", "\x07", "\x7f", "\x9b2J", "\x0b"],
+    ids=["nul", "escape", "bell", "delete", "c1-csi", "vertical-tab"],
+)
+def test_control_characters_in_typed_text_and_prompts_are_refused(text: str) -> None:
+    session = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
+    with pytest.raises(ProtocolError, match="control characters|NUL"):
+        protocol.parse_params("send_input", {"session_id": session, "text": text})
+    with pytest.raises(ProtocolError, match="control characters|NUL"):
+        protocol.parse_params("start_session", {"mode": "headless", "cwd": "/w", "prompt": text})
+
+
+def test_tabs_and_line_breaks_are_text() -> None:
+    session = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
+    text = "first\tline\r\nsecond line\n"
+    params = protocol.parse_params("send_input", {"session_id": session, "text": text})
+    assert isinstance(params, protocol.SendInput) and params.text == text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"allowed_tools": ["-x"]},
+        {"allowed_tools": ["--dangerously-skip-permissions"]},
+        {"model": "-m"},
+    ],
+    ids=["tool-short-flag", "tool-long-flag", "model-flag"],
+)
+def test_nothing_that_claude_could_read_as_a_flag(params: dict[str, object]) -> None:
+    with pytest.raises(ProtocolError):
+        protocol.parse_params(
+            "start_session", {"mode": "headless", "cwd": "/w", "prompt": "x", **params}
+        )
+
+
+def test_a_result_too_large_to_send_becomes_an_error() -> None:
+    action_id = "4d5e6f7a-8b9c-4d0e-8f1a-2b3c4d5e6f70"
+    big = protocol.result_ok(action_id, {"sessions": ["x" * protocol.MAX_FRAME_BYTES]})
+    small = protocol.result_ok(action_id, {"sessions": []})
+
+    assert protocol.sendable_result(small) == small
+    assert protocol.sendable_result(big) == protocol.result_error(
+        action_id, "internal", "the result is too large to send"
+    )

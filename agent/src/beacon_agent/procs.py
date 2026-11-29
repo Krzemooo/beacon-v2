@@ -26,6 +26,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -119,6 +120,21 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+async def is_run_of(pid: int, session_id: str) -> bool:
+    """Is ``pid`` still the claude run of ``session_id``? After a reboot (or
+    a long while) the pid an earlier agent wrote down can belong to an
+    unrelated process, which must be neither waited for nor signalled; its
+    command line (``--session-id``/``--resume <id>``) says whether it is
+    ours. Windows has no ``ps``: the pid check alone."""
+    if not pid_alive(pid):
+        return False
+    if IS_WINDOWS:
+        return True
+    ps = shutil.which("ps") or "/bin/ps"
+    found = await run_capture([ps, "-ww", "-o", "command=", "-p", str(pid)])
+    return found is not None and found[0] == 0 and session_id in found[1]
+
+
 def _windows_pid_alive(pid: int) -> bool:
     # os.kill on Windows *terminates* for any signal but the two console
     # events, so it cannot be used as a probe; ask the kernel instead.
@@ -205,6 +221,14 @@ async def stop(pid: int, grace_s: float, proc: asyncio.subprocess.Process | None
     await wait_gone(pid, 2.0, proc)
 
 
+async def kill_and_reap(proc: asyncio.subprocess.Process) -> None:
+    """End a short helper command that ran out of time, and wait for it, so
+    no killed process is left behind unreaped."""
+    with contextlib.suppress(ProcessLookupError):
+        proc.kill()
+    await proc.wait()
+
+
 async def run_capture(argv: list[str], seconds: float = 5.0) -> tuple[int, str] | None:
     """Run a short command (``claude --version``, ``tmux -V``) and return
     (exit code, stdout+stderr), or None when it cannot run or times out.
@@ -222,7 +246,6 @@ async def run_capture(argv: list[str], seconds: float = 5.0) -> tuple[int, str] 
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), seconds)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
+        await kill_and_reap(proc)
         return None
     return proc.returncode or 0, out.decode("utf-8", "replace")
