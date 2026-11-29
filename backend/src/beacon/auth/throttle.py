@@ -30,8 +30,9 @@ class LoginThrottle:
     def failed(self, key: str, now: float) -> None:
         self._prune(now)
         count, _ = self._failures.get(key, (0, 0.0))
-        # The window runs from the latest failure, so hammering while locked
-        # out keeps extending the lockout.
+        # The window runs from the latest failure. (Attempts made while locked
+        # out are refused before they get here, so hammering does not extend
+        # the lockout: that would let anyone keep the owner locked out.)
         self._failures[key] = (count + 1, now)
 
     def succeeded(self, key: str) -> None:

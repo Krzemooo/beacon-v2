@@ -111,6 +111,21 @@ def test_env_file_merge_keeps_user_lines(reporter: ModuleType, tmp_path: Path) -
     assert env.stat().st_mode & 0o777 == 0o600
 
 
+def test_private_files_are_0600_even_if_they_existed_wider(
+    reporter: ModuleType, tmp_path: Path
+) -> None:
+    # write_atomic keeps an existing file's mode (right for the user's own
+    # settings.json); the token must never inherit a 0644 left by an old install.
+    token = tmp_path / "token"
+    token.write_text("old\n")
+    token.chmod(0o644)
+
+    reporter.write_private(token, "new-token\n")
+
+    assert token.read_text() == "new-token\n"
+    assert token.stat().st_mode & 0o777 == 0o600
+
+
 # --- git context --------------------------------------------------------------
 
 GIT = [

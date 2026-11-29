@@ -301,7 +301,7 @@ def save_cache(path: Path, cache: dict[str, Any]) -> None:
     # contextlib.suppress(X): "run this block, and if it raises X, carry on".
     # A read-only home only means no cache.
     with contextlib.suppress(OSError):
-        write_atomic(path, json.dumps(cache, sort_keys=True), 0o600)
+        write_private(path, json.dumps(cache, sort_keys=True))
 
 
 def _number(entry: Any, key: str) -> float:
@@ -717,6 +717,13 @@ def write_atomic(path: Path, text: str, mode: int) -> None:
         raise
 
 
+def write_private(path: Path, text: str) -> None:
+    """``write_atomic`` for a file that holds a credential: always 0600, even
+    when an older install left a wider mode on the file being replaced."""
+    write_atomic(path, text, 0o600)
+    path.chmod(0o600)
+
+
 def write_settings(path: Path, settings: dict[str, Any]) -> None:
     # ensure_ascii=False keeps existing non-ASCII text as itself, so the only
     # visible change in a diff is the added entries.
@@ -756,8 +763,7 @@ def merge_env_file(path: Path, values: dict[str, str]) -> None:
     if not out:
         out = ["# Beacon reporter settings for this machine. Mode 0600; holds a credential."]
     out += [f"{key}={_shell_quote(value)}" for key, value in values.items() if key not in seen]
-    write_atomic(path, "\n".join(out) + "\n", 0o600)
-    path.chmod(0o600)
+    write_private(path, "\n".join(out) + "\n")
 
 
 def copy_into(src: Path, dst: Path) -> None:
@@ -820,7 +826,7 @@ def cmd_install(args: argparse.Namespace) -> None:
 
     token = enroll(beacon_url, args.enroll_token, machine)
     token_file = target_dir / "token"
-    write_atomic(token_file, token + "\n", 0o600)
+    write_private(token_file, token + "\n")
 
     env = {
         "BEACON_URL": beacon_url,
