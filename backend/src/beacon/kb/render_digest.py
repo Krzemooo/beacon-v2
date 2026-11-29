@@ -22,9 +22,10 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon import secret_scan
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus
-from beacon.kb import frontmatter, paths, sanitize, secrets
+from beacon.kb import frontmatter, paths, sanitize
 from beacon.kb import panel_url as kb_panel_url
 from beacon.ledger import queries
 from beacon.ledger.queries import Entry, ReadAudience
@@ -182,7 +183,7 @@ class Withheld:
     def keep(self, entries: list[Entry]) -> list[Entry]:
         kept = []
         for entry in entries:
-            if secrets.scan(entry_texts(entry)) is not None:
+            if secret_scan.scan(entry_texts(entry)) is not None:
                 self.count += 1
             else:
                 kept.append(entry)

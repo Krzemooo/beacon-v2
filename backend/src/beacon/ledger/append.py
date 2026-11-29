@@ -34,10 +34,11 @@ from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon import secret_scan
 from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, TooManyRequests, Unprocessable
-from beacon.ledger import events, partitions, queries, secrets
+from beacon.ledger import events, partitions, queries
 from beacon.ledger.schema import DECIDABLE, EntryIn, body_json, entry_texts, new_ulid
 from beacon.models import (
     AgentSession,
@@ -131,7 +132,7 @@ async def append_entry(
         raise Conflict(f"project {project.slug!r} is archived; its ledger is read-only")
     # Before any lock or write: a refused secret consumes no seq and leaves
     # no trace (the value is not even logged).
-    rule = secrets.scan(entry_texts(entry))
+    rule = secret_scan.scan(entry_texts(entry), secret_scan.ENTRY_RULES)
     if rule is not None:
         raise Unprocessable(
             f"the entry looks like it contains a secret (rule {rule.name!r}); "

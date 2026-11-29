@@ -1,53 +1,8 @@
-"""The KB export's secret scan and the sanitiser for agent text."""
+"""The sanitiser for agent text written into the KB."""
 
 import pytest
 
-from beacon.kb import sanitize, secrets
-
-
-@pytest.mark.parametrize(
-    ("text", "rule"),
-    [
-        ("-----BEGIN OPENSSH PRIVATE KEY-----", "private-key"),
-        ("token ghp_" + "a" * 36, "github-token"),
-        ("github_pat_" + "A1_" * 10, "github-pat"),
-        ("key sk-" + "x" * 30, "api-key-sk"),
-        ("AKIAABCDEFGHIJKLMNOP", "aws-access-key"),
-        ("xoxb-1234567890-abc", "slack-token"),
-        ("eyJhbGciOiJIUzI1.eyJzdWIiOiIxMjM0.SflKxwRJSMeKKF2QT4", "jwt"),
-        ("bm_" + "k" * 30, "beacon-token"),
-        ("password=hunter2hunter2", "credential-assignment"),
-        ("api_key: abcdefgh12345", "credential-assignment"),
-        ("https://user:pa55word@example.com/repo", "url-credentials"),
-        ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "bearer-header"),
-        ("token = abcdefgh12345678", "token-assignment"),
-        ("GITHUB_TOKEN=abcdefgh12345678", "token-assignment"),
-        ("export NPM_TOKEN: abcdefgh12345678", "token-assignment"),
-        ("DB_PASSWORD=hunter2hunter2", "credential-assignment"),
-        ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "authorization-basic"),
-    ],
-)
-def test_every_rule_matches(text: str, rule: str) -> None:
-    found = secrets.scan(["clean", text])
-    assert found is not None
-    assert found.name == rule
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "password: <see 1Password>",
-        "token: ${KB_SEARCH_TOKEN}",
-        "the token is in the vault",
-        "Bearer auth is required",
-        "Use sk-learn for this",
-        "set BEACON_KB_SEARCH_TOKEN in .env",
-        "max_tokens=100000000",
-        "GITHUB_TOKEN=${GITHUB_TOKEN}",
-    ],
-)
-def test_non_matches(text: str) -> None:
-    assert secrets.scan([text]) is None
+from beacon.kb import sanitize
 
 
 @pytest.mark.parametrize(

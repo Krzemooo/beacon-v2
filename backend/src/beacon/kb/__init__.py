@@ -10,7 +10,8 @@ Off unless ``BEACON_KB_URL`` is set; Beacon writes only when
 * ``frontmatter.py``: YAML front matter, titles, ADR status.
 * ``poller.py``: the ``kb.poll`` job (listing -> ``kb_pages``; ADR status
   changes -> ledger).
-* ``guard.py``, ``secrets.py``, ``sanitize.py``: how Beacon writes safely.
+* ``guard.py``, ``sanitize.py``: how Beacon writes safely (the secret scan is
+  ``beacon.secret_scan``).
 * ``render_digest.py``, ``render_log.py``, ``writer.py``: the ``80-Agents/``
   pages and the ``kb.write`` job.
 * ``adr.py``: a new ADR page when a decision is accepted.
