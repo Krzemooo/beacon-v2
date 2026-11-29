@@ -38,6 +38,7 @@ from beacon.domain.actions import (
     Policy,
     ProposalStatus,
 )
+from beacon.domain.audience import AUDIENCES
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 
@@ -141,6 +142,10 @@ class Event(Base):
     __table_args__ = (Index("ix_events_session_id_received_at", "session_id", "received_at"),)
 
 
+def _in(values: list[str]) -> str:
+    return "(" + ", ".join(f"'{value}'" for value in values) + ")"
+
+
 class Machine(Base):
     """A machine enrolled through the panel, with its own reporter token."""
 
@@ -154,8 +159,12 @@ class Machine(Base):
     enrolled_at: Mapped[datetime] = mapped_column(Timestamp)
     last_seen_at: Mapped[datetime | None] = mapped_column(Timestamp)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # Which ledger entries this machine's sessions may read (domain/audience.py).
+    # Set by the operator at enrollment, never by the machine.
+    audience: Mapped[str] = mapped_column(Text, server_default=text("'cloud'"))
 
     __table_args__ = (
+        CheckConstraint(f"audience IN {_in(list(AUDIENCES))}", name="audience"),
         # One live machine per name; revoked ones keep their name for history.
         # A "partial" index: it only covers rows matching the WHERE.
         Index(
@@ -180,6 +189,10 @@ class Enrollment(Base):
     machine_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey("machines.machine_id", ondelete="SET NULL")
     )
+    # The audience the machine this invitation creates will have.
+    audience: Mapped[str] = mapped_column(Text, server_default=text("'cloud'"))
+
+    __table_args__ = (CheckConstraint(f"audience IN {_in(list(AUDIENCES))}", name="audience"),)
 
 
 class Project(Base):
@@ -327,10 +340,6 @@ class WorkerHeartbeat(Base):
 ACTOR_KINDS_SQL = (
     "('human', 'machine', 'session', 'orchestrator', 'policy', 'agent_conn', 'system')"
 )
-
-
-def _in(values: list[str]) -> str:
-    return "(" + ", ".join(f"'{value}'" for value in values) + ")"
 
 
 class Task(Base):

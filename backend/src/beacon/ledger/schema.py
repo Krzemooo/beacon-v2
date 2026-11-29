@@ -57,7 +57,6 @@ Trust = Literal["human", "reviewed", "agent", "system", "kb"]
 Confidence = Literal["low", "medium", "high"]
 # Who a digest is rendered for. `cloud`: the prompt leaves the network, so
 # only `shared` entries; `lan`: a model inside it, so everything.
-Audience = Literal["cloud", "lan"]
 
 MAX_SUMMARY = 200
 MAX_SUBJECT = 200

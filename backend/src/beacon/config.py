@@ -114,10 +114,6 @@ class Settings(BaseSettings):
     ledger_ephemeral_retention_days: int = Field(default=30, ge=1, le=3650)
     # Appends per session per minute (429 beyond).
     ledger_append_per_min: int = Field(default=30, ge=1)
-    # Tools whose sessions run on a model inside the network, so they may read
-    # `lan-only` and `private` entries. Comma-separated; every other tool is
-    # "cloud". Never list a tool whose prompts leave the network.
-    ledger_lan_tools: str = "local-llm"
     # A checkpoint is written after this many new entries (and at most once
     # a day otherwise, when anything changed).
     ledger_checkpoint_every: int = Field(default=200, ge=10)
@@ -290,10 +286,6 @@ class Settings(BaseSettings):
     @property
     def stale_after(self) -> timedelta:
         return timedelta(seconds=self.stale_after_seconds)
-
-    @property
-    def ledger_lan_tool_set(self) -> frozenset[str]:
-        return frozenset(t.strip() for t in self.ledger_lan_tools.split(",") if t.strip())
 
 
 @lru_cache

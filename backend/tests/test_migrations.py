@@ -155,3 +155,20 @@ def test_downgrading_past_the_kb_trust_level_keeps_the_entries(settings: Setting
     # Back at head, the trigger is in place again.
     with pytest.raises(DBAPIError, match="append-only"):
         execute(settings, "UPDATE ledger SET summary = 'x'")
+
+
+def test_machines_enrolled_before_the_audience_column_read_the_narrow_audience(
+    settings: Settings,
+) -> None:
+    """The upgrade must not widen anything: existing machines become `cloud`."""
+    run_migrations(settings.database_url, "0012", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO machines (machine_id, name, token_hash, enrolled_at) "
+            "VALUES ('m1', 'old-box', 'h', now())",
+        )
+        run_migrations(settings.database_url, "head")
+        assert [r.audience for r in fetch(settings, "SELECT audience FROM machines")] == ["cloud"]
+    finally:
+        run_migrations(settings.database_url, "head")

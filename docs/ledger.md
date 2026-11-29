@@ -103,9 +103,15 @@ Every entry is text an agent wrote and is treated as data, never as instructions
 | `lan-only` | yes | yes | no |
 | `private` | yes | yes | no |
 
-A reader's audience is `cloud` unless its tool is listed in `BEACON_LEDGER_LAN_TOOLS`
-(default `local-llm`): a model that runs on your own network may see what a hosted model must not.
-A client may ask for a narrower audience, never a wider one. Checkpoints are rendered for the
+A reader's audience is a property of its **machine**, chosen by you when the machine is enrolled
+(**Add machine → Audience**) and changeable in the machine list. It is `cloud` unless you say `lan`:
+a machine whose sessions run a model on your own network may see what a hosted model must not.
+It is never taken from anything a session reports about itself (the `tool` field, say), because a
+prompt-injected agent could simply claim to be a local model. A client may ask for a narrower
+audience, never a wider one. The v1 shared ingest secret has no machine behind it and always reads
+`cloud`. Machines enrolled before this setting existed are `cloud`: set `lan` for the ones that run
+a local model. Treat a machine token as a project-wide credential: any session on that machine can
+read and write the ledger of any project its repository maps to. Checkpoints are rendered for the
 `cloud` audience, so they never carry `lan-only` or `private` text. `private` entries are meant to
 stay out of any later export (for example to a knowledge base).
 
@@ -117,7 +123,7 @@ sections, in priority order: decisions and conventions a human accepted; open qu
 proposed decisions; entries new since this reader's cursor, newest first (status entries only
 while fresh). An entry appears once, in its first section. When the budget runs out the rest is
 counted in a footer (`K older entries omitted`). Budgets in characters: Claude Code 10000, Codex
-8000, other CLIs 6000, `BEACON_LEDGER_LAN_TOOLS` tools 5000; a client may ask for less (at least
+8000, other CLIs 6000, `lan` machines 5000; a client may ask for less (at least
 500).
 
 Rendering is a pure function of a frozen input (golden-file tested), so the same ledger always

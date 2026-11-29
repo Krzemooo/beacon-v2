@@ -28,8 +28,8 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import get_settings
+from beacon.domain.audience import Audience
 from beacon.ledger import append, digest, events, partitions, queries
-from beacon.ledger.schema import Audience
 from beacon.models import LedgerCounter, Project
 from beacon.worker.registry import periodic
 

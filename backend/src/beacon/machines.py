@@ -63,18 +63,21 @@ async def redeem_enrollment(
     # One atomic UPDATE claims the token: two simultaneous redemptions of the
     # same token cannot both succeed, because only one of them finds the row
     # with `used_at IS NULL`.
-    enrollment_id = await db.scalar(
-        update(Enrollment)
-        .where(
-            Enrollment.token_hash == hash_token(token),
-            Enrollment.used_at.is_(None),
-            Enrollment.expires_at > now,
+    claimed = (
+        await db.execute(
+            update(Enrollment)
+            .where(
+                Enrollment.token_hash == hash_token(token),
+                Enrollment.used_at.is_(None),
+                Enrollment.expires_at > now,
+            )
+            .values(used_at=now)
+            .returning(Enrollment.enrollment_id, Enrollment.audience)
         )
-        .values(used_at=now)
-        .returning(Enrollment.enrollment_id)
-    )
-    if enrollment_id is None:
+    ).one_or_none()
+    if claimed is None:
         return None
+    enrollment_id, audience = claimed
 
     # Re-installing a machine reuses its name: retire the old credential
     # rather than refusing, so "run the install command again" always works.
@@ -93,6 +96,8 @@ async def redeem_enrollment(
         hostname=hostname,
         token_hash=hash_token(token_clear),
         enrolled_at=now,
+        # What the operator chose when creating the invitation.
+        audience=audience,
     )
     db.add(machine)
     await db.flush()  # write the machine now so the enrollment can point at it

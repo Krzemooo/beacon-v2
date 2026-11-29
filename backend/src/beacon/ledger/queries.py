@@ -35,7 +35,7 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ledger.schema import Audience
+from beacon.domain.audience import Audience
 
 # Who reads: an agent's audience, or the KB export.
 ReadAudience = Audience | Literal["kb"]

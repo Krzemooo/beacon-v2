@@ -11,8 +11,9 @@ from sqlalchemy.exc import IntegrityError
 
 from beacon import audit, machines
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
-from beacon.auth.principals import Principal
+from beacon.auth.principals import Principal, machine_audience
 from beacon.config import Settings
+from beacon.domain.audience import Audience
 from beacon.models import Enrollment, Machine
 
 # Panel routes (cookie) and machine routes (token or nothing) are separate
@@ -41,6 +42,12 @@ def base_url(request: Request, settings: Settings) -> str:
     return url
 
 
+class EnrollmentCreate(BaseModel):
+    # The ledger audience of the machine this invitation creates: `lan` only
+    # for a machine that runs a model inside your network.
+    audience: Audience = "cloud"
+
+
 class EnrollmentCreated(BaseModel):
     token: str
     expires_at: datetime
@@ -54,6 +61,7 @@ class MachineSummary(BaseModel):
     enrolled_at: datetime
     last_seen_at: datetime | None
     revoked_at: datetime | None
+    audience: Audience
 
 
 def _summary(row: Machine) -> MachineSummary:
@@ -64,12 +72,17 @@ def _summary(row: Machine) -> MachineSummary:
         enrolled_at=row.enrolled_at,
         last_seen_at=row.last_seen_at,
         revoked_at=row.revoked_at,
+        audience=machine_audience(row.audience),
     )
 
 
 @panel.post("/enrollments", response_model=EnrollmentCreated, status_code=201)
 async def create_enrollment(
-    request: Request, db: Db, settings: SettingsDep, actor: HumanPrincipal
+    request: Request,
+    db: Db,
+    settings: SettingsDep,
+    actor: HumanPrincipal,
+    body: EnrollmentCreate | None = None,
 ) -> EnrollmentCreated:
     """A single-use invitation for one machine, and the command that uses it.
 
@@ -84,9 +97,16 @@ async def create_enrollment(
         token_hash=machines.hash_token(token),
         created_at=now,
         expires_at=now + machines.ENROLLMENT_TTL,
+        audience=(body or EnrollmentCreate()).audience,
     )
     db.add(enrollment)
-    audit.record(db, actor, "machine.enrollment_create", target=enrollment.enrollment_id)
+    audit.record(
+        db,
+        actor,
+        "machine.enrollment_create",
+        target=enrollment.enrollment_id,
+        payload={"audience": enrollment.audience},
+    )
     await db.commit()
     return EnrollmentCreated(
         token=token,
@@ -114,6 +134,32 @@ async def revoke_machine(machine_id: str, db: Db, actor: HumanPrincipal) -> Mach
     if row.revoked_at is None:
         row.revoked_at = utcnow()
         audit.record(db, actor, "machine.revoke", target=machine_id, payload={"name": row.name})
+        await db.commit()
+    return _summary(row)
+
+
+class MachinePatch(BaseModel):
+    audience: Audience
+
+
+@panel.patch("/machines/{machine_id}", response_model=MachineSummary)
+async def update_machine(
+    machine_id: str, body: MachinePatch, db: Db, actor: HumanPrincipal
+) -> MachineSummary:
+    """Change which ledger audience a machine's sessions read. Only the panel
+    user can: a machine cannot widen its own."""
+    row = await db.get(Machine, machine_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown machine")
+    if row.audience != body.audience:
+        row.audience = body.audience
+        audit.record(
+            db,
+            actor,
+            "machine.audience_set",
+            target=machine_id,
+            payload={"name": row.name, "audience": body.audience},
+        )
         await db.commit()
     return _summary(row)
 

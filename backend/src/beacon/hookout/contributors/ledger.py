@@ -24,7 +24,6 @@ from sqlalchemy.dialects.postgresql import insert
 from beacon.config import Settings
 from beacon.hookout.compose import Capability, HookContext, HookContribution, register
 from beacon.ledger import digest
-from beacon.ledger.schema import Audience
 from beacon.models import LedgerCursor, Project
 
 NUDGE = (
@@ -36,10 +35,6 @@ NUDGE = (
 def consumers(session_id: str, machine: str, tool: str) -> list[str]:
     """The reader's cursors, most specific first."""
     return [f"session:{session_id}", f"participant:{machine}/{tool}"]
-
-
-def audience_of(tool: str, settings: Settings) -> Audience:
-    return "lan" if tool in settings.ledger_lan_tool_set else "cloud"
 
 
 class LedgerContributor:
@@ -73,7 +68,7 @@ class LedgerContributor:
         result = await digest.build_digest(
             ctx.db,
             project,
-            audience=audience_of(session.tool, ctx.settings),
+            audience=ctx.principal.audience,
             budget=budget,
             consumer_ids=readers,
             session_id=session.session_id,

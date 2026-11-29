@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
+from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.ingest import hmac_tokens
 from beacon.models import AgentSession
 
@@ -52,6 +53,10 @@ class Principal:
     machine_name: str | None = None
     session_id: str | None = None
     project_id: str | None = None
+    # Which ledger entries this caller may read. Comes from the enrolled
+    # machine's record, never from the request; everything without one
+    # (the v1 shared secret, internal actors) reads the narrower audience.
+    audience: Audience = DEFAULT_AUDIENCE
 
 
 # The one panel user. ADR-039: password-only login, a single owner.
@@ -114,6 +119,11 @@ async def authenticate_ingest(
     return principal
 
 
+def machine_audience(stored: str) -> Audience:
+    """The stored value as an ``Audience``; anything unexpected is the narrow one."""
+    return "lan" if stored == "lan" else DEFAULT_AUDIENCE
+
+
 async def authenticate_machine(db: AsyncSession, token: str) -> Principal | None:
     """A live enrolled machine's principal for a ``bm_…`` token, else None.
 
@@ -124,7 +134,11 @@ async def authenticate_machine(db: AsyncSession, token: str) -> Principal | None
     if row is None:
         return None
     return Principal(
-        kind="machine", id=row.machine_id, machine_id=row.machine_id, machine_name=row.name
+        kind="machine",
+        id=row.machine_id,
+        machine_id=row.machine_id,
+        machine_name=row.name,
+        audience=machine_audience(row.audience),
     )
 
 
@@ -153,4 +167,5 @@ async def session_principal(db: AsyncSession, machine: Principal, session_id: st
         machine_name=machine.machine_name,
         session_id=session_id,
         project_id=row.project_id,
+        audience=machine.audience,
     )

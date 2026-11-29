@@ -16,7 +16,16 @@ from beacon.main import create_app
 from beacon.models import Project
 from tests.board_helpers import fetch, run_db
 from tests.conftest import auth_for, make_event
-from tests.ledger_helpers import REMOTE, body, entry, login, logout, s_headers, world
+from tests.ledger_helpers import (
+    REMOTE,
+    body,
+    entry,
+    lan_machine,
+    login,
+    logout,
+    s_headers,
+    world,
+)
 
 GOLDEN = Path(__file__).parent / "data" / "ledger_digest.golden.txt"
 HEADER = {"X-Beacon-Hook-Output": "context"}
@@ -241,10 +250,8 @@ def test_the_digest_endpoint(client: TestClient, settings: Settings) -> None:
     assert len(small.text) <= 600
 
     # A local model reads lan-only entries.
-    from tests.conftest import post_event
-
-    post_event(client, session_id="s-local", tool="local-llm", git_remote=REMOTE)
-    lan = client.get("/api/ledger/digest?audience=lan", headers=s_headers(token, "s-local"))
+    lan_token = lan_machine(client)
+    lan = client.get("/api/ledger/digest?audience=lan", headers=s_headers(lan_token, "s-local"))
     assert "lan one" in lan.text and "audience lan" in lan.text
 
     # The panel's preview moves no cursor.
