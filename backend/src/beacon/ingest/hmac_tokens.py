@@ -15,8 +15,8 @@ Format: ``v1.<payload>.<signature>``
 Why HMAC and not ``sha256(payload + secret)``: SHA-256 alone is open to a
 length-extension attack (anyone holding one valid pair can forge a longer
 message); HMAC's nested construction is not. Signatures are compared with
-``hmac.compare_digest`` so the comparison time does not reveal how many
-leading characters of a guess were right.
+``constant_time_equals`` (``hmac.compare_digest``) so the comparison time
+does not reveal how many leading characters of a guess were right.
 
 The reporter (``reporter/beacon_reporter.py``) carries its own stdlib copy of
 ``mint_token``; ``tests/test_hmac_tokens.py`` pins the two together.
@@ -27,6 +27,8 @@ import binascii
 import hmac
 from dataclasses import dataclass
 from hashlib import sha256
+
+from beacon.auth.compare import constant_time_equals
 
 TOKEN_PREFIX = "v1."
 _SEPARATOR = "|"
@@ -94,7 +96,7 @@ def verify_token(token: str, secret: str, now: int) -> IngestClaims:
 
     # Signature first: every later, more specific error is then only ever
     # seen by someone who already holds the secret.
-    if not hmac.compare_digest(_sign(payload, secret), signature):
+    if not constant_time_equals(_sign(payload, secret), signature):
         raise IngestTokenError("bad ingest token signature")
 
     try:

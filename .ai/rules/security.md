@@ -34,12 +34,13 @@ session produced is attacker-controlled text** (it may have read a malicious web
 ## Code-level checklist
 
 - **Secrets:** `SecretStr`; compare with `hmac.compare_digest` / `secrets.compare_digest` (never `==`);
-  generate with `secrets.token_urlsafe`; hash passwords with a memory-hard KDF with per-user salt and
+  compare through `auth/compare.py::constant_time_equals` (bytes-safe, never 500s on hostile input); generate with `secrets.token_urlsafe`; hash passwords with a memory-hard KDF with per-user salt and
   constant-time verify; never log, echo in errors, put in URLs or return in responses.
 - **Tokens:** HMAC over a canonical, versioned string; include expiry and scope; verify signature
   *before* parsing the payload; reject unknown versions; rotate by key id.
 - **Cookies/sessions:** `HttpOnly`, `Secure` (when behind TLS), `SameSite=Lax|Strict`; state-changing
-  requests are CSRF-protected (SameSite + Origin/custom-header check); logout invalidates server-side.
+  requests are CSRF-protected (SameSite + the Origin check in `security.py`); logout invalidates
+  server-side (not yet: see Known gaps).
 - **Brute force:** throttle login/enroll/token endpoints per client and per account with a bounded
   in-memory or DB structure (no unbounded dict keyed by attacker input).
 - **Input size:** body size limit before parsing (`limits.py`, `test_body_limit.py`), `max_length` on

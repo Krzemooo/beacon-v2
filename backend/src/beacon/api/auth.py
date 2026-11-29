@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from beacon import audit
 from beacon.api.deps import Db, SettingsDep, login_key
@@ -20,7 +20,8 @@ ANONYMOUS = Principal(kind="human", id="anonymous")
 
 
 class LoginRequest(BaseModel):
-    password: str
+    # Each guess costs a 32 MiB scrypt run, so the input is bounded.
+    password: str = Field(max_length=1024)
 
 
 class AuthState(BaseModel):
