@@ -167,3 +167,18 @@ def test_a_cwd_holds_no_control_characters(cwd: str) -> None:
         proto.validate_params(
             AgentActionKind.START_SESSION, {"mode": "headless", "cwd": cwd, "prompt": "x"}
         )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        frame("heartbeat", {"managed_running": 0, "forged\nINFO line": 1}),
+        frame("action_ack", {"action_id": "x\r\ny", "accepted": True}),
+    ],
+    ids=["field-name", "field-value"],
+)
+def test_protocol_errors_quote_what_the_agent_sent(text: str) -> None:
+    """The message ends up in a log line: no raw line break may forge another."""
+    with pytest.raises(proto.ProtocolError) as refused:
+        proto.decode(text, proto.AGENT_MESSAGES)
+    assert "\n" not in str(refused.value) and "\r" not in str(refused.value)

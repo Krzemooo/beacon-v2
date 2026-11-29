@@ -114,7 +114,9 @@ async def dispatch(
     or a capability this agent does not have."""
     if not settings.agent_enabled:
         raise DispatchRefused("machine agents are off on this Beacon (BEACON_AGENT_ENABLED)")
-    machine = await db.get(Machine, machine_id)
+    # Locked: a disable or revoke of this machine waits until this action
+    # is committed, and then finds it among the actions it expires.
+    machine = await db.get(Machine, machine_id, with_for_update=True)
     if machine is None:
         raise NotFound(f"no machine {machine_id!r}")
     if machine.revoked_at is not None:
@@ -212,6 +214,10 @@ async def _claim(db: AsyncSession, conn: Connection, row: AgentAction, now: date
     if row.state != AgentActionState.ACCEPTED.value and row.expires_at <= now:
         await _expire(db, row, now)
         return None
+    machine = await db.get(Machine, row.machine_id)
+    if machine is None or machine.revoked_at is not None or not machine.agent_enabled:
+        await _expire(db, row, now, "the machine's agent was disabled or revoked")
+        return None
     if row.state == AgentActionState.QUEUED.value:
         row.state = AgentActionState.SENT.value
         row.sent_at = now
@@ -288,7 +294,19 @@ async def apply_result(
         row = await _own_row(db, conn, message.action_id)
         if row is None:
             return
-        if row.state not in OPEN and row.state != AgentActionState.EXPIRED.value:
+        if row.state == AgentActionState.EXPIRED.value:
+            # Expired is final: the late answer is kept in the audit log only.
+            audit.record(
+                db,
+                machine_principal(conn),
+                "agent.late_result",
+                target=row.action_id,
+                payload={"ok": message.ok, "error": message.error and message.error.code},
+                outcome="ok" if message.ok else "error",
+            )
+            await db.commit()
+            return
+        if row.state not in OPEN:
             return  # already final (a redelivered action answered again)
         was_accepted = row.state == AgentActionState.ACCEPTED.value
         row.finished_at = utcnow()
@@ -344,6 +362,8 @@ async def apply_exit(
         if row is None:
             log.info("session %s exited; no action of this machine started it", message.session_id)
             return
+        if "exit" in (row.result or {}):
+            return  # this run's exit is recorded already (the agent re-sent it)
         exit_info = message.model_dump(exclude={"session_id"}, exclude_none=True)
         row.result = {**(row.result or {}), "exit": exit_info}
         audit.record(

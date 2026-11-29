@@ -322,3 +322,20 @@ def test_connects_and_takeovers_are_audited(server: LiveServer) -> None:
         ("agent.connect", "machine", machine_id),
         ("agent.superseded", "machine", machine_id),
     ]
+
+
+def test_what_an_agent_says_about_itself_is_quoted_in_the_log(
+    server: LiveServer, caplog: pytest.LogCaptureFixture
+) -> None:
+    with server.client() as client:
+        _, token = enroll(client)
+    caplog.set_level("INFO", logger="beacon.agents.gateway")
+
+    async def scenario() -> None:
+        ws = await open_agent(server, token, hello_data(agent_version="2.0\nforged line"))
+        await ws.close()
+
+    asyncio.run(scenario())
+    connected = [r.getMessage() for r in caplog.records if "connected (version" in r.getMessage()]
+    assert connected and all("\n" not in line for line in connected)
+    assert "'2.0\\nforged line'" in connected[0]

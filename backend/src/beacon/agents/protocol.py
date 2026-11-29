@@ -322,7 +322,7 @@ def decode(text: str, messages: dict[str, type[Model]]) -> tuple[Envelope, Model
     except ValidationError as exc:
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
-        raise ProtocolError(f"bad {envelope.type}: {where}: {first['msg']}") from None
+        raise ProtocolError(f"bad {envelope.type!r}: {where!r}: {first['msg']}") from None
 
 
 def encode(kind: str, data: Model | dict[str, Any]) -> str:

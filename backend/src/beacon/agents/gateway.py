@@ -124,7 +124,7 @@ class AgentGateway:
                 text = await _receive_text(websocket)
             envelope, hello = proto.decode(text, proto.AGENT_MESSAGES)
             if not isinstance(hello, proto.Hello):
-                raise proto.ProtocolError(f"expected hello, got {envelope.type}")
+                raise proto.ProtocolError(f"expected hello, got {envelope.type!r}")
         except (TimeoutError, proto.ProtocolError, WebSocketDisconnect) as exc:
             log.info("agent of %s: no valid hello (%s)", machine.name, exc)
             with contextlib.suppress(Exception):
@@ -155,7 +155,10 @@ class AgentGateway:
             if not await self._still_allowed(conn):
                 return
             log.info(
-                "agent of %s connected (v%s, %s)", machine.name, hello.agent_version, hello.platform
+                "agent of %s connected (version %r, %s)",
+                machine.name,
+                hello.agent_version,
+                hello.platform,
             )
             await conn.send(
                 proto.encode(

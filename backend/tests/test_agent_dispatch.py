@@ -10,9 +10,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketState
+from websockets.asyncio.client import ClientConnection
 
 from beacon.agents import cli, dispatch
 from beacon.agents import registry as registry_module
@@ -23,7 +24,7 @@ from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.agents import AgentActionKind
 from beacon.errors import Invalid
-from beacon.models import AgentAction, AuditEntry
+from beacon.models import AgentAction, AuditEntry, Machine
 from tests.agent_helpers import (
     LiveServer,
     answer,
@@ -34,6 +35,7 @@ from tests.agent_helpers import (
     next_action,
     open_agent,
 )
+from tests.ai_helpers import execute
 from tests.board_helpers import fetch
 from tests.conftest import enroll_machine
 
@@ -74,6 +76,31 @@ async def _dispatch(
         )
         await db.commit()
         return row.action_id
+
+
+async def _until_state(
+    sessions: async_sessionmaker[AsyncSession], action_id: str, state: str
+) -> None:
+    async with asyncio.timeout(5):
+        while True:
+            async with sessions() as db:
+                if (await db.get_one(AgentAction, action_id)).state == state:
+                    return
+            await asyncio.sleep(0.02)
+
+
+async def _round_trip(
+    sessions: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    machine_id: str,
+    ws: ClientConnection,
+) -> None:
+    """Dispatch a list_sessions to ``ws``'s machine and answer it: everything
+    that socket sent before has been handled once this returns."""
+    action_id = await _dispatch(sessions, settings, machine_id, AgentActionKind.LIST_SESSIONS)
+    assert (await next_action(ws))["action_id"] == action_id
+    await answer(ws, action_id, {"sessions": []})
+    assert (await dispatch.wait_result(sessions, action_id, 5)).state == "succeeded"
 
 
 def test_list_sessions_round_trip(server: LiveServer, agent_settings: Settings) -> None:
@@ -172,7 +199,7 @@ def test_redelivery_after_a_reconnect_runs_once(
             assert seen["action_id"] == action_id
             # Acked but no result, then the connection drops.
             await first.send(frame("action_ack", {"action_id": action_id, "accepted": True}))
-            await asyncio.sleep(0.2)
+            await _until_state(sessions, action_id, "accepted")
             await first.close()
             second = await open_agent(server, token)
             again = await next_action(second)
@@ -181,7 +208,9 @@ def test_redelivery_after_a_reconnect_runs_once(
             # A duplicate answer changes nothing.
             await answer(second, action_id, error=("internal", "late duplicate"))
             row = await dispatch.wait_result(sessions, action_id, 5)
-            await asyncio.sleep(0.3)
+            # Messages from one socket are handled in order: once a later
+            # action is answered, the duplicate before it has been handled.
+            await _round_trip(sessions, agent_settings, machine_id, second)
             async with sessions() as db:
                 results = await db.scalars(
                     select(AuditEntry).where(
@@ -213,9 +242,9 @@ def test_expiry_of_an_undelivered_action(server: LiveServer, agent_settings: Set
             )
             await next_action(ws)  # delivered, never answered
             await ws.close()
-            await asyncio.sleep(1.2)
             async with sessions() as db:
-                assert await dispatch.expire_due(db, datetime.now(UTC)) == 1
+                later = datetime.now(UTC) + timedelta(seconds=2)  # past the 1 s expiry
+                assert await dispatch.expire_due(db, later) == 1
                 await db.commit()
             row = await dispatch.wait_result(sessions, action_id, 1)
             again = await open_agent(server, token)
@@ -237,7 +266,7 @@ def test_one_machine_never_sees_or_answers_another_machines_actions(
 ) -> None:
     with server.client() as client:
         a_id, a_token = enroll(client, "machine-a")
-        _, b_token = enroll(client, "machine-b")
+        b_id, b_token = enroll(client, "machine-b")
 
     async def scenario() -> AgentAction:
         a = await open_agent(server, a_token)
@@ -251,7 +280,7 @@ def test_one_machine_never_sees_or_answers_another_machines_actions(
             await next_action(a)
             # B tries to answer A's action: ignored.
             await answer(b, action_id, {"sessions": [{"forged": True}]})
-            await asyncio.sleep(0.3)
+            await _round_trip(sessions, agent_settings, b_id, b)  # B's forgery is handled
             async with sessions() as db:
                 assert (await db.get_one(AgentAction, action_id)).state == "sent"
             await answer(a, action_id, {"sessions": []})
@@ -374,8 +403,10 @@ class _Socket:
 
 
 def _machine(client: TestClient) -> str:
+    """An enrolled machine with its agent switched on."""
     enroll_machine(client)
     machine_id: str = client.get("/api/machines").json()[0]["machine_id"]
+    assert client.patch(f"/api/machines/{machine_id}/agent", json={"enabled": True}).is_success
     return machine_id
 
 
@@ -525,3 +556,126 @@ def test_only_a_person_may_allow_an_unlimited_tool(
         return count
 
     assert asyncio.run(scenario()) == 1  # the operator's own dispatch only
+
+
+def test_a_session_exit_is_applied_once(server: LiveServer, agent_settings: Settings) -> None:
+    with server.client() as client:
+        machine_id, token = enroll(client)
+
+    async def scenario() -> int:
+        ws = await open_agent(server, token)
+        async with db_sessions(agent_settings) as sessions:
+            action_id = await _dispatch(
+                sessions, agent_settings, machine_id, AgentActionKind.START_SESSION,
+                {"mode": "headless", "cwd": "/w", "prompt": "x"},
+            )  # fmt: skip
+            await next_action(ws)
+            await answer(ws, action_id, {"session_id": SESSION, "mode": "headless"})
+            await dispatch.wait_result(sessions, action_id, 5)
+            for _ in range(3):  # the agent re-sends an exit it could not deliver
+                await ws.send(frame("session_exited", {"session_id": SESSION, "exit_code": 0}))
+            await _round_trip(sessions, agent_settings, machine_id, ws)
+            async with sessions() as db:
+                rows = await db.scalars(
+                    select(AuditEntry).where(AuditEntry.action == "agent.session_exited")
+                )
+                count = len(rows.all())
+        await ws.close()
+        return count
+
+    assert asyncio.run(scenario()) == 1
+
+
+def test_a_late_result_leaves_an_expired_action_expired(
+    user_client: TestClient, settings: Settings
+) -> None:
+    from beacon.agents import protocol as proto
+
+    machine_id = _machine(user_client)
+
+    async def scenario() -> tuple[str, list[str]]:
+        async with db_sessions(settings) as sessions:
+            action_id = await _store(sessions, machine_id, state="sent", expires_in=-5)
+            async with sessions() as db:
+                assert await dispatch.expire_due(db, datetime.now(UTC)) == 1
+                await db.commit()
+            late = proto.ActionResult(action_id=action_id, ok=True, result={"sessions": []})
+            await dispatch.apply_result(sessions, _connection(machine_id, _Socket()), late)
+            async with sessions() as db:
+                row = await db.get_one(AgentAction, action_id)
+                audit = await db.scalars(
+                    select(AuditEntry.action).where(AuditEntry.target == action_id)
+                )
+                return row.state, sorted(audit.all())
+
+    state, audit = asyncio.run(scenario())
+    assert state == "expired"
+    assert audit == ["agent.expired", "agent.late_result"]
+
+
+def test_an_action_of_a_disabled_machine_is_not_sent(
+    user_client: TestClient, settings: Settings
+) -> None:
+    machine_id = _machine(user_client)
+
+    async def scenario() -> tuple[int, str]:
+        async with db_sessions(settings) as sessions:
+            action_id = await _store(sessions, machine_id, state="queued", expires_in=60)
+            # Disabled behind the API's back: no expiry ran for it.
+            async with sessions() as db:
+                (await db.get_one(Machine, machine_id)).agent_enabled = False
+                await db.commit()
+            socket = _Socket()
+            await dispatch.deliver_to(sessions, _connection(machine_id, socket))
+            async with sessions() as db:
+                return len(socket.frames), (await db.get_one(AgentAction, action_id)).state
+
+    assert asyncio.run(scenario()) == (0, "expired")
+
+
+def test_an_action_queued_while_the_machine_is_disabled_is_dropped(
+    user_client: TestClient, settings: Settings
+) -> None:
+    """The dispatch and the disable race: the disable waits for the dispatch
+    to commit, then finds and expires its action."""
+    machine_id = _machine(user_client)
+    agent_settings = settings.model_copy(update={"agent_enabled": True})
+    execute(
+        settings,
+        "INSERT INTO agent_connections (machine_id, conn_id, connected_at, last_heartbeat_at, "
+        "agent_version, protocol_version, platform, capabilities) "
+        "VALUES (:id, 'c', now(), now(), 't', 1, 'linux', '{}')",
+        id=machine_id,
+    )
+
+    async def blocked(sessions: async_sessionmaker[AsyncSession]) -> bool:
+        async with sessions() as db:
+            waiting = await db.scalar(
+                text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'")
+            )
+            return bool(waiting)
+
+    async def scenario() -> tuple[int, str]:
+        async with db_sessions(agent_settings) as sessions:
+            async with sessions() as db:
+                row = await dispatch.dispatch(
+                    db, machine_id, AgentActionKind.LIST_SESSIONS, {},
+                    actor=OWNER, settings=agent_settings,
+                )  # fmt: skip
+                disabling = asyncio.ensure_future(
+                    asyncio.to_thread(
+                        user_client.patch,
+                        f"/api/machines/{machine_id}/agent",
+                        json={"enabled": False},
+                    )
+                )
+                async with asyncio.timeout(10):
+                    while not disabling.done() and not await blocked(sessions):  # noqa: ASYNC110
+                        await asyncio.sleep(0.02)
+                await db.commit()
+                action_id = row.action_id
+            response = await disabling
+            async with sessions() as db:
+                return response.status_code, (await db.get_one(AgentAction, action_id)).state
+
+    assert asyncio.run(scenario()) == (200, "expired")
