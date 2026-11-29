@@ -47,10 +47,18 @@ and cannot be under `Library/`. The panel's **Check** shows what is there before
 ### ADR status changes
 
 When an ADR Beacon has already seen moves **to** `superseded` or `rejected`, the poller appends a
-ledger `decision` entry with that status (`source=beacon://kb`, `trust=human`), superseding the
+ledger `decision` entry with that status (`source=beacon://kb`, `trust=kb`), superseding the
 accepted entry for the same subject. Other transitions (to `accepted`, `proposed`, …) are only
 indexed: the KB page is the truth and the ledger is not a second copy of it. The first time a page
 is read is its baseline and never counts as a change.
+
+**Write access to the KB is authority over these decisions.** Beacon cannot tell the owner's edit
+from anyone else's: anything that can write the KB space (a synced Obsidian vault, a SilverBullet
+user, a script) can retire an accepted decision this way. That is why the entry is `trust=kb`, not
+`trust=human`: digests show it as coming from the knowledge base, and the panel's review queue only
+counts a human's click as a verdict. Keep the KB's write access as tight as the panel's password.
+The page list agents get at session start (titles of accepted ADRs and canonical pages) sits inside
+the same fence as the ledger digest, because titles are text other people can write.
 
 ## What Beacon writes
 

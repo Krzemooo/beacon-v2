@@ -80,7 +80,9 @@ class DigestLine:
 
     @classmethod
     def of(cls, entry: Entry) -> "DigestLine":
-        if entry.machine:
+        if entry.trust == "kb":
+            who = "knowledge base"
+        elif entry.machine:
             who = f"{entry.agent or entry.actor_kind}@{entry.machine}"
         else:
             who = "panel" if entry.actor_kind == "human" else entry.actor_kind

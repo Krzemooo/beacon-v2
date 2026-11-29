@@ -517,7 +517,7 @@ LEDGER_TYPES = [
 ]
 LEDGER_STATUSES = ["proposed", "accepted", "rejected", "superseded"]
 LEDGER_VISIBILITIES = ["shared", "lan-only", "private"]
-LEDGER_TRUSTS = ["human", "reviewed", "agent", "system"]
+LEDGER_TRUSTS = ["human", "reviewed", "agent", "system", "kb"]
 LEDGER_CONFIDENCES = ["low", "medium", "high"]
 
 # Postgres computes this column on every insert: the words of the summary

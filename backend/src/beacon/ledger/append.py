@@ -197,7 +197,7 @@ async def append_system(
 ) -> Appended:
     """An entry Beacon writes itself: a checkpoint, or (PLAN-007) an ADR
     status change coming back from the knowledge base
-    (``source="beacon://kb", trust="human"``). Not secret-scanned or rate
+    (``source="beacon://kb", trust="kb"``). Not secret-scanned or rate
     limited: the text is Beacon's own."""
     content: dict[str, Any] = {
         "id": entry_id or new_ulid(),

@@ -1,14 +1,21 @@
 import asyncio
 
+import pytest
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import CheckConstraint, text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import beacon.models  # noqa: F401  (registers the tables on Base.metadata)
+from beacon.config import Settings
 from beacon.db import Base, create_engine
+from beacon.ledger import append
 from beacon.partitions import include_name
+from tests.ai_helpers import execute
+from tests.board_helpers import fetch, run_db
 from tests.conftest import run_migrations
+from tests.ledger_helpers import make_project
 
 
 async def _extension_installed(url: str) -> bool:
@@ -121,3 +128,30 @@ def test_check_constraint_names_match_models(database_url: str) -> None:
     assert expected
     actual = asyncio.run(_check_constraint_names(database_url))
     assert expected <= actual, f"missing: {expected - actual}"
+
+
+def test_downgrading_past_the_kb_trust_level_keeps_the_entries(settings: Settings) -> None:
+    """Both entry tables are append-only, so the downgrade has to get around
+    the trigger to rewrite rows that use the new level."""
+    project_id = make_project(settings)
+
+    async def write(db: AsyncSession) -> None:
+        for type_ in ("finding", "status"):  # `status` entries live in the other table
+            await append.append_system(
+                db, project_id, type=type_, summary=f"from the kb: {type_}",
+                source="beacon://kb", trust="kb",
+            )  # fmt: skip
+
+    run_db(settings, write)
+    try:
+        run_migrations(settings.database_url, "0011", downgrade=True)
+        trusts = fetch(
+            settings,
+            "SELECT trust FROM ledger UNION ALL SELECT trust FROM ephemeral",
+        )
+        assert [row.trust for row in trusts] == ["system", "system"]
+    finally:
+        run_migrations(settings.database_url, "head")
+    # Back at head, the trigger is in place again.
+    with pytest.raises(DBAPIError, match="append-only"):
+        execute(settings, "UPDATE ledger SET summary = 'x'")

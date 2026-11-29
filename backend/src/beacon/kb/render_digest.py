@@ -92,6 +92,8 @@ def page_header(title: str) -> list[str]:
 
 
 def who_of(entry: Entry) -> str:
+    if entry.trust == "kb":
+        return "knowledge base"
     if entry.actor_kind == "human":
         return "panel"
     if entry.machine:
