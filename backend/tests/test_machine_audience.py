@@ -171,7 +171,7 @@ def test_the_session_start_digest_follows_the_machines_audience(settings: Settin
 
 
 @pytest.mark.parametrize("path", ["/api/ledger/digest", "/api/ledger/entries"])
-def test_the_shared_hmac_secret_never_grants_the_lan_audience(
+def test_the_shared_hmac_secret_cannot_act_as_a_session_on_the_ledger(
     client: TestClient, path: str
 ) -> None:
     # A v1 (HMAC) token has no machine row behind it, so it cannot even act as
@@ -182,4 +182,36 @@ def test_the_shared_hmac_secret_never_grants_the_lan_audience(
     event = make_event(session_id="s-hmac", tool="local-llm", git_remote=REMOTE)
     assert client.post("/events", json=event, headers=auth_for(event)).status_code == 204
     response = client.get(path, headers={**auth_for(event), "X-Beacon-Session": "s-hmac"})
-    assert response.status_code in (401, 403)
+    assert response.status_code == 401
+
+
+def test_a_patch_that_changes_nothing_writes_no_audit_row(
+    client: TestClient, settings: Settings
+) -> None:
+    login(client)
+    enroll_machine(client, "box")
+    machine_id = client.get("/api/machines").json()[0]["machine_id"]
+
+    same = client.patch(f"/api/machines/{machine_id}", json={"audience": "cloud"})
+
+    assert same.status_code == 200 and same.json()["audience"] == "cloud"
+    assert (
+        fetch(settings, "SELECT count(*) FROM audit WHERE action = 'machine.audience_set'")[0][0]
+        == 0
+    )
+
+
+def test_the_audience_of_a_revoked_machine_can_still_be_read_and_set(
+    client: TestClient,
+) -> None:
+    # Revoking stops the token; the record (and its audience) stays editable
+    # history. Pinned so a change is a decision, not an accident.
+    login(client)
+    enroll_machine(client, "box")
+    machine_id = client.get("/api/machines").json()[0]["machine_id"]
+    client.post(f"/api/machines/{machine_id}/revoke")
+
+    changed = client.patch(f"/api/machines/{machine_id}", json={"audience": "lan"})
+
+    assert changed.status_code == 200
+    assert changed.json()["revoked_at"] is not None and changed.json()["audience"] == "lan"

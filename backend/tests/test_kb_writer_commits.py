@@ -295,3 +295,112 @@ def test_the_attempt_is_recorded_before_the_put_even_if_the_cycle_dies(
     assert fake.text(DIGEST) is None
     assert [r.result.outcome for r in cycle(settings, fake.kb())] == ["created", "created"]
     assert (row(settings, DIGEST) or digest).attempt_sha256 is None
+
+
+YESTERDAY = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+
+
+def linked_project(settings: Settings, slug: str) -> str:
+    """A linked project (KB folder ``projects/<slug>``) with one finding today."""
+    project_id = make_project(settings, slug)
+
+    async def go(db: AsyncSession) -> None:
+        (await db.get_one(Project, project_id)).kb_path = f"projects/{slug}"
+
+    run_db(settings, go)
+    add(
+        settings,
+        agent(settings, project_id, f"s-{slug}"),
+        project_id,
+        summary=f"A finding in {slug}",
+    )
+    return project_id
+
+
+def finding_yesterday(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, project_id: str, session_id: str
+) -> None:
+    """A ledger entry dated the day before the writer's day."""
+    with monkeypatch.context() as m:
+        m.setattr(append, "now_utc", lambda: YESTERDAY)
+        add(
+            settings,
+            agent(settings, project_id, session_id, add=False),
+            project_id,
+            summary="Found the day before",
+        )
+
+
+def test_a_failure_in_the_second_project_keeps_the_pages_of_the_first(
+    settings: Settings, fake: FakeKb
+) -> None:
+    alpha = linked_project(settings, "alpha")
+    linked_project(settings, "beta")
+    alpha_pages = [
+        "projects/alpha/80-Agents/digest",
+        "projects/alpha/80-Agents/log/2026-11-28",
+    ]
+    broken = FlakyKb(fake.kb(), "projects/beta/80-Agents/digest", raises=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        cycle(settings, broken)
+
+    for path in alpha_pages:
+        written = row(settings, path)
+        assert written is not None
+        assert written.project_id == alpha
+        assert written.state == "ok"
+        assert written.recorded_last_modified == fake.pages[path].last_modified
+    results = cycle(settings, fake.kb())
+    assert [(r.path, r.result.outcome) for r in results] == [
+        (alpha_pages[0], "unchanged"),
+        (alpha_pages[1], "unchanged"),
+        ("projects/beta/80-Agents/digest", "created"),
+        ("projects/beta/80-Agents/log/2026-11-28", "created"),
+    ]
+
+
+def test_a_failure_in_the_second_project_keeps_the_frozen_log_of_the_first(
+    settings: Settings, fake: FakeKb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alpha = linked_project(settings, "alpha")
+    linked_project(settings, "beta")
+    finding_yesterday(settings, monkeypatch, alpha, "s-alpha")
+    final = "projects/alpha/80-Agents/log/2026-11-27"
+    broken = FlakyKb(fake.kb(), "projects/beta/80-Agents/digest", raises=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        cycle(settings, broken)
+
+    frozen = row(settings, final)
+    assert frozen is not None
+    assert frozen.state == "frozen"
+    assert frozen.recorded_last_modified == fake.pages[final].last_modified
+    results = cycle(settings, fake.kb())
+    assert [r.result.outcome for r in results if r.path.startswith("projects/alpha/")] == [
+        "unchanged",
+        "unchanged",
+    ]
+    assert row(settings, final) is not None
+
+
+def test_a_failing_log_of_today_keeps_the_final_log_of_yesterday(
+    settings: Settings, fake: FakeKb, demo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finding_yesterday(settings, monkeypatch, demo, "s1")
+    final = "projects/demo/80-Agents/log/2026-11-27"
+    broken = FlakyKb(fake.kb(), TODAY_LOG, raises=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        cycle(settings, broken)
+
+    frozen = row(settings, final)
+    assert frozen is not None
+    assert frozen.state == "frozen"
+    assert frozen.recorded_last_modified == fake.pages[final].last_modified
+    # The next cycle finishes today's log; yesterday's frozen page is left alone.
+    results = cycle(settings, fake.kb())
+    assert [(r.path, r.result.outcome) for r in results] == [
+        (DIGEST, "unchanged"),
+        (TODAY_LOG, "created"),
+    ]

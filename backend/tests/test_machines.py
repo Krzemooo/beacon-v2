@@ -53,29 +53,22 @@ def test_an_unsafe_url_is_never_put_into_a_shell_command(settings: Settings) -> 
         assert client.get("/install.sh").status_code == 500
 
 
-def test_a_hostile_host_header_is_never_put_into_the_install_script(settings: Settings) -> None:
-    # With BEACON_PUBLIC_URL unset the address comes from the request's Host
-    # header, which a client controls. (Built by hand: an HTTP client refuses
-    # to send a Host like this.)
+def test_an_unsafe_request_address_is_never_put_into_the_install_script(
+    settings: Settings,
+) -> None:
+    # With BEACON_PUBLIC_URL unset the address comes from the request. Starlette
+    # drops a hostile Host before it gets here, so the check is exercised with a
+    # request whose base_url is already hostile (the defence in depth).
     from fastapi import HTTPException
-    from starlette.requests import Request
 
     from beacon.api.machines import base_url
 
-    scope = {
-        "type": "http",
-        "scheme": "http",
-        "server": ("testserver", 80),
-        "path": "/install.sh",
-        "headers": [(b"host", b"x.example'; rm -rf ~; '")],
-    }
-    try:
-        url = base_url(Request(scope), settings)
-    except HTTPException:
-        return  # refused outright: fine
-    # Or the hostile part is dropped (Starlette falls back to the server's own
-    # address): fine too. What must never happen is the text reaching the script.
-    assert "rm -rf" not in url and "'" not in url and ";" not in url
+    class Hostile:
+        base_url = "http://x.example/'; rm -rf ~; '"
+
+    with pytest.raises(HTTPException) as refused:
+        base_url(Hostile(), settings)  # type: ignore[arg-type]
+    assert refused.value.status_code == 500
 
 
 def test_an_enrolled_machine_reports_with_its_token(user_client: TestClient) -> None:
