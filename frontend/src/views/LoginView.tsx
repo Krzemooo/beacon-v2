@@ -30,6 +30,8 @@ export function LoginView({ onLoggedIn }: { onLoggedIn: () => void }) {
         <input
           type="password"
           autoComplete="current-password"
+          // The password is the only field on the page, so focusing it on mount is what the user expects.
+          // eslint-disable-next-line jsx-a11y/no-autofocus
           autoFocus
           value={password}
           onChange={(e) => setPassword(e.target.value)}

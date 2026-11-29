@@ -41,6 +41,7 @@ build-backend = "uv_build"
 dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.17.6",
     "testcontainers[postgres]>=4.15.0",
     "types-pyyaml>=6.0.12",
@@ -70,4 +71,11 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# --strict-markers: a misspelled marker is an error, not a silently ignored label.
+addopts = "-ra --strict-markers"
+# Per-test limit in seconds, so a hung test fails instead of blocking CI.
+# Measured: the slowest test of a warm run takes ~2 s (the first one pays the
+# Postgres container start, which counts toward its timeout; a cold image pull
+# in CI adds tens of seconds), the whole suite ~3 minutes for ~1850 tests.
+# 120 s leaves a wide margin for both.
+timeout = 120
