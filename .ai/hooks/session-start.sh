@@ -12,4 +12,5 @@ Read first: CLAUDE.md, .ai/rules/constitution.md. Map: .ai/context/architecture.
 Gates: design before non-trivial code (brainstorming) · test first (tdd-workflow) · evidence before "done"
 (verify-before-complete) · services never commit · public repo: nothing environment-specific.
 Backend check: cd backend && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
+Panel check:   cd frontend && npm run typecheck && npm test && npm run build
 MSG

@@ -5,6 +5,11 @@ set -euo pipefail
 
 file=$(jq -r '.tool_input.file_path // empty')
 [ -n "$file" ] || exit 0
+# The patterns below start with "*/": make a bare relative name (".env") match them too.
+case "$file" in
+  /*) ;;
+  *) file="./$file" ;;
+esac
 
 case "$file" in
   */.env | */.env.local)
