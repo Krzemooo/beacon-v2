@@ -25,9 +25,11 @@ write (the server-side twin of a careful human's read -> modify -> write):
    read.
 6. **Write, then read back**: the adapter compares the bytes; a mismatch
    means a human wrote in the same instant -> conflict, never a second try.
+   Before the PUT the digest of the text is committed as ``attempt_sha256``.
    If the read-back itself fails (the PUT may have landed), the row goes to
-   ``error``; the next cycle takes over a page that holds exactly the bytes it
-   is about to write instead of calling it a foreign edit.
+   ``error``; the next cycle takes over a page that holds exactly the attempted
+   bytes (or the bytes it is about to write) as its own, then writes the new
+   text on top, instead of calling it a foreign edit.
 
 A conflict stops further writes to that page (``state=conflict``), adds an
 audit row with ``outcome=refused`` and a ``kb`` ``conflict`` event, which
@@ -81,7 +83,9 @@ async def write_owned_page(
     withheld: int = 0,
 ) -> GuardResult:
     """Write ``text`` to the Beacon-owned page ``path`` if, and only if,
-    nobody else changed it since Beacon's last write. The caller commits."""
+    nobody else changed it since Beacon's last write. The caller commits,
+    except that the guard commits once itself, right before a PUT (see
+    ``_write_ahead``)."""
     if not paths.is_owned(path):
         raise ValueError(f"{path} is not inside an {paths.OWNED_FOLDER}/ folder")
     row = await owned_row(db, path)
@@ -113,22 +117,27 @@ async def write_owned_page(
     digest = sha256(data)
     try:
         page = await kb.read(path)
+        if page is not None and _is_our_unconfirmed_write(row, page, digest):
+            # The interrupted write landed: its bytes and last-modified are the
+            # baseline now. If they already are the new text, the unchanged branch
+            # below finishes; if not, the replace below builds on this baseline.
+            await _record_written(db, row, page.last_modified, sha256(page.text.encode()), now)
         if page is None:
             if row.recorded_last_modified is not None:
                 return await _conflict(db, row, "deleted outside Beacon", now)
+            await _write_ahead(db, row, digest)
             stamp = await kb.create(path, text)
             outcome: Outcome = "created"
-        elif _is_our_unconfirmed_write(row, page, digest):
-            return await _adopt(db, row, page.last_modified, digest, now)
         else:
             if row.recorded_last_modified is None:
                 return await _conflict(db, row, "a page Beacon did not write is in the way", now)
             if page.last_modified != row.recorded_last_modified:
                 return await _conflict(db, row, "edited outside Beacon", now)
             if row.content_sha256 == digest:
-                if row.state != "ok":
-                    row.state, row.last_error = "ok", None
+                # Nothing is pending: the page is exactly Beacon's last write.
+                row.state, row.last_error, row.attempt_sha256 = "ok", None, None
                 return GuardResult("unchanged", None, row)
+            await _write_ahead(db, row, digest)
             stamp = await kb.replace(path, text, row.recorded_last_modified)
             outcome = "replaced"
     except KbConflict as exc:
@@ -152,22 +161,35 @@ async def write_owned_page(
 
 
 def _is_our_unconfirmed_write(row: KbWrite, page: Page, digest: str) -> bool:
-    """True when the last attempt ended in ``error`` and the page now holds
-    exactly the bytes we are about to write.
+    """True when an earlier write of ours may have landed unconfirmed and the
+    page holds exactly its bytes (or the bytes we are about to write).
 
-    The KB can take our PUT and then fail the read-back (a timeout), so the
-    row kept its old baseline although the page is ours. A human who typed
-    byte-for-byte the same text loses nothing by being treated as us.
+    The KB can take our PUT and then fail the read-back (a timeout) or the
+    process can die in between, so the row kept its old baseline although the
+    page is ours. The attempt marker (``attempt_sha256``, committed before the
+    PUT) lets us recognise those bytes even when the text to write now has
+    moved on. A page with any other bytes was edited by a human. A human who
+    typed byte-for-byte the same text loses nothing by being treated as us.
     """
-    return row.state == "error" and sha256(page.text.encode()) == digest
+    if row.state != "error" and row.attempt_sha256 is None:
+        return False
+    live = sha256(page.text.encode())
+    return live == digest or live == row.attempt_sha256
 
 
-async def _adopt(
-    db: AsyncSession, row: KbWrite, stamp: int, digest: str, now: datetime
-) -> GuardResult:
-    """Take over the live page as Beacon's own write (see above)."""
-    await _record_written(db, row, stamp, digest, now)
-    return GuardResult("unchanged", None, row)
+async def _write_ahead(db: AsyncSession, row: KbWrite, digest: str) -> None:
+    """Record, and commit, the digest of the text about to be sent to the KB.
+
+    A deliberate exception to "services never commit" (like the writer's
+    per-page commit): the PUT cannot be rolled back with the database, so the
+    marker must be durable before it, or a crash right after the PUT leaves a
+    page nobody can tell is ours. The commit also keeps the row's other
+    pending changes. Committing releases the row lock; take it again so no
+    second writer races on this page while the PUT is in flight.
+    """
+    row.attempt_sha256 = digest
+    await db.commit()
+    await db.refresh(row, with_for_update=True)
 
 
 async def _record_written(
@@ -180,10 +202,12 @@ async def _record_written(
     row.state = "ok"
     row.last_error = None
     row.conflict_at = None
+    row.attempt_sha256 = None
     audit.record(db, writes.WRITER, writes.WRITE, target=row.path, payload_sha256=digest)
     await events.announce(db, events.WRITTEN, project_id=row.project_id, path=row.path)
 
 
 async def _conflict(db: AsyncSession, row: KbWrite, reason: str, now: datetime) -> GuardResult:
     await writes.mark_conflict(db, row, reason, now)
+    row.attempt_sha256 = None  # the page is a human's now, not a pending write of ours
     return GuardResult("conflict", reason, row)

@@ -176,3 +176,26 @@ def test_only_owned_pages(settings: Settings, fake: FakeKb, project: str) -> Non
 
     with pytest.raises(ValueError, match="80-Agents"):
         run_db(settings, go)
+
+
+def test_the_attempt_marker_is_cleared_once_a_write_is_confirmed(
+    settings: Settings, fake: FakeKb, project: str
+) -> None:
+    kb = fake.kb()
+
+    write(settings, kb, project, "v1")
+    assert row(settings).attempt_sha256 is None
+    write(settings, kb, project, "v2")
+    assert row(settings).attempt_sha256 is None
+
+
+def test_an_edit_between_put_and_read_back_leaves_no_attempt_pending(
+    settings: Settings, fake: FakeKb, project: str
+) -> None:
+    kb = fake.kb()
+    write(settings, kb, project, "v1")
+    fake.after_put = lambda path: fake.human_edit(path, "# Mine\n")
+
+    assert write(settings, kb, project, "v2").outcome == "conflict"
+
+    assert row(settings).attempt_sha256 is None
