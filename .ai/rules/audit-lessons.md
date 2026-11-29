@@ -102,3 +102,34 @@ Recurring problems found by audits, as rules that prevent them. Source: `.ai/aud
 34. **Pure parsers/normalisers get `hypothesis` tests**; state machines get a stateful property test. [TST-14]
 35. **CI gates:** branch coverage floor (ratchet), `pytest-timeout`, `filterwarnings = error`,
     `--strict-markers`, `pip-audit`, secret scan. [TST-7, SEC-14]
+
+## Lessons from round 2 (`.ai/audits/2026-11-29-round2.md`)
+
+36. **Every consumer of data derived from a restricted source needs the same restriction.** When
+    visibility/audience is added to a source, grep every reader of what is built from it (KB pages,
+    pointers, search, "current" views, entries written by pollers) and give derived writes the source's
+    visibility. [S2-1, S2-2, S2-3]
+37. **Scan the whole text before splitting it.** A scanner that runs on chunks or windows is not
+    "applied everywhere"; add end markers for multi-line secrets; do not exempt placeholders with a
+    prefix lookahead (`$`, `{`, `*` start real values too). [S2-4, S2-5]
+38. **Middleware that parses headers catches `ValueError`** (`urlsplit`, `int`, decoding) and refuses
+    (403/400), never 500; URL settings are validated at start, not silently ignored. [S2-6]
+39. **Take the lock first, then read everything the decision depends on.** A check before the lock
+    (e.g. "retracted") can be stale by the time the lock is granted. [L2-1]
+40. **A "visible" filter is not a "does a decision exist" query.** Retracted or hidden rows still count
+    for uniqueness and single-verdict checks. [L2-2]
+41. **A recovery sweep needs a matching guard on the original writer** (conditional UPDATE or
+    `FOR UPDATE` + status check), so a late finisher cannot undo it. [L2-4]
+42. **A flag with long-lived side effects (`untrusted` on a stored message) is set only when untrusted
+    text is actually present.** [L2-3]
+43. **A recovery keyed on "state equals what I am about to write" assumes the content is stable between
+    attempts:** persist the attempted digest and test with changed content. [T2-1]
+44. **A "did nothing" assertion counts rows in the table the action writes**, and a negative security
+    test uses raw ASGI input plus a positive control (httpx/Starlette normalise paths and Host). [T2-2…T2-4]
+45. **A route-enumeration test has an independent oracle (the OpenAPI paths) and a credential matrix**
+    (anonymous, machine token, HMAC token), not only anonymous callers. [T2-6]
+46. **An append-only relabelling fix ships its backfill** (migration with the trigger bypass), or old
+    rows keep the wrong label. [S2-8]
+47. **Capped lists order each partition explicitly** (live first, finished newest-first) and say when
+    they were cut. [L2-5]
+
