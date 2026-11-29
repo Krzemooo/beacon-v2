@@ -14,6 +14,7 @@ from beacon.kb import poller
 from beacon.kb.base import KnowledgeBase
 from beacon.kb.silverbullet import SilverBulletKb
 from beacon.ledger import append, queries, review
+from beacon.ledger.digest import DigestLine
 from beacon.models import KbAdrRequest, KbPage, KbSyncState, Project
 from beacon.worker.registry import schedule
 from tests.board_helpers import run_db
@@ -223,8 +224,9 @@ def test_superseded_in_the_kb_becomes_a_ledger_entry_once(settings: Settings, fa
         "superseded",
         f"kb:{ADR}",
         "beacon://kb",
-        "human",
+        "kb",  # not "human": anything that can write the KB can make this edit
     )
+    assert DigestLine.of(entry).who == "knowledge base"
     assert entry.summary == "ADR-001: Use Postgres: superseded in the knowledge base (was accepted)"
     assert entry.body == [
         {"kind": "data", "data": {"kb": ADR, "from": "accepted", "to": "superseded"}}

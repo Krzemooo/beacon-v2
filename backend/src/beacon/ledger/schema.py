@@ -51,7 +51,9 @@ DECIDABLE = frozenset(["decision", "convention"])
 
 DecisionStatus = Literal["proposed", "accepted", "rejected", "superseded"]
 Visibility = Literal["shared", "lan-only", "private"]
-Trust = Literal["human", "reviewed", "agent", "system"]
+# "human" is a click by the logged-in owner in the panel; "kb" is an edit made in
+# the knowledge base, which anything with write access to it can make.
+Trust = Literal["human", "reviewed", "agent", "system", "kb"]
 Confidence = Literal["low", "medium", "high"]
 # Who a digest is rendered for. `cloud`: the prompt leaves the network, so
 # only `shared` entries; `lan`: a model inside it, so everything.

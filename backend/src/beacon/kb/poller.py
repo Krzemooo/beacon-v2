@@ -306,9 +306,11 @@ async def _append_ending(
         body=[{"kind": "data", "data": {"kb": page.path, "from": old, "to": ending}}],
         supersedes=supersedes,
         source=KB_SOURCE,
-        # A status in the KB is a human's edit: the KB is where the owner
-        # writes decisions down.
-        trust="human",
+        # The owner writes decisions down in the KB, but so can anything else
+        # with write access to it (an Obsidian vault, a SilverBullet space):
+        # an edit there is not proof of a click in the panel, so it gets its
+        # own trust level instead of "human".
+        trust="kb",
         actor_kind="orchestrator",
         now=now,
     )

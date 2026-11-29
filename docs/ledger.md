@@ -32,7 +32,9 @@ entry already stored (HTTP 200 instead of 201).
 Beacon fills in the provenance; a client cannot claim it. A session's entries carry
 `source = beacon://machines/<machine>/sessions/<session>`, `trust = agent` and the session's tool
 as `agent`. A model name the client sends is stored and shown as `client-reported:<name>`.
-Panel entries carry `trust = human`, the worker's `trust = system`.
+Panel entries carry `trust = human` (a click by the logged-in owner), the worker's `trust = system`,
+and a status change that comes back from the knowledge base `trust = kb`: anything that can write
+the KB can make that edit, so it is never labelled `human`.
 
 ### Status entries are ephemeral
 
