@@ -1,0 +1,53 @@
+---
+name: code-audit
+description: >
+  Use when asked to audit the repository (or a slice of it): "przeanalizuj repo", "audit the code",
+  "security/logic/clean-code/test-coverage review", or before a release. Runs four read-only
+  reviewers in parallel (security, logic, Python style, test coverage), merges their findings into
+  one ranked report and turns recurring problems into rules. Not for single-PR review (use
+  python-reviewer / security-reviewer).
+---
+
+# code-audit
+
+## Steps
+
+1. **Scope**: whole repo or named paths. Read `CLAUDE.md`, `docs/roadmap.md`, `context/architecture.md`.
+2. **Fan out four read-only agents in one batch** (no overlapping writes — they edit nothing):
+
+   | Agent | Finding prefix | Focus |
+   |---|---|---|
+   | `security-reviewer` | `SEC-n` | `skills/python-security-review` checklist, public-repo leaks |
+   | `logic-reviewer` | `LOG-n` | races, transactions, state machines, async pitfalls, migrations drift |
+   | `python-reviewer` | `PY-n` | typing, layering, size, errors, idioms, duplication |
+   | `test-auditor` | `TST-n` | module→test map, untested branches, weak assertions, CI gaps |
+
+   Give each: scope, the repo rules to read first, "read-only", evidence format (`path:line`, why,
+   fix), and a ≤1800-word cap with a "patterns worth codifying" section.
+3. **Merge**: dedupe across agents, re-verify every CRITICAL/HIGH yourself by reading the cited lines
+   (drop what does not reproduce), rank by *impact × likelihood*, group into fix batches that touch
+   disjoint files.
+4. **Write the report** to `.ai/audits/YYYY-MM-DD.md` (summary table, findings with
+   ids, fix batches, "not an issue" list for false positives).
+5. **Codify**: add each recurring pattern to `.ai/rules/audit-lessons.md` (rule + one-line evidence)
+   so it is prevented, not just fixed once.
+6. **Fix in batches** (owner decides which): each batch = tests first → fix → `verify-before-complete`
+   → one commit. Never mix a structural refactor with a behaviour fix.
+
+## Report skeleton
+
+```
+# Audit YYYY-MM-DD — scope, commit sha
+Verdict (5 lines) · Counts by severity and category
+Top findings (CRITICAL/HIGH) — id, path:line, impact, fix, test to add
+Fix batches — B1 (files…), B2…
+Medium/Low — table
+Verified non-issues
+Rules added to audit-lessons.md
+```
+
+## Hygiene
+
+- The audit is a snapshot: record the commit sha it covers.
+- A finding without `path:line` and a concrete scenario is noise; delete it.
+- Do not "fix while auditing".

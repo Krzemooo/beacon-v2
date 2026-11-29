@@ -12,3 +12,7 @@ dist/
 .vscode/
 compose.override.yaml
 *.tsbuildinfo
+
+# Local AI tool state
+.claude/worktrees/
+.claude/settings.local.json

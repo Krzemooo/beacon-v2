@@ -17,3 +17,6 @@
   enforces it).
 - Unknown `/api/*` paths must stay real 404s — see `backend/src/beacon/spa.py`.
 - Roadmap and principles: `docs/roadmap.md`.
+- AI context lives in `.ai/` (`.claude/` is symlinks into it): start with `.ai/rules/constitution.md`
+  and `.ai/index.md`; rules, skills, agents, commands and hooks are described in `.ai/README.md`.
+  Recurring audit findings are codified in `.ai/rules/audit-lessons.md`.
