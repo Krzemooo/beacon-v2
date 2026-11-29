@@ -110,7 +110,9 @@ async def write_project(
     rolled back with the database, so its baseline must be committed
     straight away. Otherwise a timeout or a crash on a later page would
     discard the baselines of the pages already written, and the next cycle
-    would report each of them as "edited outside Beacon".
+    would report each of them as "edited outside Beacon". For the same
+    reason the guard commits a page's write-ahead marker (``attempt_sha256``)
+    just before it PUTs the page.
     """
     done = [await write_digest(db, kb, project, now=now, settings=settings)]
     await db.commit()

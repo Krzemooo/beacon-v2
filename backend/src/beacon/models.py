@@ -862,6 +862,10 @@ class KbWrite(Base):
     # expects no page there (it never wrote one, or it was resolved so).
     recorded_last_modified: Mapped[int | None] = mapped_column(BigInteger)
     content_sha256: Mapped[str | None] = mapped_column(Text)
+    # SHA-256 of the text Beacon is sending to the KB, committed before the
+    # request. Set means the write is unconfirmed: the page may already hold
+    # these bytes although no baseline was recorded. Cleared with the baseline.
+    attempt_sha256: Mapped[str | None] = mapped_column(Text)
     written_at: Mapped[datetime | None] = mapped_column(Timestamp)
     state: Mapped[str] = mapped_column(Text, server_default=text("'ok'"))
     conflict_at: Mapped[datetime | None] = mapped_column(Timestamp)

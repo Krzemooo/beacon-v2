@@ -196,3 +196,102 @@ def test_a_human_edit_after_a_failed_read_back_is_still_a_conflict(
 
     assert second[0].result.outcome == "conflict"
     assert fake.text(DIGEST) == "# Mine\n"
+
+
+def new_finding(settings: Settings, project_id: str, summary: str) -> None:
+    """A ledger entry that changes what the next cycle renders."""
+    add(settings, agent(settings, project_id, add=False), project_id, summary=summary)
+
+
+def test_changed_content_after_a_failed_read_back_of_a_create_is_written(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    cycle(settings, FlakyKb(fake.kb(), DIGEST, fail_after_write=True))
+    interrupted = fake.text(DIGEST)
+    new_finding(settings, demo, "The retry budget is off by one")
+
+    second = cycle(settings, fake.kb())
+
+    assert second[0].result.outcome == "replaced"
+    assert fake.text(DIGEST) != interrupted
+    assert "The retry budget is off by one" in (fake.text(DIGEST) or "")
+    digest = row(settings, DIGEST)
+    assert digest is not None
+    assert digest.state == "ok"
+    assert digest.attempt_sha256 is None
+    assert digest.recorded_last_modified == fake.pages[DIGEST].last_modified
+
+
+def test_changed_content_after_a_failed_read_back_of_a_replace_is_written(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    cycle(settings, fake.kb())
+    new_finding(settings, demo, "The first change")
+    cycle(settings, FlakyKb(fake.kb(), DIGEST, fail_after_write=True))
+    interrupted = fake.text(DIGEST)
+    assert "The first change" in (interrupted or "")
+    new_finding(settings, demo, "The second change")
+
+    third = cycle(settings, fake.kb())
+
+    assert third[0].result.outcome == "replaced"
+    assert fake.text(DIGEST) != interrupted
+    assert "The second change" in (fake.text(DIGEST) or "")
+    digest = row(settings, DIGEST)
+    assert digest is not None
+    assert digest.state == "ok"
+    assert digest.attempt_sha256 is None
+    assert digest.recorded_last_modified == fake.pages[DIGEST].last_modified
+
+
+def test_a_human_edit_after_a_failed_read_back_of_a_replace_is_still_a_conflict(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    cycle(settings, fake.kb())
+    new_finding(settings, demo, "The first change")
+    cycle(settings, FlakyKb(fake.kb(), DIGEST, fail_after_write=True))
+    fake.human_edit(DIGEST, "# Mine\n")
+    new_finding(settings, demo, "The second change")
+
+    third = cycle(settings, fake.kb())
+
+    assert third[0].result.outcome == "conflict"
+    assert fake.text(DIGEST) == "# Mine\n"
+
+
+def test_a_failure_before_the_put_does_not_make_the_next_write_a_conflict(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    cycle(settings, fake.kb())
+    before = fake.text(DIGEST)
+    new_finding(settings, demo, "The first change")
+    down = FlakyKb(fake.kb(), DIGEST, raises=KbError("the KB is down"))
+
+    failed = cycle(settings, down)
+
+    assert failed[0].result.outcome == "error"
+    assert fake.text(DIGEST) == before  # nothing was written
+    attempted = row(settings, DIGEST)
+    assert attempted is not None
+    assert attempted.attempt_sha256 is not None  # recorded ahead of the PUT
+    assert [r.result.outcome for r in cycle(settings, fake.kb())][0] == "replaced"
+    assert "The first change" in (fake.text(DIGEST) or "")
+    healed = row(settings, DIGEST)
+    assert healed is not None
+    assert healed.state == "ok"
+    assert healed.attempt_sha256 is None
+
+
+def test_the_attempt_is_recorded_before_the_put_even_if_the_cycle_dies(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    with pytest.raises(RuntimeError, match="boom"):
+        cycle(settings, FlakyKb(fake.kb(), DIGEST, raises=RuntimeError("boom")))
+
+    digest = row(settings, DIGEST)
+    assert digest is not None
+    assert digest.attempt_sha256 is not None
+    assert digest.recorded_last_modified is None
+    assert fake.text(DIGEST) is None
+    assert [r.result.outcome for r in cycle(settings, fake.kb())] == ["created", "created"]
+    assert (row(settings, DIGEST) or digest).attempt_sha256 is None
