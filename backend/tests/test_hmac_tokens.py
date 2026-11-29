@@ -71,3 +71,10 @@ def test_token_is_bound_to_its_machine_and_session() -> None:
 def test_separator_in_a_field_cannot_be_minted() -> None:
     with pytest.raises(ValueError):
         mint_token("mac|mini", "sess", 1, SECRET)
+
+
+@pytest.mark.parametrize("hostile", ["\xe9", "\u0142", "\x00"])
+def test_non_ascii_signature_is_a_refusal_not_a_crash(hostile: str) -> None:
+    prefix, payload, _ = V1_REPORTER_TOKEN.split(".")
+    with pytest.raises(IngestTokenError, match="signature"):
+        verify_token(f"{prefix}.{payload}.{hostile}", SECRET, now=1_700_000_000)

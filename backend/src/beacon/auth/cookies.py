@@ -13,6 +13,8 @@ import hmac
 import secrets
 from hashlib import sha256
 
+from beacon.auth.compare import constant_time_equals
+
 COOKIE_NAME = "beacon_login"
 
 
@@ -34,7 +36,7 @@ def is_valid(key: bytes, value: str, now: int) -> bool:
     nonce, _, signature = rest.partition(".")
     if not (expires_text and nonce and signature):
         return False
-    if not hmac.compare_digest(_sign(key, f"{expires_text}.{nonce}"), signature):
+    if not constant_time_equals(_sign(key, f"{expires_text}.{nonce}"), signature):
         return False
     try:
         return int(expires_text) > now

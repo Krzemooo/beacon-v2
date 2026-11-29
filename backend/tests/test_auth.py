@@ -176,3 +176,39 @@ def test_hook_output_retention_must_be_at_least_a_day(days: int) -> None:
     # 0 would make the daily prune delete every stored answer.
     with pytest.raises(ValidationError):
         Settings(hook_outputs_retention_days=days)
+
+
+# Credentials are attacker-controlled text. Starlette decodes header bytes as
+# latin-1, so a non-ASCII byte reaches the verifiers as a str with a char
+# above 0x7F, which hmac.compare_digest refuses with a TypeError.
+HOSTILE_VALUES = ["\xe9", "\u0142", "\x00", "a" * 8192, "\x7f\x80\xff"]
+
+
+@pytest.mark.parametrize("hostile", HOSTILE_VALUES)
+def test_cookie_with_hostile_signature_is_invalid_not_an_error(hostile: str) -> None:
+    key = cookies.signing_key("secret", "hash")
+    now = int(time.time())
+    assert not cookies.is_valid(key, f"{now + 60}.nonce.{hostile}", now)
+
+
+@pytest.mark.parametrize("hostile", ["\xe9", "a" * 8192, "\x00"])
+def test_hostile_login_cookie_is_401_not_500(client: TestClient, hostile: str) -> None:
+    raw = b"beacon_login=1.2." + hostile.encode("latin-1")
+    response = client.get("/api/sessions", headers={"Cookie": raw})
+    assert response.status_code == 401
+    assert client.get("/api/auth/me", headers={"Cookie": raw}).json()["authenticated"] is False
+
+
+@pytest.mark.parametrize("hostile", ["\xe9", "\x7f\xff"])
+def test_hostile_ingest_token_is_401_not_500(client: TestClient, hostile: str) -> None:
+    from tests.conftest import make_event
+
+    raw = b"Bearer v1.cGF5bG9hZA." + hostile.encode("latin-1")
+    response = client.post("/events", json=make_event(), headers={"Authorization": raw})
+    assert response.status_code == 401
+
+
+def test_overlong_password_is_refused_before_scrypt(client: TestClient) -> None:
+    # Each guess costs a 32 MiB scrypt run, so the input is bounded.
+    response = client.post("/api/auth/login", json={"password": "x" * 100_000})
+    assert response.status_code == 422

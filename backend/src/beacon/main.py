@@ -47,6 +47,7 @@ from beacon.limits import BodyLimitMiddleware
 from beacon.mcp.auth import McpAuth
 from beacon.mcp.server import McpFacade
 from beacon.realtime.bus import Listener
+from beacon.security import OriginCheckMiddleware, SecurityHeadersMiddleware
 from beacon.spa import SpaStaticFiles
 
 log = logging.getLogger(__name__)
@@ -111,11 +112,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.ai.close()
             await app.state.engine.dispose()
 
-    app = FastAPI(title="Beacon", lifespan=lifespan)
+    # No /docs, /redoc or /openapi.json: they would describe every route to
+    # anyone, unauthenticated, and Swagger UI loads scripts from a CDN. The
+    # panel's schema is generated offline (beacon.openapi).
+    app = FastAPI(
+        title="Beacon", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
+    )
     # The knowledge-base adapter, or None when the KB link is off. Building
     # it opens no connection (each call uses a short-lived client).
     app.state.kb = build_kb(settings)
+    # add_middleware wraps: the last one added runs first. Headers outermost,
+    # so even a refused request (403, 413) carries them.
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes)
+    app.add_middleware(OriginCheckMiddleware, public_url=settings.public_url)
+    app.add_middleware(SecurityHeadersMiddleware)
 
     @app.exception_handler(DomainError)
     async def domain_error(request: Request, exc: DomainError) -> JSONResponse:
