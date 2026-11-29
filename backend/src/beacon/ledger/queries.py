@@ -254,11 +254,16 @@ async def verdicts(
     *,
     audience: ReadAudience | None,
     up_to_seq: int,
+    include_hidden: bool = False,
 ) -> dict[str, Entry]:
     """For each proposal id, the human's verdict on it (the ``accepted`` or
     ``rejected`` entry that supersedes it) recorded up to ``up_to_seq``.
     A proposal still waiting has no key. Only one verdict per proposal is
-    possible (review refuses a second), but the newest wins anyway."""
+    possible (review refuses a second), but the newest wins anyway.
+
+    ``include_hidden``: a retracted or quarantined verdict is hidden from
+    readers but still *is* the proposal's verdict, which is what "has this been
+    decided?" must ask."""
     if not proposal_ids:
         return {}
     where = (
@@ -267,7 +272,7 @@ async def verdicts(
     )
     sql = (
         f"SELECT * FROM ({_entries_sql(where, ephemeral=False)}) t "
-        f"WHERE {_hidden_filter(False)} ORDER BY t.seq"
+        f"WHERE {_hidden_filter(include_hidden)} ORDER BY t.seq"
     )
     params = {
         "pid": project_id,

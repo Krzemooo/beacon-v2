@@ -482,3 +482,14 @@ def test_the_board_shows_live_tasks_before_finished_ones(settings: Settings) -> 
 
     titles = run_db(settings, go)
     assert titles[0] == "live" and len(titles) == 2
+
+
+def test_when_only_finished_tasks_exceed_the_cap_the_newest_are_kept(settings: Settings) -> None:
+    for number in range(3):
+        _status(settings, create(settings, title=f"old {number}"), TaskStatus.CANCELLED)
+
+    async def go(db: AsyncSession) -> list[str]:
+        tasks, _ = await service.list_tasks(db, limit=2)
+        return [task.title for task in tasks]
+
+    assert run_db(settings, go) == ["old 2", "old 1"]
