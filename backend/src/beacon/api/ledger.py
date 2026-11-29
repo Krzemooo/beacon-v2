@@ -41,7 +41,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
-from beacon.api.deps import Db, HumanPrincipal, SettingsDep, get_settings, login_key, utcnow
+from beacon.api.deps import Db, HumanPrincipal, SettingsDep, get_settings, login_key
 from beacon.auth import cookies
 from beacon.auth.principals import (
     OWNER,
@@ -51,6 +51,7 @@ from beacon.auth.principals import (
     bearer_token,
     session_principal,
 )
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.errors import Forbidden, Invalid, NotFound

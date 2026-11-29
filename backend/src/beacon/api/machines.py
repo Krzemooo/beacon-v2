@@ -10,10 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from beacon import audit, machines
-from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
+from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.auth.principals import Principal
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
+from beacon.ids import new_id
 from beacon.models import Enrollment, Machine
 
 # Panel routes (cookie) and machine routes (token or nothing) are separate
@@ -93,7 +95,7 @@ async def create_enrollment(
     now = utcnow()
     token = machines.new_token(machines.ENROLLMENT_PREFIX)
     enrollment = Enrollment(
-        enrollment_id=machines.new_id(),
+        enrollment_id=new_id(),
         token_hash=machines.hash_token(token),
         created_at=now,
         expires_at=now + machines.ENROLLMENT_TTL,

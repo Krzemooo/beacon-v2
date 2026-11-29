@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
 from beacon.auth.principals import Principal
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import Conflict, Forbidden, TooManyRequests, Unprocessable
 from beacon.ledger import events, partitions, queries
@@ -72,10 +73,6 @@ class Appended:
     entry: queries.Entry
     # True: this id was stored before (a retry); nothing new was written.
     duplicate: bool
-
-
-def now_utc() -> datetime:
-    return datetime.now(UTC)
 
 
 async def provenance_for(db: AsyncSession, principal: Principal) -> Provenance:
@@ -171,7 +168,7 @@ async def append_entry(
         project.project_id,
         content,
         provenance,
-        now=now or now_utc(),
+        now=now or utcnow(),
         status_ttl_days=settings.ledger_status_ttl_days,
         rate_limit=settings.ledger_append_per_min if provenance.actor_kind == "session" else None,
     )
@@ -215,7 +212,7 @@ async def append_system(
         "visibility": visibility,
     }
     provenance = Provenance(actor_kind=actor_kind, source=source, trust=trust)
-    return await _append(db, project_id, content, provenance, now=now or now_utc())
+    return await _append(db, project_id, content, provenance, now=now or utcnow())
 
 
 async def append_as(
@@ -231,7 +228,7 @@ async def append_as(
     provenance still comes from the principal."""
     provenance = await provenance_for(db, principal)
     content = {"id": new_ulid(), "visibility": "shared", **content}
-    return await _append(db, project_id, content, provenance, now=now or now_utc())
+    return await _append(db, project_id, content, provenance, now=now or utcnow())
 
 
 async def lock_counter(db: AsyncSession, project_id: str) -> int:
@@ -432,6 +429,6 @@ async def set_kb_ref(db: AsyncSession, project_id: str, subject: str, kb_ref: st
     if current is None:
         return False
     current.kb_ref = kb_ref
-    current.updated_at = now_utc()
+    current.updated_at = utcnow()
     await events.announce(db, project_id, current.latest_seq, events.KB_REF)
     return True

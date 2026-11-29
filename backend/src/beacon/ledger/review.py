@@ -29,7 +29,6 @@ can be passed wherever the audit log expects one, and compares equal to
 import re
 import secrets as random_ids
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
 from enum import StrEnum
 
 from sqlalchemy import select
@@ -37,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, secret_scan
 from beacon.auth.principals import Principal
+from beacon.clock import utcnow
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound, Unprocessable
 from beacon.ledger import append, events, queries
 from beacon.ledger.append import Appended
@@ -64,10 +64,6 @@ class LedgerAction(StrEnum):
     LIFT = "ledger.quarantine_lift"
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
 def _one_line(text: str | None) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
@@ -79,7 +75,7 @@ def _require_human(actor: Principal) -> None:
 
 async def _entry(db: AsyncSession, project: Project, entry_id: str) -> queries.Entry:
     entry = await queries.get_entry(
-        db, project.project_id, entry_id.strip().upper(), now=_now(), include_hidden=True
+        db, project.project_id, entry_id.strip().upper(), now=utcnow(), include_hidden=True
     )
     if entry is None:
         raise NotFound(f"no entry {entry_id!r} in {project.slug!r}")
@@ -235,7 +231,7 @@ async def quarantine(
         source_kind=source_kind,
         source_id=source_id,
         reason=_one_line(reason)[:MAX_REASON],
-        created_at=_now(),
+        created_at=utcnow(),
     )
     db.add(row)
     await db.flush()
@@ -257,7 +253,7 @@ async def lift(db: AsyncSession, actor: Principal, quarantine_id: str) -> Ledger
         raise NotFound(f"no quarantine {quarantine_id!r}")
     if row.lifted_at is not None:
         raise Conflict("that quarantine was already lifted")
-    row.lifted_at = _now()
+    row.lifted_at = utcnow()
     audit.record(db, actor, LedgerAction.LIFT, target=row.quarantine_id)
     await events.announce(db, row.project_id, None, events.QUARANTINE)
     return row

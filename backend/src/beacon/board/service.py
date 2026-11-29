@@ -17,9 +17,8 @@ means two writers on the same task queue up instead of deadlocking. The
 lease sweep never waits at all (``SKIP LOCKED``).
 """
 
-import secrets
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -30,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon import audit
 from beacon.auth.principals import SYSTEM, Principal
 from beacon.board import directives, grants
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.status import SessionStatus, is_stale
 from beacon.domain.tasks import (
@@ -41,6 +41,7 @@ from beacon.domain.tasks import (
     TaskStatus,
 )
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound
+from beacon.ids import new_id
 from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
 from beacon.realtime.bus import notify
 
@@ -133,15 +134,6 @@ REPORT_STATUS: dict[str, TaskStatus] = {
     "blocked": TaskStatus.BLOCKED,
     "failed": TaskStatus.FAILED,
 }
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
-def new_id() -> str:
-    # 16 hex characters: unguessable enough for ids that appear in URLs.
-    return secrets.token_hex(8)
 
 
 def lease_expires_at(

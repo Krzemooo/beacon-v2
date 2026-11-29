@@ -18,9 +18,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
+from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.board import directives, grants, service
 from beacon.board.service import TaskPatch, TaskSpec
+from beacon.clock import utcnow
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, NotFound
 from beacon.models import AgentSession, Assignment, Directive, Task, ToolGrant

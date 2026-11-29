@@ -38,13 +38,15 @@ and `worker` (`beacon-worker`, refuses to run against an older schema).
 | `board/` | Tasks and leases (`service.py`), tool grants (`grants.py`), lease sweep, directives; its hook-response contributors are in `board/hookout.py` | service |
 | `hookout/` | The composer that decides what Beacon answers a hook (the one way into a running session) and its other contributors (`contributors/`: KB, ledger, project notice) | service |
 | `ledger/` | Append-only per-project agent ledger: append, queries, digest, review, partitions, jobs | service |
-| `kb/` | Knowledge-base adapters (folder, SilverBullet), guard/paths/secrets, poller, ADR, rendering | integration |
+| `kb/` | Knowledge-base adapters (folder, SilverBullet), guard/paths, poller, ADR, rendering | integration |
 | `ai/` | OpenAI client, untrusted-text fence, tool loop, typed tools, action policy + executor, handlers, summaries | integration |
 | `retrieval/` | Chunking, embedding backlog, hybrid (vector + keyword) search | integration |
 | `mcp/` | MCP server + auth + tools exposed to agents | HTTP |
 | `realtime/`, `hub.py` | Postgres LISTEN/NOTIFY bus (`realtime/bus.py`); in-process fan-out to the SSE connections, one bounded queue per panel (`hub.py`) | infra |
 | `worker/` | Job queue, registry, built-in jobs, presence, shutdown | infra |
 | `models.py` | All SQLAlchemy models (1 file; split by aggregate when touched) | persistence |
+| `clock.py`, `ids.py` | The one `utcnow()` and the one `new_id()` (16 hex characters); import them, do not redefine | infra |
+| `secret_scan.py` | The one secret scanner (entry and outbound rule sets, `scan`, `redact`) used by the ledger, the KB writer, retrieval and the fence | security |
 
 Dependency direction: `api → services → domain`; `domain` imports nothing from the rest;
 integrations (`ai`, `kb`, `retrieval`) are called by services/worker, never import `api`.

@@ -33,7 +33,7 @@ TODAY_LOG = "projects/demo/80-Agents/log/2026-11-28"
 @pytest.fixture(autouse=True)
 def ledger_clock(monkeypatch: pytest.MonkeyPatch) -> None:
     """Entries get the writer's day, so today's log page exists."""
-    monkeypatch.setattr(append, "now_utc", lambda: NOW)
+    monkeypatch.setattr(append, "utcnow", lambda: NOW)
 
 
 class FlakyKb:
@@ -322,7 +322,7 @@ def finding_yesterday(
 ) -> None:
     """A ledger entry dated the day before the writer's day."""
     with monkeypatch.context() as m:
-        m.setattr(append, "now_utc", lambda: YESTERDAY)
+        m.setattr(append, "utcnow", lambda: YESTERDAY)
         add(
             settings,
             agent(settings, project_id, session_id, add=False),

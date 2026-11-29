@@ -21,7 +21,6 @@ back.
 import re
 import secrets
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
 from typing import Literal
 
 from sqlalchemy import func, select, update
@@ -29,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import Principal
+from beacon.clock import utcnow
 from beacon.domain.remotes import normalize_remote
 from beacon.errors import Conflict, Invalid, NotFound
 from beacon.models import AgentSession, Project, ProjectRepo
@@ -85,10 +85,6 @@ async def _announce_reassigned(db: AsyncSession, session_ids: list[str]) -> None
         await notify_ref(db, "session", session_id)
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
 def _check_kb_path(kb_path: str | None) -> None:
     if kb_path is not None and (not KB_PATH.match(kb_path) or ".." in kb_path):
         raise Invalid(f"kb_path {kb_path!r} is not a relative page path")
@@ -115,7 +111,7 @@ async def create_project(
         slug=slug,
         name=name,
         kb_path=kb_path,
-        created_at=_now(),
+        created_at=utcnow(),
     )
     db.add(project)
     # flush: send the INSERT now (still uncommitted), so listeners that
@@ -152,7 +148,7 @@ async def update_project(
 async def archive_project(db: AsyncSession, actor: Principal, slug: str) -> Project:
     project = await get_by_slug(db, slug)
     if project.archived_at is None:
-        project.archived_at = _now()
+        project.archived_at = utcnow()
         audit.record(db, actor, "project.archive", target=project.project_id)
         await _fire("archived", db, project)
     return project
@@ -195,7 +191,7 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
     if owner is None:
         db.add(
             ProjectRepo(
-                remote_url_normalized=remote, project_id=project.project_id, added_at=_now()
+                remote_url_normalized=remote, project_id=project.project_id, added_at=utcnow()
             )
         )
     # Backfill: sessions already seen from this repo join the project now.

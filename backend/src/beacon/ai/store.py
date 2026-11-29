@@ -5,28 +5,20 @@ services elsewhere (the loop commits after each message, so a crash loses
 at most the message being written).
 """
 
-import secrets
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import NotFound
+from beacon.ids import new_id
 from beacon.models import ChatMessage, Conversation, Proposal
 from beacon.realtime.bus import notify
 
 DEFAULT_TITLE = "New conversation"
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
-def new_id() -> str:
-    return secrets.token_hex(8)
 
 
 async def get_conversation(
