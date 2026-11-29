@@ -375,18 +375,27 @@ async def current(
             return None
         return entry
 
-    return [
-        CurrentItem(
-            subject=r.subject,
-            latest_seq=r.latest_seq,
-            latest_type=r.latest_type,
-            kb_ref=r.kb_ref,
-            accepted=visible(r.accepted_seq),
-            pending=visible(r.pending_seq),
-            latest=visible(r.latest_seq),
+    items = []
+    for r in rows:
+        # A subject none of whose entries this audience may read does not
+        # exist for it: its name, counters and KB page would give it away.
+        if not any(seq in found for seq in (r.accepted_seq, r.pending_seq, r.latest_seq)):
+            continue
+        items.append(
+            CurrentItem(
+                subject=r.subject,
+                latest_seq=r.latest_seq,
+                latest_type=r.latest_type,
+                # The page was made from the accepted entry: hidden with it. A
+                # retired decision has no accepted entry; its latest entry (the
+                # retirement, which inherits the visibility) decides instead.
+                kb_ref=r.kb_ref if (r.accepted_seq or r.latest_seq) in found else None,
+                accepted=visible(r.accepted_seq),
+                pending=visible(r.pending_seq),
+                latest=visible(r.latest_seq),
+            )
         )
-        for r in rows
-    ]
+    return items
 
 
 async def open_questions(

@@ -24,6 +24,7 @@ from beacon import projects
 from beacon.ai.tools.read import Args, ToolContext, ToolOutput, ToolRefused, read_tool, untrusted
 from beacon.config import Settings
 from beacon.errors import DomainError
+from beacon.kb import knowledge as kb_knowledge
 from beacon.kb import search as kb_search
 from beacon.ledger import digest, queries
 from beacon.ledger.queries import Entry
@@ -117,6 +118,9 @@ async def search_kb(ctx: ToolContext, args: SearchKbArgs) -> ToolOutput:
         passages = await kb_search.search(ctx.settings, args.query, args.n)
     except kb_search.KbSearchError as exc:
         raise ToolRefused(str(exc)) from None
+    passages = await kb_knowledge.visible_passages(
+        ctx.db, passages, ctx.settings.ai_ledger_audience
+    )
     payload = [
         {"path": p.path, "heading": p.heading, "text": p.text, "score": round(p.score, 3)}
         for p in passages

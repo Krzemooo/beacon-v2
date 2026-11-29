@@ -14,11 +14,15 @@ Database only (the ``kb_pages`` index the poller keeps): the hook composer
 allows contributors no network calls, so nothing here talks to the KB.
 """
 
+from collections.abc import Collection, Sequence
+
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.kb.search import Passage
 from beacon.ledger.digest import FENCE_BEGIN, FENCE_END, clean
-from beacon.models import KbPage
+from beacon.ledger.queries import VISIBLE_TO, ReadAudience
+from beacon.models import KbAdrRequest, KbPage, LedgerEntry
 
 # Slot 3 of the composer never takes more than this (PLAN-004 §2.2).
 MAX_CHARS = 2_000
@@ -30,8 +34,54 @@ INTRO = (
 )
 
 
-async def pages(db: AsyncSession, project_id: str) -> tuple[list[KbPage], list[KbPage]]:
-    """(accepted ADRs newest first, canonical pages by path)."""
+async def hidden_paths(
+    db: AsyncSession,
+    audience: ReadAudience,
+    *,
+    project_id: str | None = None,
+    among: Collection[str] | None = None,
+) -> set[str]:
+    """Paths of the ADR pages Beacon made from a ledger entry the audience may
+    not read (a ``lan-only`` decision, for a ``cloud`` reader).
+
+    The page's path and title are the decision's summary in disguise, so a
+    reader who cannot see the entry must not be pointed to the page either.
+    Pages a human wrote are not derived from any entry and are never listed.
+    ``among`` narrows the lookup to those paths (a search result's)."""
+    query = (
+        select(KbAdrRequest.kb_ref)
+        .join(
+            LedgerEntry,
+            (LedgerEntry.project_id == KbAdrRequest.project_id)
+            & (LedgerEntry.id == KbAdrRequest.entry_id),
+        )
+        .where(
+            KbAdrRequest.kb_ref.is_not(None), LedgerEntry.visibility.not_in(VISIBLE_TO[audience])
+        )
+    )
+    if project_id is not None:
+        query = query.where(KbAdrRequest.project_id == project_id)
+    if among is not None:
+        if not among:
+            return set()
+        query = query.where(KbAdrRequest.kb_ref.in_(among))
+    return {path for path in await db.scalars(query) if path is not None}
+
+
+async def visible_passages(
+    db: AsyncSession, passages: Sequence[Passage], audience: ReadAudience
+) -> list[Passage]:
+    """Search results without the pages ``audience`` must not know exist."""
+    hidden = await hidden_paths(db, audience, among={p.path for p in passages})
+    return [p for p in passages if p.path not in hidden]
+
+
+async def pages(
+    db: AsyncSession, project_id: str, audience: ReadAudience = "lan"
+) -> tuple[list[KbPage], list[KbPage]]:
+    """(accepted ADRs newest first, canonical pages by path) that ``audience``
+    may be pointed to; the panel (the owner) reads as ``lan``."""
+    hidden = await hidden_paths(db, audience, project_id=project_id)
     rows = list(
         await db.scalars(
             select(KbPage).where(
@@ -45,7 +95,8 @@ async def pages(db: AsyncSession, project_id: str) -> tuple[list[KbPage], list[K
         )
     )
     adrs = sorted(
-        (r for r in rows if r.kind == "adr"), key=lambda r: (-(r.adr_number or 0), r.path)
+        (r for r in rows if r.kind == "adr" and r.path not in hidden),
+        key=lambda r: (-(r.adr_number or 0), r.path),
     )
     canonical = sorted((r for r in rows if r.kind == "canonical"), key=lambda r: r.path)
     return adrs, canonical
@@ -56,11 +107,13 @@ def _line(page: KbPage) -> str:
     return f"- {clean(page.path, 200)}" + (f" — {title}" if title else "")
 
 
-async def project_knowledge(db: AsyncSession, project_id: str, budget: int) -> str:
+async def project_knowledge(
+    db: AsyncSession, project_id: str, budget: int, audience: ReadAudience
+) -> str:
     """The section, within ``min(budget, MAX_CHARS)`` characters (whole lines
     only); empty when the project has no such pages or nothing fits."""
     limit = min(budget, MAX_CHARS)
-    adrs, canonical = await pages(db, project_id)
+    adrs, canonical = await pages(db, project_id, audience)
     if not adrs and not canonical:
         return ""
     lines = [HEADER, INTRO, FENCE_BEGIN]

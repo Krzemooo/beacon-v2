@@ -14,7 +14,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field
 
 from beacon.config import Settings
-from beacon.kb import search
+from beacon.kb import knowledge, search
 from beacon.mcp.server import ToolCall, ToolRefused, tool
 
 MAX_QUERY = 500
@@ -59,6 +59,8 @@ async def kb_search(
         passages = await search.search(call.settings, query, limit)
     except search.KbSearchError as exc:
         raise ToolRefused(str(exc)) from None
+    # Pages made from decisions the caller's audience may not read stay out.
+    passages = await knowledge.visible_passages(call.db, passages, call.principal.audience)
     return SearchResult(
         results=[
             SearchHit(path=p.path, heading=p.heading, text=p.text, score=p.score) for p in passages
