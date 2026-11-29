@@ -21,8 +21,9 @@ Canonical definitions live in `.ai/agents/`; `.claude/agents` is a symlink to it
 
 The `model:` in an agent's front matter is only its default. Choose the model and effort for each
 task from its difficulty (`rules/model-selection.md`): Haiku for mechanical work, Sonnet for
-scoped implementation, Opus for review and design-bearing work, Fable only when Opus at its highest
-effort fell short. Reviewers of auth, tokens, ingest, KB visibility and AI actions start at Opus.
+scoped implementation, Opus for review and design-bearing work. **Fable only when the owner asks
+for it** for that task; if Opus at its highest effort falls short, say so and offer Fable instead
+of starting it. Reviewers of auth, tokens, ingest, KB visibility and AI actions start at Opus.
 
 ## Precedence
 

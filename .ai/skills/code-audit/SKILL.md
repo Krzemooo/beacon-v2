@@ -25,8 +25,8 @@ description: >
 
    Models (see `rules/model-selection.md`): `security-reviewer`, `logic-reviewer` and
    `python-reviewer` start on Opus at `high` effort, `test-auditor` and `frontend-reviewer` on Sonnet
-   at `high`; raise a single reviewer to Fable when its slice is a state-machine or concurrency
-   invariant that Opus left unresolved. Do not downgrade the security reviewer.
+   at `high`. If a slice stays unresolved on Opus at `max`, say so in the report and offer Fable to
+   the owner; do not start it unasked. Do not downgrade the security reviewer.
 
    Give each: scope, the repo rules to read first, "read-only", evidence format (`path:line`, why,
    fix), and a ≤1800-word cap with a "patterns worth codifying" section.

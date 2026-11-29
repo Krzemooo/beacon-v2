@@ -33,6 +33,14 @@ Hooks need `jq` and `uv` on the PATH (and `npm` for the panel type check, which 
 `frontend/node_modules`). Exit code 2 = block / report to the model. Try one by piping sample JSON
 into it: `echo '{"tool_input":{"command":"cat .env"}}' | .ai/hooks/guard-bash.sh; echo $?`.
 
+## Model use
+
+Delegated work picks its model per task, not per agent type: Haiku for mechanical work, Sonnet for
+scoped implementation, Opus for review and design-bearing work (`rules/model-selection.md`).
+**Fable agents only when the owner asks for Fable** for that task. Without such a request the
+established tiers apply, and a task that Opus cannot settle is reported with an offer of Fable, not
+handed to it.
+
 ## Maintenance
 
 - English only. Keep content aligned with the code; update `.ai/` in the same change as the structure
