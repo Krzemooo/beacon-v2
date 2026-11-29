@@ -14,7 +14,16 @@ from typing import Any
 
 from starlette.websockets import WebSocket, WebSocketState
 
+from beacon.agents.protocol import CLOSE_GOING_AWAY, close_reason
+
 log = logging.getLogger(__name__)
+
+# How long one frame may take to reach an agent's socket. An agent that has
+# stopped reading would otherwise hold its sender (and whatever it waits
+# for) until the connection's pings time out.
+SEND_TIMEOUT_SECONDS = 10.0
+# The same bound for the close handshake.
+CLOSE_TIMEOUT_SECONDS = 5.0
 
 
 @dataclass(eq=False)
@@ -35,8 +44,16 @@ class Connection:
     _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def send(self, text: str) -> None:
+        """Write one frame. Raises TimeoutError (after closing the socket)
+        when the agent does not take it within SEND_TIMEOUT_SECONDS."""
         async with self._send_lock:
-            await self.websocket.send_text(text)
+            try:
+                async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+                    await self.websocket.send_text(text)
+            except TimeoutError:
+                log.warning("the agent of %s stopped reading; closing it", self.machine_name)
+                await self.close(CLOSE_GOING_AWAY, "not reading")
+                raise
 
     async def close(self, code: int, reason: str = "") -> None:
         if self.close_code is None:
@@ -45,7 +62,8 @@ class Connection:
         # first, the end result is the same.
         with contextlib.suppress(Exception):
             if self.websocket.application_state != WebSocketState.DISCONNECTED:
-                await self.websocket.close(code=code, reason=reason)
+                async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
+                    await self.websocket.close(code=code, reason=close_reason(reason))
 
 
 class Registry:
@@ -84,6 +102,6 @@ class Registry:
         await conn.close(code, reason)
         return True
 
-    async def close_all(self, code: int = 1001) -> None:
+    async def close_all(self, code: int = CLOSE_GOING_AWAY) -> None:
         for conn in list(self._by_machine.values()):
             await conn.close(code, "Beacon is shutting down")

@@ -190,10 +190,6 @@ class Settings(BaseSettings):
     agent_action_ttl_seconds: int = Field(default=60, ge=10, le=600)
     # The same for list_sessions (a read, useless when late).
     agent_list_ttl_seconds: int = Field(default=15, ge=5, le=600)
-    # Where the agent's wheels are served from (/agent/wheels/<name>).
-    # Unset: the repository's agent/dist (development); /app/agent-wheels in
-    # the image.
-    agent_wheels_dir: Path = Path(__file__).resolve().parents[3] / "agent" / "dist"
 
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.

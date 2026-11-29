@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
 from beacon import audit
@@ -13,6 +13,7 @@ from beacon.agents.protocol import CLOSE_DISABLED
 from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.api.machines import MachineSummary, machine_summary
+from beacon.clock import utcnow
 from beacon.errors import Conflict, NotFound
 from beacon.models import AgentAction, Machine
 from beacon.realtime.bus import notify
@@ -21,6 +22,8 @@ router = APIRouter(tags=["agents"], dependencies=[CurrentUser])
 
 
 class AgentToggle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     enabled: bool
 
 
@@ -47,7 +50,7 @@ async def set_agent_enabled(
         if not body.enabled:
             # Nothing queued for it is sent any more, and its socket, if
             # any, closes when this commits (4403).
-            await dispatch.refuse_open_for_machine(db, machine_id)
+            await dispatch.refuse_open_for_machine(db, machine_id, utcnow())
             await request_close(db, machine_id, CLOSE_DISABLED)
         await db.commit()
     return await machine_summary(db, row, settings)
@@ -84,7 +87,7 @@ async def list_agent_actions(
     rows = await db.scalars(
         select(AgentAction)
         .where(AgentAction.machine_id == machine_id)
-        .order_by(AgentAction.created_at.desc())
+        .order_by(AgentAction.created_at.desc(), AgentAction.action_id.desc())
         .limit(limit)
     )
     return [AgentActionOut.model_validate(row, from_attributes=True) for row in rows]

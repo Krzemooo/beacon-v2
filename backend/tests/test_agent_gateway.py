@@ -3,14 +3,22 @@
 client, so the HTTP denials and close codes are the production ones."""
 
 import asyncio
-import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import text
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
+from beacon.agents import gateway
+from beacon.agents import protocol as proto
+from beacon.agents.gateway import AgentGateway
+from beacon.agents.registry import Connection
 from beacon.config import Settings
+from beacon.db import create_engine, create_session_factory
 from tests.agent_helpers import (
     LiveServer,
     close_code,
@@ -21,6 +29,8 @@ from tests.agent_helpers import (
     open_agent,
     recv_json,
 )
+from tests.board_helpers import fetch
+from tests.conftest import enroll_machine
 
 
 @pytest.fixture
@@ -83,8 +93,9 @@ def test_connect_hello_welcome_and_presence(server: LiveServer) -> None:
         assert agent["platform"] == "darwin"
         assert agent["capabilities"]["interactive"] is True  # type: ignore[index]
         await ws.close()
-        await asyncio.sleep(0.3)
-        assert _agent(server, machine_id)["state"] == "offline"
+        async with asyncio.timeout(5):
+            while _agent(server, machine_id)["state"] != "offline":  # noqa: ASYNC110
+                await asyncio.sleep(0.05)
 
     asyncio.run(scenario())
 
@@ -124,16 +135,14 @@ def test_revoking_closes_the_socket_within_two_seconds(server: LiveServer) -> No
     with server.client() as client:
         machine_id, token = enroll(client)
 
-    async def scenario() -> tuple[int | None, float]:
+    async def scenario() -> int | None:
         ws = await open_agent(server, token)
-        started = time.monotonic()
         with server.client() as client:
             client.post(f"/api/machines/{machine_id}/revoke")
-        code = await close_code(ws, seconds=2)
-        return code, time.monotonic() - started
+        # None when the socket is still open after two seconds.
+        return await close_code(ws, seconds=2)
 
-    code, took = asyncio.run(scenario())
-    assert code == 4401 and took < 2
+    assert asyncio.run(scenario()) == 4401
     # And the revoked token cannot come back.
     assert asyncio.run(_status_of_upgrade(server, token)) == 401
 
@@ -211,3 +220,80 @@ def test_presence_changes_are_published_on_the_stream(server: LiveServer) -> Non
         return seen
 
     assert "agent" in asyncio.run(asyncio.wait_for(scenario(), 10))
+
+
+def test_an_agent_that_floods_the_server_is_closed(
+    server: LiveServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gateway, "MAX_MESSAGES_PER_MINUTE", 5)
+    with server.client() as client:
+        _, token = enroll(client)
+
+    async def scenario() -> int | None:
+        ws = await open_agent(server, token)
+        for _ in range(6):
+            await ws.send(frame("heartbeat", {"managed_running": 0}))
+        return await close_code(ws)
+
+    assert asyncio.run(scenario()) == 4429
+
+
+def test_a_disable_that_lands_while_the_agent_connects_still_closes_it(
+    server: LiveServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its close notice went out before the socket was registered; the
+    gateway checks again once it is, instead of waiting for a heartbeat."""
+    with server.client() as client:
+        machine_id, token = enroll(client)
+    record_connect = AgentGateway._record_connect
+
+    async def disable_meanwhile(self: AgentGateway, *args: Any) -> None:
+        await record_connect(self, *args)
+        # A disable committed now: its NOTIFY found no socket to close.
+        async with self.sessions() as db:
+            await db.execute(
+                text("UPDATE machines SET agent_enabled = false WHERE machine_id = :id"),
+                {"id": machine_id},
+            )
+            await db.commit()
+
+    monkeypatch.setattr(AgentGateway, "_record_connect", disable_meanwhile)
+
+    async def scenario() -> int | None:
+        ws = await connect(server.ws_url, additional_headers={"Authorization": f"Bearer {token}"})
+        await ws.send(frame("hello", hello_data()))
+        return await close_code(ws)
+
+    assert asyncio.run(scenario()) == 4403
+
+
+def test_the_newer_connection_keeps_the_presence_row(
+    user_client: TestClient, agent_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two connects of one machine whose writes commit out of order."""
+    enroll_machine(user_client)
+    machine_id = user_client.get("/api/machines").json()[0]["machine_id"]
+    hello = proto.Hello.model_validate(hello_data())
+    newer_at = datetime(2026, 11, 28, 12, 0, 5, tzinfo=UTC)
+
+    async def scenario() -> None:
+        engine = create_engine(agent_settings.database_url)
+        try:
+            agents = AgentGateway(create_session_factory(engine), agent_settings)
+            for conn_id, at in [("newer", newer_at), ("older", newer_at - timedelta(seconds=5))]:
+                monkeypatch.setattr(gateway, "utcnow", lambda at=at: at)
+                conn = Connection(
+                    machine_id=machine_id,
+                    machine_name="mac-mini",
+                    conn_id=conn_id,
+                    websocket=None,  # type: ignore[arg-type]  # never touched here
+                    platform="darwin",
+                    capabilities={},
+                )
+                await agents._record_connect(conn, hello, 1)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+    rows = fetch(agent_settings, "SELECT conn_id FROM agent_connections")
+    assert [r.conn_id for r in rows] == ["newer"]

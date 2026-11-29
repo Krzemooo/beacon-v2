@@ -5,9 +5,11 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from beacon.agents import protocol as proto
 from beacon.domain.agents import ERROR_CODES, AgentActionKind
+from tests.agent_helpers import frame
 
 PROTOCOL_DIR = Path(__file__).resolve().parents[2] / "agent" / "protocol"
 EXAMPLES = sorted((PROTOCOL_DIR / "examples").glob("*.json"))
@@ -71,3 +73,70 @@ def test_params_get_their_defaults() -> None:
         AgentActionKind.STOP_SESSION, {"session_id": "3F0C2A8E-5B7D-4C1E-9A6F-0D1E2F3A4B5C"}
     )
     assert params == {"session_id": "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c", "grace_s": 10}
+
+
+SESSION = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["\x00", "ok\x1b[201~more", "\x07", "\x7f", "\x9b2J", "\x0b"],
+    ids=["nul", "escape", "bell", "delete", "c1-csi", "vertical-tab"],
+)
+def test_control_characters_in_typed_text_and_prompts_are_refused(text: str) -> None:
+    with pytest.raises(ValidationError, match="control characters"):
+        proto.validate_params(AgentActionKind.SEND_INPUT, {"session_id": SESSION, "text": text})
+    with pytest.raises(ValidationError, match="control characters"):
+        proto.validate_params(
+            AgentActionKind.START_SESSION, {"mode": "headless", "cwd": "/w", "prompt": text}
+        )
+
+
+def test_tabs_and_line_breaks_are_text() -> None:
+    text = "first\tline\r\nsecond line\n"
+    params = {"session_id": SESSION, "text": text}
+    assert proto.validate_params(AgentActionKind.SEND_INPUT, params)["text"] == text
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"allowed_tools": ["-x"]},
+        {"allowed_tools": ["--dangerously-skip-permissions"]},
+        {"model": "-m"},
+    ],
+    ids=["tool-short-flag", "tool-long-flag", "model-flag"],
+)
+def test_nothing_that_claude_could_read_as_a_flag(params: dict[str, object]) -> None:
+    start = {"mode": "headless", "cwd": "/w", "prompt": "x", **params}
+    with pytest.raises(ValidationError):
+        proto.validate_params(AgentActionKind.START_SESSION, start)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        frame("session_exited", {"session_id": SESSION, "exit_code": 0, "result_text": "a\x00"}),
+        frame("action_result", {"action_id": SESSION, "ok": True, "result": {"x": "\x00"}}),
+    ],
+    ids=["exit-text", "result-value"],
+)
+def test_frames_with_nul_are_refused_before_anything_is_stored(text: str) -> None:
+    with pytest.raises(proto.ProtocolError, match="NUL"):
+        proto.decode(text, proto.AGENT_MESSAGES)
+
+
+@pytest.mark.parametrize("cost", ["NaN", "Infinity", "-1"])
+def test_a_cost_must_be_a_real_amount(cost: str) -> None:
+    text = (
+        '{"v":1,"type":"session_exited","id":"a","ts":"2026-11-28T12:00:00Z",'
+        f'"data":{{"session_id":"{SESSION}","exit_code":0,"cost_usd":{cost}}}}}'
+    )
+    with pytest.raises(proto.ProtocolError):
+        proto.decode(text, proto.AGENT_MESSAGES)
+
+
+def test_a_close_reason_fits_a_close_frame() -> None:
+    reason = proto.close_reason("ł" * 200)
+    assert len(reason.encode()) <= proto.MAX_CLOSE_REASON_BYTES
+    assert reason == "ł" * (proto.MAX_CLOSE_REASON_BYTES // 2)

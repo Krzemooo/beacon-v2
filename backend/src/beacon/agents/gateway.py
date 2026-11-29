@@ -12,7 +12,11 @@ Refusals happen before ``accept()`` with a real HTTP answer (401 unknown or
 revoked token, 403 not enabled), as v1's ``/device/ws`` did. After accept,
 close codes say why: 4400 protocol error, 4401 revoked, 4403 disabled, 4409
 superseded by a newer connection of the same machine, 4426 no common
-protocol version.
+protocol version, 4429 too many messages; 1001 when Beacon shuts down or the
+agent stops reading what it is sent.
+
+No database transaction is open while a frame is written to a socket: a
+slow or stuck agent can hold up only itself.
 """
 
 import asyncio
@@ -47,6 +51,10 @@ router = APIRouter()
 
 # How long a new socket has to say hello before it is closed.
 HELLO_TIMEOUT_SECONDS = 10.0
+# Far more than an agent needs (a heartbeat every 30 s, an ack and a result
+# per action, an exit per session); more than this is a broken or hostile
+# agent, and its socket is closed (4429) rather than let it load the database.
+MAX_MESSAGES_PER_MINUTE = 600
 
 
 class AgentGateway:
@@ -100,7 +108,7 @@ class AgentGateway:
             await _deny(
                 websocket,
                 403,
-                f"the agent is not enabled for {machine.name}; enable it on the Machines page",
+                f"the agent is not enabled for {machine.name}; ask Beacon's operator to enable it",
             )
             return None
         return machine
@@ -137,14 +145,18 @@ class AgentGateway:
             | {"orphan_on_restart": hello.orphan_on_restart},
         )
         old = self.registry.add(conn)
-        if old is not None:
-            log.info("agent of %s reconnected; closing its older socket", machine.name)
-            await old.close(proto.CLOSE_SUPERSEDED, "superseded by a newer connection")
-        await self._record_connect(conn, hello, max(common))
-        log.info(
-            "agent of %s connected (v%s, %s)", machine.name, hello.agent_version, hello.platform
-        )
         try:
+            if old is not None:
+                log.info("agent of %s reconnected; closing its older socket", machine.name)
+                await old.close(proto.CLOSE_SUPERSEDED, "superseded by a newer connection")
+            await self._record_connect(conn, hello, max(common))
+            # A revoke or disable that committed while this socket was being
+            # set up sent its close notice before the socket was registered.
+            if not await self._still_allowed(conn):
+                return
+            log.info(
+                "agent of %s connected (v%s, %s)", machine.name, hello.agent_version, hello.platform
+            )
             await conn.send(
                 proto.encode(
                     "welcome",
@@ -162,16 +174,25 @@ class AgentGateway:
                 conn.close_code = exc.code
         except proto.ProtocolError as exc:
             log.warning("agent of %s broke the protocol: %s", machine.name, exc)
-            await conn.close(proto.CLOSE_PROTOCOL_ERROR, str(exc)[:120])
+            await conn.close(proto.CLOSE_PROTOCOL_ERROR, str(exc))
         finally:
             if self.registry.remove(conn):
                 await self._record_disconnect(conn)
             log.info("agent of %s disconnected (%s)", machine.name, conn.close_code)
 
     async def _serve(self, conn: Connection) -> None:
+        loop = asyncio.get_running_loop()
+        window_start, count = loop.time(), 0
         last_beat = utcnow()
         while True:
             text = await _receive_text(conn.websocket)
+            if loop.time() - window_start >= 60:
+                window_start, count = loop.time(), 0
+            count += 1
+            if count > MAX_MESSAGES_PER_MINUTE:
+                log.warning("agent of %s sends too many messages; closing it", conn.machine_name)
+                await conn.close(proto.CLOSE_TOO_MANY_MESSAGES, "too many messages")
+                return
             envelope, message = proto.decode(text, proto.AGENT_MESSAGES)
             if isinstance(message, proto.Heartbeat):
                 now = utcnow()
@@ -184,26 +205,42 @@ class AgentGateway:
             else:
                 await self.handle_message(conn, message)
 
+    def _refusal(self, machine: Machine | None) -> tuple[int, str] | None:
+        """Why this machine's agent may no longer be connected, if it may not."""
+        if machine is None or machine.revoked_at is not None:
+            return proto.CLOSE_REVOKED, "machine revoked"
+        if not machine.agent_enabled or not self.settings.agent_enabled:
+            return proto.CLOSE_DISABLED, "agent disabled"
+        return None
+
+    async def _still_allowed(self, conn: Connection) -> bool:
+        """False (and the socket closed) when the machine was revoked or
+        disabled. The transaction ends before the socket is touched."""
+        async with self.sessions() as db:
+            refusal = self._refusal(await db.get(Machine, conn.machine_id))
+        if refusal is not None:
+            await conn.close(*refusal)
+            return False
+        return True
+
     async def _heartbeat(self, conn: Connection, beat: proto.Heartbeat, now: datetime) -> bool:
         """Record a heartbeat; False (and the socket closed) when the machine
         was revoked or disabled meanwhile and the close notice was missed."""
         async with self.sessions() as db:
-            machine = await db.get(Machine, conn.machine_id)
-            if machine is None or machine.revoked_at is not None:
-                await conn.close(proto.CLOSE_REVOKED, "machine revoked")
-                return False
-            if not machine.agent_enabled or not self.settings.agent_enabled:
-                await conn.close(proto.CLOSE_DISABLED, "agent disabled")
-                return False
-            await db.execute(
-                update(AgentConnection)
-                .where(
-                    AgentConnection.machine_id == conn.machine_id,
-                    AgentConnection.conn_id == conn.conn_id,
+            refusal = self._refusal(await db.get(Machine, conn.machine_id))
+            if refusal is None:
+                await db.execute(
+                    update(AgentConnection)
+                    .where(
+                        AgentConnection.machine_id == conn.machine_id,
+                        AgentConnection.conn_id == conn.conn_id,
+                    )
+                    .values(last_heartbeat_at=now, managed_sessions=beat.managed_running)
                 )
-                .values(last_heartbeat_at=now, managed_sessions=beat.managed_running)
-            )
-            await db.commit()
+                await db.commit()
+        if refusal is not None:
+            await conn.close(*refusal)
+            return False
         return True
 
     async def _record_connect(self, conn: Connection, hello: proto.Hello, version: int) -> None:
@@ -224,7 +261,13 @@ class AgentGateway:
             await db.execute(
                 insert(AgentConnection)
                 .values(machine_id=conn.machine_id, **values)
-                .on_conflict_do_update(index_elements=["machine_id"], set_=values)
+                .on_conflict_do_update(
+                    index_elements=["machine_id"],
+                    set_=values,
+                    # Two connects of one machine committing out of order:
+                    # the newer connection keeps the row.
+                    where=AgentConnection.connected_at <= now,
+                )
             )
             await notify(db, "agent", {"machine_id": conn.machine_id, "change": "connected"})
             await db.commit()

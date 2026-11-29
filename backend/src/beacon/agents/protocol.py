@@ -41,11 +41,16 @@ MAX_TEXT = 10_000
 HEARTBEAT_SECONDS = 30
 
 # WebSocket close codes after accept (PLAN-009 "Transport and auth").
+CLOSE_GOING_AWAY = 1001
 CLOSE_PROTOCOL_ERROR = 4400
 CLOSE_REVOKED = 4401
 CLOSE_DISABLED = 4403
 CLOSE_SUPERSEDED = 4409
 CLOSE_NO_COMMON_VERSION = 4426
+# More messages than an agent ever needs to send (MAX_MESSAGES_PER_MINUTE).
+CLOSE_TOO_MANY_MESSAGES = 4429
+# A close frame's reason is at most 123 bytes of UTF-8.
+MAX_CLOSE_REASON_BYTES = 123
 
 ErrorCode = Literal[
     "unsupported",
@@ -66,7 +71,16 @@ Mode = Literal["headless", "interactive"]
 # rest too (bypassPermissions above all).
 PermissionMode = Literal["default", "acceptEdits", "plan"]
 
-TOOL_RULE = re.compile(r"[A-Za-z0-9_.*\-]{1,100}(\([^\x00-\x1f\x7f]{0,180}\))?")
+# A tool rule ("Read", "Bash(npm test *)") or a model becomes one argv item
+# after a flag that takes values; one starting with "-" would be read as
+# another flag, so neither may.
+TOOL_RULE = re.compile(r"[A-Za-z0-9_.*][A-Za-z0-9_.*\-]{0,99}(\([^\x00-\x1f\x7f]{0,180}\))?")
+MODEL = r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}$"
+# Control characters a prompt or typed text may not hold: all but tab,
+# newline and carriage return. NUL cannot be stored, and an escape character
+# could end a terminal's bracketed paste early and turn the rest of the text
+# into keystrokes. The agent refuses the same set.
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
 class ProtocolError(ValueError):
@@ -90,6 +104,12 @@ def _absolute(value: str) -> str:
     return value
 
 
+def _no_control_chars(value: str) -> str:
+    if CONTROL_CHARS.search(value):
+        raise ValueError("must not contain control characters")
+    return value
+
+
 def _tool_rule(value: str) -> str:
     if not TOOL_RULE.fullmatch(value):
         raise ValueError(f"{value!r} is not a permission rule")
@@ -99,7 +119,7 @@ def _tool_rule(value: str) -> str:
 # `Annotated[str, ...]` attaches checks to a plain type, so one definition
 # serves every field that holds a UUID.
 Uuid = Annotated[str, Field(max_length=36), AfterValidator(_uuid)]
-Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT)]
+Text = Annotated[str, Field(min_length=1, max_length=MAX_TEXT), AfterValidator(_no_control_chars)]
 
 
 class Model(BaseModel):
@@ -121,7 +141,7 @@ class StartSessionParams(Model):
     allowed_tools: Annotated[
         list[Annotated[str, AfterValidator(_tool_rule)]], Field(max_length=50)
     ] = []
-    model: Annotated[str, Field(pattern=r"^[A-Za-z0-9._\-\[\]]{1,100}$")] | None = None
+    model: Annotated[str, Field(pattern=MODEL)] | None = None
     name: Annotated[str, Field(pattern=r"^[A-Za-z0-9._\- ]{1,100}$")] | None = None
 
     @model_validator(mode="after")
@@ -235,7 +255,7 @@ class SessionExited(Model):
     session_id: Uuid
     exit_code: StrictInt | None
     result_text: Annotated[str, Field(max_length=4000)] | None = None
-    cost_usd: float | None = None
+    cost_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     is_error: StrictBool = False
 
 
@@ -250,6 +270,8 @@ SERVER_MESSAGES: dict[str, type[Model]] = {"welcome": Welcome, "action": ActionD
 
 
 class Envelope(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     v: Annotated[StrictInt, Field(ge=1)]
     type: Annotated[str, Field(min_length=1, max_length=50)]
     id: Annotated[str, Field(min_length=1, max_length=100)]
@@ -265,6 +287,11 @@ def decode(text: str, messages: dict[str, type[Model]]) -> tuple[Envelope, Model
     ProtocolError for anything this side does not accept."""
     if len(text.encode()) > MAX_FRAME_BYTES:
         raise ProtocolError(f"frame is over {MAX_FRAME_BYTES} bytes")
+    # Postgres cannot store NUL in text or JSONB; refuse it here, whole frame,
+    # rather than fail later on one field. (Also refuses an escaped
+    # backslash followed by "u0000": a false alarm no agent sends.)
+    if "\x00" in text or "\\u0000" in text:
+        raise ProtocolError("NUL characters are not part of the protocol")
     try:
         envelope = _envelope.validate_json(text)
     except ValidationError as exc:
@@ -293,3 +320,8 @@ def encode(kind: str, data: Model | dict[str, Any]) -> str:
     if len(text.encode()) > MAX_FRAME_BYTES:
         raise ProtocolError(f"{kind} frame is over {MAX_FRAME_BYTES} bytes")
     return text
+
+
+def close_reason(text: str) -> str:
+    """``text`` cut to fit a close frame (a longer reason makes the close fail)."""
+    return text.encode()[:MAX_CLOSE_REASON_BYTES].decode("utf-8", "ignore")

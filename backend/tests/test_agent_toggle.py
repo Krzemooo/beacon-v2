@@ -55,3 +55,15 @@ def test_unknown_and_revoked_machines(user_client: TestClient) -> None:
     user_client.post(f"/api/machines/{machine_id}/revoke")
     response = user_client.patch(f"/api/machines/{machine_id}/agent", json={"enabled": True})
     assert response.status_code == 409
+
+
+def test_the_toggle_takes_only_its_one_field(user_client: TestClient) -> None:
+    enroll_machine(user_client)
+    machine_id = _machine(user_client)["machine_id"]
+
+    response = user_client.patch(
+        f"/api/machines/{machine_id}/agent", json={"enabled": True, "machine_id": "other"}
+    )
+
+    assert response.status_code == 422
+    assert _machine(user_client)["agent"]["enabled"] is False  # type: ignore[index]

@@ -159,7 +159,7 @@ async def revoke_machine(
         audit.record(db, actor, "machine.revoke", target=machine_id, payload={"name": row.name})
         # Nothing queued for it is sent any more, and its agent socket, if
         # any, closes when this commits (4401).
-        await dispatch.refuse_open_for_machine(db, machine_id)
+        await dispatch.refuse_open_for_machine(db, machine_id, row.revoked_at)
         await request_close(db, machine_id, CLOSE_REVOKED)
         await db.commit()
     return await machine_summary(db, row, settings)
@@ -227,6 +227,7 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
         )
         for old_id in retired:
             audit.record(db, actor, "machine.revoke", target=old_id, payload={"name": machine.name})
+            await dispatch.refuse_open_for_machine(db, old_id, machine.enrolled_at)
             await request_close(db, old_id, CLOSE_REVOKED)
         audit.record(
             db,

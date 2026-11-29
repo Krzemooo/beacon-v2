@@ -131,11 +131,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             async with mcp_running:
                 yield
         finally:
-            await app.state.agents.shutdown()
+            # The listeners first, so nothing new is handed to the agent
+            # gateway while it closes its sockets and cancels its tasks.
             for task in (listening, dispatching):
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            await app.state.agents.shutdown()
             await app.state.chat.shutdown()
             await app.state.ai.close()
             await app.state.engine.dispose()

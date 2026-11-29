@@ -482,6 +482,7 @@
         "type": "object"
       },
       "AgentToggle": {
+        "additionalProperties": false,
         "properties": {
           "enabled": {
             "title": "Enabled",

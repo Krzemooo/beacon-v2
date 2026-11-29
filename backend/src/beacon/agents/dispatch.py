@@ -18,20 +18,22 @@ that machine's socket, and an ack or result is only applied when the row
 belongs to the machine whose socket it came in on. A dispatch for machine
 A can never reach, or be answered by, machine B.
 
-``wait_result()`` lets a caller (the chat's action executor, the CLI) wait
-for the outcome: woken at once when the result arrives in this process,
-otherwise by polling the row.
+**No transaction waits on a socket.** An action is marked ``sent`` and
+committed first, then written to the socket. If the write fails, the row
+stays ``sent`` and goes out again on the agent's next connect.
+
+``wait_result()`` lets a caller (the CLI) wait for the outcome by polling
+the row.
 """
 
 import asyncio
-import contextlib
 import logging
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from beacon import audit
@@ -53,9 +55,6 @@ log = logging.getLogger(__name__)
 # given up on this long after it would have expired undelivered.
 ACCEPTED_GRACE = timedelta(minutes=10)
 POLL_SECONDS = 1.0
-
-# Woken when a result for that action id arrives in this process.
-_waiters: dict[str, asyncio.Event] = {}
 
 OPEN = [state.value for state in OPEN_STATES]
 
@@ -170,29 +169,15 @@ async def wait_result(
     sessions: async_sessionmaker[AsyncSession], action_id: str, seconds: float
 ) -> AgentAction:
     """The action's row once it is terminal, or as it is after ``seconds``."""
-    event = _waiters.setdefault(action_id, asyncio.Event())
     loop = asyncio.get_running_loop()
     deadline = loop.time() + seconds
-    try:
-        while True:
-            async with sessions() as db:
-                row = await db.get_one(AgentAction, action_id)
-            if AgentActionState(row.state) in TERMINAL_STATES:
-                return row
-            remaining = deadline - loop.time()
-            if remaining <= 0:
-                return row
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(event.wait(), min(POLL_SECONDS, remaining))
-            event.clear()
-    finally:
-        _waiters.pop(action_id, None)
-
-
-def _wake(action_id: str) -> None:
-    event = _waiters.get(action_id)
-    if event is not None:
-        event.set()
+    while True:
+        async with sessions() as db:
+            row = await db.get_one(AgentAction, action_id)
+        remaining = deadline - loop.time()
+        if AgentActionState(row.state) in TERMINAL_STATES or remaining <= 0:
+            return row
+        await asyncio.sleep(min(POLL_SECONDS, remaining))
 
 
 # --- server -> agent -----------------------------------------------------------------
@@ -210,19 +195,22 @@ def action_frame(row: AgentAction) -> str:
     )
 
 
-async def _send(db: AsyncSession, conn: Connection, row: AgentAction, now: datetime) -> None:
-    """Write one open action to its machine's socket (or expire it)."""
+async def _claim(db: AsyncSession, conn: Connection, row: AgentAction, now: datetime) -> str | None:
+    """The frame to send for one open action of ``conn``'s machine, with
+    the row marked ``sent`` (the caller commits); None when it must not go
+    out. An accepted action is sent again even past its expiry: the agent
+    answers a repeat from its own record and never runs it twice."""
     if row.machine_id != conn.machine_id:  # never another machine's action
         log.error("refusing to send action %s to the wrong machine", row.action_id)
-        return
-    if row.expires_at <= now:
+        return None
+    if row.state != AgentActionState.ACCEPTED.value and row.expires_at <= now:
         await _expire(db, row, now)
-        return
-    await conn.send(action_frame(row))
+        return None
     if row.state == AgentActionState.QUEUED.value:
         row.state = AgentActionState.SENT.value
         row.sent_at = now
         await _announce(db, row)
+    return action_frame(row)
 
 
 async def deliver(
@@ -236,23 +224,30 @@ async def deliver(
         conn = registry.get(row.machine_id)
         if conn is None:
             return  # another process holds it, or the machine went away
-        await _send(db, conn, row, utcnow())
+        frame = await _claim(db, conn, row, utcnow())
         await db.commit()
+    if frame is not None:
+        await conn.send(frame)
 
 
 async def deliver_to(sessions: async_sessionmaker[AsyncSession], conn: Connection) -> None:
     """Every open action of ``conn``'s machine, oldest first (after a connect)."""
+    frames: list[str] = []
     async with sessions() as db:
         rows = await db.scalars(
             select(AgentAction)
             .where(AgentAction.machine_id == conn.machine_id, AgentAction.state.in_(OPEN))
-            .order_by(AgentAction.created_at)
+            .order_by(AgentAction.created_at, AgentAction.action_id)
             .with_for_update(skip_locked=True)
         )
         now = utcnow()
         for row in list(rows):
-            await _send(db, conn, row, now)
+            frame = await _claim(db, conn, row, now)
+            if frame is not None:
+                frames.append(frame)
         await db.commit()
+    for frame in frames:
+        await conn.send(frame)
 
 
 # --- agent -> server -----------------------------------------------------------------
@@ -318,7 +313,6 @@ async def apply_result(
         )
         await _announce(db, row)
         await db.commit()
-    _wake(message.action_id)
 
 
 async def apply_exit(
@@ -360,13 +354,16 @@ async def apply_exit(
 # --- expiry ------------------------------------------------------------------------
 
 
-async def _expire(db: AsyncSession, row: AgentAction, now: datetime) -> None:
+async def _expire(
+    db: AsyncSession, row: AgentAction, now: datetime, reason: str | None = None
+) -> None:
     row.state = AgentActionState.EXPIRED.value
     row.finished_at = now
     row.error_code = "expired"
-    row.error_message = (
-        "no result from the agent" if row.sent_at is not None else "never delivered in time"
-    )
+    if reason is None:
+        delivered = row.sent_at is not None
+        reason = "no result from the agent" if delivered else "never delivered in time"
+    row.error_message = reason
     audit.record(
         db,
         Principal(kind="system", id="system"),
@@ -376,7 +373,6 @@ async def _expire(db: AsyncSession, row: AgentAction, now: datetime) -> None:
         outcome="error",
     )
     await _announce(db, row)
-    _wake(row.action_id)
 
 
 async def expire_due(db: AsyncSession, now: datetime) -> int:
@@ -403,18 +399,16 @@ async def expire_due(db: AsyncSession, now: datetime) -> int:
     return count
 
 
-async def refuse_open_for_machine(db: AsyncSession, machine_id: str) -> None:
-    """Revoked or disabled: nothing still queued for it may ever be sent."""
-    await db.execute(
-        update(AgentAction)
+async def refuse_open_for_machine(db: AsyncSession, machine_id: str, now: datetime) -> None:
+    """Revoked or disabled: nothing still queued for it may ever be sent.
+    Each action ends ``expired``, audited like any other (the caller commits)."""
+    rows = await db.scalars(
+        select(AgentAction)
         .where(
             AgentAction.machine_id == machine_id,
             AgentAction.state.in_([AgentActionState.QUEUED.value, AgentActionState.SENT.value]),
         )
-        .values(
-            state=AgentActionState.EXPIRED.value,
-            finished_at=utcnow(),
-            error_code="expired",
-            error_message="the machine's agent was disabled or revoked",
-        )
+        .with_for_update()
     )
+    for row in list(rows):
+        await _expire(db, row, now, "the machine's agent was disabled or revoked")

@@ -2,17 +2,22 @@
 one machine never seeing another's actions (PLAN-009 step 5)."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.websockets import WebSocketState
 
 from beacon.agents import cli, dispatch
+from beacon.agents import registry as registry_module
 from beacon.agents.dispatch import DispatchRefused
+from beacon.agents.registry import Connection, Registry
 from beacon.auth.principals import OWNER
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
@@ -29,6 +34,8 @@ from tests.agent_helpers import (
     next_action,
     open_agent,
 )
+from tests.board_helpers import fetch
+from tests.conftest import enroll_machine
 
 SESSION = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
 
@@ -309,6 +316,10 @@ def test_disabling_drops_what_is_still_queued(server: LiveServer, agent_settings
 
     row = asyncio.run(scenario())
     assert row.state == "expired"
+    assert row.error_message == "the machine's agent was disabled or revoked"
+    with server.client() as client:
+        audit = client.get("/api/audit").json()
+    assert [e["target"] for e in audit if e["action"] == "agent.expired"] == [row.action_id]
 
 
 def test_the_cli_dispatches_as_human_cli(
@@ -336,3 +347,153 @@ def test_the_cli_dispatches_as_human_cli(
         audit = client.get("/api/audit").json()
     assert any(e["action"] == "agent.dispatch" and e["actor_id"] == "cli" for e in audit)
     assert machine_id
+
+
+class _Socket:
+    """An agent's socket, for the delivery tests: it records frames, and
+    ``stuck`` makes a send hang the way it does when the agent has stopped
+    reading."""
+
+    def __init__(self, *, stuck: bool = False) -> None:
+        self.frames: list[str] = []
+        self.writing = asyncio.Event()
+        self.release = asyncio.Event()
+        if not stuck:
+            self.release.set()
+        self.application_state = WebSocketState.CONNECTED
+        self.closed_with: int | None = None
+
+    async def send_text(self, text: str) -> None:
+        self.frames.append(text)
+        self.writing.set()
+        await self.release.wait()
+
+    async def close(self, code: int, reason: str = "") -> None:
+        self.closed_with = code
+        self.application_state = WebSocketState.DISCONNECTED
+
+
+def _machine(client: TestClient) -> str:
+    enroll_machine(client)
+    machine_id: str = client.get("/api/machines").json()[0]["machine_id"]
+    return machine_id
+
+
+def _connection(machine_id: str, socket: _Socket) -> Connection:
+    return Connection(
+        machine_id=machine_id,
+        machine_name="mac-mini",
+        conn_id="c-1",
+        websocket=socket,  # type: ignore[arg-type]  # a stand-in with the two methods used
+        platform="linux",
+        capabilities={},
+    )
+
+
+async def _store(
+    sessions: async_sessionmaker[AsyncSession], machine_id: str, *, state: str, expires_in: float
+) -> str:
+    now = datetime.now(UTC)
+    row = AgentAction(
+        action_id=str(uuid.uuid4()),
+        machine_id=machine_id,
+        kind="list_sessions",
+        params={},
+        params_digest="",
+        actor_kind="human",
+        actor_id="owner",
+        state=state,
+        created_at=now,
+        expires_at=now + timedelta(seconds=expires_in),
+    )
+    async with sessions() as db:
+        db.add(row)
+        await db.commit()
+    return row.action_id
+
+
+def test_no_transaction_waits_on_an_agents_socket(
+    user_client: TestClient, settings: Settings
+) -> None:
+    machine_id = _machine(user_client)
+
+    async def scenario() -> str:
+        async with db_sessions(settings) as sessions:
+            action_id = await _store(sessions, machine_id, state="queued", expires_in=60)
+            socket = _Socket(stuck=True)
+            registry = Registry()
+            registry.add(_connection(machine_id, socket))
+            delivery = asyncio.create_task(dispatch.deliver(sessions, registry, action_id))
+            await asyncio.wait_for(socket.writing.wait(), 5)
+            async with sessions() as db:
+                # NOWAIT fails at once if the delivery still held the row.
+                row = await db.scalar(
+                    select(AgentAction)
+                    .where(AgentAction.action_id == action_id)
+                    .with_for_update(nowait=True)
+                )
+                assert row is not None
+                state = row.state
+            socket.release.set()
+            await delivery
+            return state
+
+    assert asyncio.run(scenario()) == "sent"
+
+
+def test_an_agent_that_stops_reading_is_closed(
+    user_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(registry_module, "SEND_TIMEOUT_SECONDS", 0.05)
+    machine_id = _machine(user_client)
+
+    async def scenario() -> tuple[int | None, str]:
+        async with db_sessions(settings) as sessions:
+            action_id = await _store(sessions, machine_id, state="queued", expires_in=60)
+            socket = _Socket(stuck=True)
+            registry = Registry()
+            registry.add(_connection(machine_id, socket))
+            with pytest.raises(TimeoutError):
+                await dispatch.deliver(sessions, registry, action_id)
+            async with sessions() as db:
+                row = await db.get_one(AgentAction, action_id)
+            return socket.closed_with, row.state
+
+    closed_with, state = asyncio.run(scenario())
+    assert closed_with == 1001
+    assert state == "sent"  # and sent again when the agent reconnects
+
+
+def test_an_accepted_action_is_sent_again_after_its_expiry_not_expired(
+    user_client: TestClient, settings: Settings
+) -> None:
+    """The agent answers a repeat from its own record; expiring it here
+    would throw away the result of something that ran."""
+    machine_id = _machine(user_client)
+
+    async def scenario() -> tuple[int, str]:
+        async with db_sessions(settings) as sessions:
+            action_id = await _store(sessions, machine_id, state="accepted", expires_in=-5)
+            socket = _Socket()
+            await dispatch.deliver_to(sessions, _connection(machine_id, socket))
+            async with sessions() as db:
+                row = await db.get_one(AgentAction, action_id)
+            return len(socket.frames), row.state
+
+    assert asyncio.run(scenario()) == (1, "accepted")
+
+
+def test_re_enrolling_a_name_drops_what_was_queued_for_the_old_machine(
+    user_client: TestClient, settings: Settings
+) -> None:
+    old_id = _machine(user_client)
+
+    async def queue() -> str:
+        async with db_sessions(settings) as sessions:
+            return await _store(sessions, old_id, state="queued", expires_in=60)
+
+    action_id = asyncio.run(queue())
+    enroll_machine(user_client)  # the same name again: the old machine is retired
+
+    rows = fetch(settings, "SELECT state FROM agent_actions WHERE action_id = :id", id=action_id)
+    assert [r.state for r in rows] == ["expired"]
