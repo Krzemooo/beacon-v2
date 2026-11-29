@@ -149,7 +149,8 @@ def test_downgrading_past_the_kb_trust_level_keeps_the_entries(settings: Setting
             settings,
             "SELECT trust FROM ledger UNION ALL SELECT trust FROM ephemeral",
         )
-        assert [row.trust for row in trusts] == ["system", "system"]
+        # Back to what the code before 0012 wrote for entries from the KB.
+        assert [row.trust for row in trusts] == ["human", "human"]
     finally:
         run_migrations(settings.database_url, "head")
     # Back at head, the trigger is in place again.
@@ -170,5 +171,41 @@ def test_machines_enrolled_before_the_audience_column_read_the_narrow_audience(
         )
         run_migrations(settings.database_url, "head")
         assert [r.audience for r in fetch(settings, "SELECT audience FROM machines")] == ["cloud"]
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_entries_that_came_back_from_the_kb_are_relabelled(settings: Settings) -> None:
+    """Rows written before the `kb` trust level carry `human`; the upgrade
+    relabels exactly the ones that came from the KB."""
+    project_id = make_project(settings)
+    run_migrations(settings.database_url, "0014", downgrade=True)
+    try:
+
+        async def write(db: AsyncSession) -> None:
+            await append.append_system(
+                db,
+                project_id,
+                type="finding",
+                summary="from the kb",
+                source="beacon://kb",
+                trust="human",
+            )
+            await append.append_system(
+                db,
+                project_id,
+                type="finding",
+                summary="from the panel",
+                source="beacon://panel",
+                trust="human",
+            )
+
+        run_db(settings, write)
+        run_migrations(settings.database_url, "head")
+        rows = fetch(settings, "SELECT summary, trust FROM ledger ORDER BY seq")
+        assert [(r.summary, r.trust) for r in rows] == [
+            ("from the kb", "kb"),
+            ("from the panel", "human"),
+        ]
     finally:
         run_migrations(settings.database_url, "head")
