@@ -67,6 +67,7 @@ STRANDED_FAILURE = (
     "the action did not finish (the process stopped or lost its connection); "
     "it may or may not have happened, so check before asking again"
 )
+FIXED_FAILURES = frozenset({UNEXPECTED_FAILURE, STRANDED_FAILURE})
 
 
 @dataclass
@@ -234,6 +235,14 @@ async def execute(
     Re-validates the stored payload: the world may have changed since it was
     proposed, and the services the handlers call check it again too.
     """
+    # Lock the row and look again: the sweep may have given up on this proposal
+    # while this process was getting to it, and a late finisher must not undo
+    # that (or run the action a second time). Holding the lock until the commit
+    # also keeps the sweep (skip_locked) away while the handler runs.
+    await db.refresh(row, with_for_update=True)
+    if row.status != ProposalStatus.APPROVED.value:
+        log.warning("proposal %s is %s, not approved: not executing", row.proposal_id, row.status)
+        return row
     action = ActionName(row.action)
     handler = HANDLERS.get(action)
     failure: str | None = None
@@ -312,11 +321,12 @@ async def fail_stranded(db: AsyncSession, row: Proposal) -> None:
 
 def is_untrusted(row: Proposal) -> bool:
     """Whether the outcome message carries text the model must treat as data:
-    a result that can hold session text, or any failure (a refusal quotes
-    whatever the service was looking at)."""
-    return row.error is not None or (
-        ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None
-    )
+    a result that can hold session text, or a failure message that may quote
+    it (a refusal repeats whatever the service was looking at). Beacon's own
+    fixed failure sentences quote nothing, and flagging them would stop every
+    later ``auto`` action in the conversation after one transient error."""
+    quotes_data = row.error is not None and row.error not in FIXED_FAILURES
+    return quotes_data or (ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None)
 
 
 def outcome_text(row: Proposal) -> str:

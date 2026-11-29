@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -419,7 +420,10 @@ def test_an_unexpected_error_fails_the_proposal_instead_of_stranding_it(
     assert body["error"] and "internal detail" not in body["error"]  # no internals to the operator
     assert fetch(ai_settings, "SELECT 1 FROM conversations WHERE title = 'should vanish'") == []
     assert audit(ai_settings)[-1] == ("proposal.failed", "human", "error")
-    assert [m.role for m in messages(ai_settings, cid)].count("action_result") == 1
+    [notice] = [m for m in messages(ai_settings, cid) if m.role == "action_result"]
+    # Beacon's own fixed sentence quotes no session text: it must not flip the
+    # conversation to "read untrusted data" (which turns every later auto into confirm).
+    assert notice.untrusted is False
 
 
 def test_a_handlers_refusal_text_is_fenced_and_marks_the_message_untrusted(
@@ -474,7 +478,8 @@ def test_an_approved_proposal_that_never_finished_is_failed_by_the_sweep(
     [row] = proposals(ai_settings)
     assert row.status == "failed" and "did not finish" in row.error
     assert audit(ai_settings)[-1] == ("proposal.failed", "system", "error")
-    assert [m.role for m in messages(ai_settings, cid)].count("action_result") == 1
+    [notice] = [m for m in messages(ai_settings, cid) if m.role == "action_result"]
+    assert notice.untrusted is False  # a fixed sentence, no session text in it
     assert recorder.calls == []  # never re-run: it may already have happened
     _sweep(ai_settings)  # idempotent
     assert [a for a, _, _ in audit(ai_settings)].count("proposal.failed") == 1
@@ -528,3 +533,99 @@ def test_ttl(ai_settings: Settings) -> None:
     assert executor.ttl(ActionName.ANSWER_PERMISSION, ai_settings) == timedelta(
         seconds=ai_settings.permission_answer_ttl_seconds
     )
+
+
+def test_a_late_execution_does_not_overwrite_what_the_sweep_decided(
+    ai_settings: Settings, fake_ai: FakeOpenAI, recorder: Recorder
+) -> None:
+    ack_turn(ai_settings, fake_ai)
+    [row] = proposals(ai_settings)
+    _strand(ai_settings, row.proposal_id, minutes=11)
+
+    async def scenario() -> None:
+        engine = create_engine(ai_settings.database_url)
+        factory = create_session_factory(engine)
+        try:
+            async with factory() as db:
+                # This process has read the proposal as approved and is about to run it...
+                proposal = await db.get_one(executor.Proposal, row.proposal_id)
+                async with factory() as other:  # ...when the sweep gives up on it.
+                    await jobs.proposal_expiry(other, {})
+                    await other.commit()
+                await executor.execute(db, proposal, OWNER, ai_settings)
+                await db.commit()
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+    assert recorder.calls == []  # the handler did not run
+    assert proposals(ai_settings)[0].status == "failed"
+    assert [a for a, _, _ in audit(ai_settings)].count("proposal.executed") == 0
+
+
+def test_the_sweep_leaves_a_proposal_that_is_being_executed_right_now(
+    ai_settings: Settings, fake_ai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ack_turn(ai_settings, fake_ai)
+    [row] = proposals(ai_settings)
+    _strand(ai_settings, row.proposal_id, minutes=11)  # old enough to look stranded
+
+    async def scenario() -> None:
+        engine = create_engine(ai_settings.database_url)
+        factory = create_session_factory(engine)
+        running = asyncio.Event()
+        release = asyncio.Event()
+
+        async def slow(ctx: ActionContext, payload: Any) -> dict[str, Any]:
+            running.set()
+            await release.wait()
+            return {"acknowledged": "s1"}
+
+        monkeypatch.setitem(executor.HANDLERS, ActionName.ACK_SESSION, slow)
+
+        async def execute_it() -> None:
+            async with factory() as db:
+                proposal = await db.get_one(executor.Proposal, row.proposal_id)
+                await executor.execute(db, proposal, OWNER, ai_settings)
+                await db.commit()
+
+        try:
+            task = asyncio.create_task(execute_it())
+            await running.wait()
+            async with factory() as db:  # the sweep, while the handler is still running
+                await jobs.proposal_expiry(db, {})
+                await db.commit()
+            release.set()
+            await task
+        finally:
+            await engine.dispose()
+
+    asyncio.run(scenario())
+
+    assert proposals(ai_settings)[0].status == "executed"
+    assert [a for a, _, _ in audit(ai_settings)].count("proposal.failed") == 0
+
+
+def test_an_auto_action_that_fails_for_real_ends_failed_and_the_turn_goes_on(
+    ai_settings: Settings, fake_ai: FakeOpenAI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A real database error (it aborts the Postgres transaction, unlike a
+    # constructed exception) inside the savepoint, on the path that runs in the turn.
+    async def break_the_transaction(ctx: ActionContext, payload: Any) -> dict[str, Any]:
+        await store.create_conversation(ctx.db, "should vanish")
+        await ctx.db.execute(text("SELECT 1 / 0"))
+        return {}
+
+    monkeypatch.setitem(executor.HANDLERS, ActionName.ACK_SESSION, break_the_transaction)
+    set_policy(ai_settings, "ack_session", "auto")
+
+    cid = ack_turn(ai_settings, fake_ai)
+
+    [row] = proposals(ai_settings)
+    assert (row.policy, row.status, row.decided_by_kind) == ("auto", "failed", "policy")
+    assert fetch(ai_settings, "SELECT 1 FROM conversations WHERE title = 'should vanish'") == []
+    told = last_tool_result(fake_ai)
+    assert told["status"] == "failed" and "unexpectedly" in told["error"]
+    assert audit(ai_settings)[-1] == ("proposal.failed", "policy", "error")
+    assert [m.role for m in messages(ai_settings, cid)][-1] == "assistant"  # the turn finished

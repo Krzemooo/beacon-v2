@@ -97,18 +97,26 @@ async def _decide(
     action: LedgerAction,
 ) -> Appended:
     _require_human(actor)
+    # The counter lock first, then everything the decision depends on is read:
+    # a state read before the lock can be stale by the time it is granted (a
+    # retraction that was holding it, say). It also makes "look for an existing
+    # verdict" safe: two requests that both saw "no verdict yet" would
+    # otherwise both append one (and an accepted copy queues an ADR page).
+    next_seq = await append.lock_counter(db, project.project_id)
     proposal = await _entry(db, project, entry_id)
     if proposal.type not in DECIDABLE or proposal.status != "proposed":
         raise Conflict(f"#{proposal.seq} is not a proposed decision or convention")
     if proposal.retracted:
         raise Conflict(f"#{proposal.seq} was retracted")
     # An append-only row cannot say "decided", so look for the verdict entry
-    # that supersedes it. Under the counter lock: two requests that both saw
-    # "no verdict yet" would otherwise both append one (and an accepted copy
-    # queues an ADR page, so the second would write a second page).
-    next_seq = await append.lock_counter(db, project.project_id)
+    # that supersedes it.
     if await queries.verdicts(
-        db, project.project_id, [proposal.id], audience=None, up_to_seq=next_seq
+        db,
+        project.project_id,
+        [proposal.id],
+        audience=None,
+        up_to_seq=next_seq,
+        include_hidden=True,
     ):
         raise Conflict(f"#{proposal.seq} was already decided")
     result = await append.append_as(

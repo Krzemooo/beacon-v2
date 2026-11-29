@@ -23,7 +23,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -671,6 +671,7 @@ async def list_tasks(
     sort last: otherwise enough old ones would push live work off the board.
     """
     query = select(Task)
+    finished = Task.status.in_(TERMINAL_TASK_STATUSES)
     if status is not None:
         query = query.where(Task.status == status)
     if project_id is not None:
@@ -688,8 +689,11 @@ async def list_tasks(
     tasks = (
         await db.scalars(
             query.order_by(
-                Task.status.in_(TERMINAL_TASK_STATUSES),
-                Task.priority.desc(),
+                finished,
+                # Live work: best first. Finished work: newest first, so a cap
+                # keeps what happened lately, not what happened first.
+                case((finished, 0), else_=Task.priority).desc(),
+                case((finished, Task.updated_at)).desc().nulls_last(),
                 Task.created_at,
             ).limit(limit)
         )
