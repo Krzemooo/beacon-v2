@@ -1,10 +1,13 @@
 """The reporter is a standalone script (it cannot import Beacon), so these
 tests load it from its file and check it against the backend."""
 
+import ast
 import http.server
 import importlib.util
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -526,3 +529,113 @@ def test_mcp_headers_prints_the_token_as_a_header(tmp_path: Path) -> None:
     )
     assert missing.returncode == 1
     assert missing.stdout == ""
+
+
+# --- the hook must never fail ------------------------------------------------
+# Claude Code reads exit code 2 from a hook as "block this tool call", and any
+# stdout as the hook's answer. Whatever goes wrong here (Beacon down, a wrong
+# answer, a broken environment), the reporter has to exit 0 and print nothing.
+
+
+def test_it_parses_as_python_3_9() -> None:
+    # The reporter runs on whatever python3 a machine has (macOS ships 3.9).
+    ast.parse(REPORTER.read_text(), feature_version=(3, 9))
+
+
+def _closed_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (500, {"detail": "boom"}),
+        (401, {"detail": "bad token"}),
+        (403, None),
+        (200, "not an object"),
+        (200, [1, 2, 3]),
+        (200, {"hook_output": "not an object"}),
+        (200, {"hook_output": {"hookSpecificOutput": "nope"}}),
+    ],
+    ids=["500", "401", "403", "string", "list", "bad-hook-output", "bad-specific-output"],
+)
+def test_a_bad_answer_never_fails_the_hook(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, answer: tuple[int, object]
+) -> None:
+    fake_beacon.answer = answer  # type: ignore[attr-defined]
+    done = _run_hook(fake_beacon, tmp_path, "SessionStart", {"session_id": "s", "cwd": "/w"})
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_beacon_being_down_never_fails_the_hook(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    done = _run_hook(
+        fake_beacon,
+        tmp_path,
+        "Stop",
+        {"session_id": "s"},
+        BEACON_URL=f"http://127.0.0.1:{_closed_port()}",
+    )
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+@pytest.mark.parametrize("stdin", ["", "not json", "[1, 2]", "null", '"text"'])
+def test_a_broken_hook_payload_never_fails_the_hook(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, stdin: str
+) -> None:
+    done = subprocess.run(
+        [sys.executable, str(REPORTER), "report", "--hook-type", "Stop"],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(tmp_path),
+            "BEACON_URL": f"http://127.0.0.1:{fake_beacon.server_port}",
+        },
+    )
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["report"],
+        ["report", "--bogus"],
+        ["report", "--hook-type"],
+        ["report", "--hook-type", "X", "y"],
+    ],
+    ids=["no-hook-type", "unknown-flag", "missing-value", "extra-argument"],
+)
+def test_bad_arguments_never_fail_the_hook(tmp_path: Path, argv: list[str]) -> None:
+    # argparse exits 2 on bad arguments; for a hook that would block the tool call.
+    done = subprocess.run(
+        [sys.executable, str(REPORTER), *argv],
+        input="{}",
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)},
+    )
+    assert (done.returncode, done.stdout) == (0, "")
+
+
+def test_the_hook_wrapper_without_python3_is_a_silent_no_op(tmp_path: Path) -> None:
+    hook = REPORTER.parent / "beacon-hook.sh"
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # Only what the wrapper itself needs; no python3 anywhere on the PATH.
+    (bin_dir / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
+    done = subprocess.run(
+        [shutil.which("bash") or "/bin/bash", str(hook), "Stop"],
+        input="{}",
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path)},
+    )
+    assert (done.returncode, done.stdout) == (0, "")
