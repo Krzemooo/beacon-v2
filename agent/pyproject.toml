@@ -21,6 +21,7 @@ build-backend = "uv_build"
 dev = [
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.17.6",
 ]
 
@@ -38,4 +39,8 @@ mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+# --strict-markers: a misspelled marker is an error, not a silently ignored label.
+addopts = "-ra --strict-markers"
+# pytest-timeout: a hung test (a tmux or socket wait) fails after this many
+# seconds instead of holding CI until the job's own timeout.
+timeout = 120

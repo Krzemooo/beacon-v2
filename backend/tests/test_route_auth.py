@@ -185,3 +185,55 @@ def test_the_shared_ingest_secret_reaches_only_ingest(settings: Settings) -> Non
             if response.status_code not in REFUSALS:
                 reached.append(f"{method} {path} -> {response.status_code}")
     assert not reached, "routes that answered the v1 secret:\n" + "\n".join(reached)
+
+
+def _ws_refusal(client: TestClient, headers: dict[str, str | bytes]) -> int:
+    with (
+        pytest.raises(WebSocketDenialResponse) as refused,
+        client.websocket_connect("/api/agent/ws", headers=headers),
+    ):
+        pass
+    return refused.value.status_code
+
+
+def test_the_agent_socket_refuses_every_wrong_credential(settings: Settings) -> None:
+    """Each credential that is not an enabled machine's own token, and a
+    valid one while a switch is off, is refused before the upgrade."""
+    from tests.conftest import auth_for, enroll_machine
+    from tests.ledger_helpers import login
+
+    on = settings.model_copy(update={"agent_enabled": True})
+    with TestClient(create_app(on)) as client:
+        login(client)
+        disabled_token = enroll_machine(client, "disabled-box")
+        token = enroll_machine(client, "enabled-box")
+        revoked_token = enroll_machine(client, "revoked-box")
+        machines = {m["name"]: m["machine_id"] for m in client.get("/api/machines").json()}
+        for name in ("enabled-box", "revoked-box"):
+            client.patch(f"/api/machines/{machines[name]}/agent", json={"enabled": True})
+        client.post(f"/api/machines/{machines['revoked-box']}/revoke")
+        cookie_only = _ws_refusal(client, {})
+        client.cookies.clear()
+        statuses = {
+            "unknown token": _ws_refusal(client, {"Authorization": "Bearer bm_unknown"}),
+            "revoked machine": _ws_refusal(client, {"Authorization": f"Bearer {revoked_token}"}),
+            "v1 shared-secret token": _ws_refusal(client, dict(auth_for(make_event()))),
+            "hostile bytes": _ws_refusal(client, {"Authorization": b"Bearer bm_\xff\xfe\x7f"}),
+            "not a bearer": _ws_refusal(client, {"Authorization": f"Basic {token}"}),
+            "machine switch off": _ws_refusal(
+                client, {"Authorization": f"Bearer {disabled_token}"}
+            ),
+        }
+    with TestClient(create_app(settings)) as client:  # BEACON_AGENT_ENABLED off
+        statuses["server switch off"] = _ws_refusal(client, {"Authorization": f"Bearer {token}"})
+
+    assert cookie_only == 401
+    assert statuses == {
+        "unknown token": 401,
+        "revoked machine": 401,
+        "v1 shared-secret token": 401,
+        "hostile bytes": 401,
+        "not a bearer": 401,
+        "machine switch off": 403,
+        "server switch off": 403,
+    }

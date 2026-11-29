@@ -62,6 +62,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux
       - run: uv sync --frozen --python 3.11
+      # Each test also has its own 120 s limit (pytest-timeout, pyproject.toml).
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
