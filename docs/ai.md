@@ -69,7 +69,11 @@ of the table.
 Approve and Reject are atomic claims (`UPDATE ... WHERE status = 'pending' RETURNING`): of two clicks
 one wins and the other gets 409, so nothing runs twice. A handler calls the same board service the
 panel's buttons call, with the approving actor, inside a SAVEPOINT; a refusal is stored verbatim
-(`failed`). The outcome is added to the conversation and the model continues. Pending proposals
+(`failed`), and an unexpected error (a database or network failure, a bug) also ends as `failed`,
+with a generic message and the details in the server log. The refusal text is fenced as untrusted
+data when the model reads it. An `approved` proposal that never got a result (the process died after
+the claim) is ended as `failed` by the worker after 10 minutes and is never re-run, because the
+action may already have happened. The outcome is added to the conversation and the model continues. Pending proposals
 expire after `BEACON_AI_PROPOSAL_TTL_SECONDS` (24 h; `answer_permission` uses
 `BEACON_PERMISSION_ANSWER_TTL_SECONDS`). Every step is audited: `proposal.created` by the
 orchestrator, then `approved` / `rejected` / `executed` / `failed` by the human or the policy,
