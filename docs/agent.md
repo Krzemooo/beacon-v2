@@ -18,6 +18,7 @@ The shared protocol fixtures are in `agent/protocol/`.
 | `BEACON_AGENT_ENABLED` (server) | `false` | Off: `/api/agent/ws` refuses every agent and nothing can be dispatched, whatever a machine's own switch says. |
 | A machine's agent switch | off | Off: that machine's agent is refused (HTTP 403) and nothing is dispatched to it. A newly enrolled machine only reports. |
 | The agent's `allowed_roots` | none | None configured: every `start_session` is refused on the machine itself. |
+| The agent's `allowed_tools` | none | A tool rule Beacon sends must be on this list, exactly; none listed: every start that asks for one is refused. |
 
 The per-machine switch is `PATCH /api/machines/{machine_id}/agent` with `{"enabled": true}`, for
 the logged-in panel user only (a machine token cannot call it), audited as `machine.agent_enable` /
@@ -66,7 +67,7 @@ the chat's policy like every other action, and `start_session`, `send_to_session
 |---|---|---|
 | `list_sessions` | none | Lists the 100 most recent sessions it started, running or ended. |
 | `start_session` | `mode` (`headless` or `interactive`), `cwd` (absolute), `prompt` (required for headless), `permission_mode` (`default`, `acceptEdits` or `plan`), `allowed_tools` (up to 50 permission rules), `model`, `name` | Headless: `claude -p --session-id <new uuid> --output-format stream-json --verbose --permission-mode <mode> [--permission-prompts none] [--model] [--allowedTools ...]`, the prompt on stdin, output to a file, in its own process group. Interactive (macOS, Linux; tmux 3 or newer): the same claude without `-p` in a detached `tmux` session `beacon-<first 8 of the id>`, then the prompt is pasted in. |
-| `send_input` | `session_id`, `text`, `submit` (default true) | Headless: resumes the finished session with `text` as its next turn (`busy` while a run is going). Interactive: pastes `text` with bracketed paste and presses Enter if `submit`. Typing into a session can do anything typing at that terminal can do. |
+| `send_input` | `session_id`, `text`, `submit` (default true) | Headless: resumes the finished session with `text` as its next turn (`busy` while a run is going). Interactive: pastes `text` with bracketed paste and presses Enter if `submit`; refused with `busy` while Claude Code shows a dialog (its Enter would answer it), and with `not_found` once the session has ended or when the tmux session is not the one the agent started. Typing into a session can do anything typing at that terminal can do. |
 | `stop_session` | `session_id`, `grace_s` (0-30, default 10) | Headless: SIGINT to the run's group, SIGTERM after `grace_s`, SIGKILL 5 s later (Windows: Ctrl-Break, then terminate). Interactive: Escape, `/exit` and Enter, then `kill-session` after `grace_s`. |
 
 Prompts and typed text are at most 10,000 characters and may not hold control characters other
@@ -78,12 +79,24 @@ The session id is chosen by the agent and passed to claude, so the hook events t
 carry it: `GET /api/sessions` marks a session `started_by_beacon` when a `start_session` on the
 same machine chose its id.
 
+An interactive start with a prompt does not type the prompt into a dialog Claude Code shows at start
+(trusting the folder, say): the result then says `prompt_sent: false` and the dialog is left to the
+user.
+
+Only a person (the operator) may dispatch catch-all tool rules: a bare `Bash` or `PowerShell`, a
+specifier made only of wildcards (`Bash(*)`), or a wildcard in the tool name. Anything acting for a
+person (the chat, a policy) is refused with 422. The agent's own `allowed_tools` applies to everyone.
+
 ## What the agent checks on its own
 
 Whatever Beacon sends, on the machine:
 
-- `cwd` is resolved (symlinks followed) and must be an existing directory under one of the resolved
-  `allowed_roots`.
+- `cwd` is first checked as text: network and device paths (`\\server\share`, `\\?\`) are
+  refused, control characters too, and the path with `..` collapsed must sit under an allowed root.
+  Only then is it resolved (symlinks followed) and checked again: it must be an existing directory
+  under one of the resolved `allowed_roots`.
+- Every tool rule must be on the machine's `allowed_tools` list, exactly, or the start (or a later
+  resume) is refused with `invalid_params` and claude is never run.
 - At most `max_concurrent` sessions run (default 2); a start or resume is counted under a lock.
 - `claude_path` is an absolute path to an executable (on Windows only a native `.exe`: `.cmd` and
   `.bat` shims are refused because `cmd.exe` re-parses their arguments).
@@ -132,7 +145,8 @@ socket per machine: a newer one closes the older (4409, and that agent stops for
 **Close codes.** 4400 protocol error, 4401 revoked, 4403 disabled, 4409 superseded, 4426 no common
 protocol version, 4429 more than 600 messages a minute, 1001 Beacon shutting down or the agent not
 reading what it is sent (a write that takes over 10 s). After 401/403/4401/4403 the agent waits 5
-minutes before it tries again; otherwise it reconnects after a random wait that grows to at
+minutes before it tries again; after 4409 (another agent of the same machine took over) it logs that
+and waits 1 to 2 minutes, doubling up to 30, before trying again; otherwise it reconnects after a random wait that grows to at
 most 60 s.
 `beacon-agent reconnect` makes a waiting agent try at once.
 
@@ -153,14 +167,16 @@ last resumed it. Every ack, result and exit is applied only to rows of the socke
 | `accepted` | The agent acked it and is running it. |
 | `succeeded` / `failed` | The agent ran it and said how it went. |
 | `rejected` | The agent refused it before running it. |
-| `expired` | Not delivered before `expires_at`, or no result 10 minutes after it; never run later. |
+| `expired` | Not delivered before `expires_at`, or no result 10 minutes after it; never run later. Final: an answer that arrives later is only recorded in the audit log (`agent.late_result`). |
 
 Write actions expire after `BEACON_AGENT_ACTION_TTL_SECONDS` (60), `list_sessions` after
 `BEACON_AGENT_LIST_TTL_SECONDS` (15); the worker's `agent_action_expiry` job runs every 15 s. On
 every agent connect, and whenever the app's dispatch listener reconnects, open actions are sent
-again; the agent answers a repeat from its record. Audit actions: `agent.dispatch`, `agent.result`,
-`agent.session_exited`, `agent.expired`, plus the switch's `machine.agent_enable` /
-`machine.agent_disable`. Panels get an `agent` message on the live stream for presence and action
+again; the agent answers a repeat from its record. A dispatch locks the machine's row, so a disable
+or revoke at the same moment expires the new action too, and an action is never sent to a machine that
+is disabled or revoked by then. Audit actions: `agent.connect`, `agent.superseded`,
+`agent.dispatch`, `agent.result`, `agent.late_result`, `agent.session_exited` (once per run),
+`agent.expired`, plus the switch's `machine.agent_enable` / `machine.agent_disable`. Panels get an `agent` message on the live stream for presence and action
 changes.
 
 ## Session text is data
@@ -179,3 +195,11 @@ the panel must show it as text, and a model must only ever read it fenced (`UNTR
   Windows ends its main process, not processes it started.
 - Sessions run with the agent's own environment (Claude Code needs the user's).
 - `agent_actions` rows are kept; there is no retention job for them yet.
+- The agent uses the machine's reporter token; it has no credential of its own.
+- When the agent restarts, it takes over a headless run an earlier agent started only if the
+  process with the recorded id still names that session on its command line (`ps`). On Windows
+  there is no such check: a live process with the recorded id is taken to be the run.
+- At start, the app marks every agent connection recorded in the database as closed. This assumes
+  a single app process holds the agent sockets, which is how the image runs.
+- A dialog is recognised by Claude Code's numbered `1. Yes` choice at the bottom of the pane; the
+  agent also refuses to type when it cannot read the pane.

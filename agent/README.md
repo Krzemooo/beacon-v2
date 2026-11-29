@@ -7,7 +7,7 @@ It never listens on a port. How it fits into Beacon, the protocol and the safety
 
 Nothing happens until three things are true: Beacon runs with `BEACON_AGENT_ENABLED=true`, the
 machine's agent switch is on in Beacon, and `allowed_roots` below names the directories sessions may
-start in.
+start in. `allowed_tools` decides which tool rules a session may be given.
 
 ## Requirements
 
@@ -31,6 +31,7 @@ Then write `~/.beacon/agent/config.toml`:
 beacon_url = "https://beacon.example"           # https://; see allow_insecure_http
 token_file = "/home/<user>/.beacon/token"       # the reporter's machine token
 allowed_roots = ["/home/<user>/src"]            # empty: every start is refused
+allowed_tools = ["Read", "Edit", "Bash(npm test *)"]  # empty: any tool rule is refused
 max_concurrent = 2
 claude_path = "/home/<user>/.local/bin/claude"  # absolute: services get a tiny PATH
 tmux_path = "/usr/bin/tmux"                     # optional; without it, no interactive sessions
@@ -46,6 +47,11 @@ machine) or with `allow_insecure_http = true`, which you set only for a network 
 connection carries the machine token and the commands that start sessions. `BEACON_CA_FILE` and
 `BEACON_TLS_ALLOW_LEGACY_CA=1` in the environment override the two TLS settings, as for the
 reporter.
+
+`allowed_tools` lists the permission rules a session may be started with (`--allowedTools`). A rule
+Beacon sends must match an entry exactly, or the start is refused and claude never runs; with none
+listed, only starts without tool rules are accepted. Keep shell rules narrow (`Bash(npm test *)`):
+a bare `Bash` lets a session run any command without asking.
 
 `beacon-agent check` reads the file and prints what the agent would do (the token itself is never
 printed).
@@ -69,8 +75,8 @@ Restart=on-failure
 WantedBy=default.target
 ```
 
-The agent exits 0 when another agent for the same machine took over, so `Restart=on-failure` leaves
-it stopped. A refusal (unknown token, agent switched off) is retried every 5 minutes; `beacon-agent
+When another agent of the same machine takes the connection over, this one logs it and tries again
+after 1 to 2 minutes, doubling up to 30: run one agent per machine. A refusal (unknown token, agent switched off) is retried every 5 minutes; `beacon-agent
 reconnect` makes a waiting agent try at once, and `beacon-agent status` shows what it is doing.
 
 Headless runs are started in their own process group and write to files, so they keep going when the

@@ -176,8 +176,9 @@ WebSocket to Beacon and, when Beacon asks, lists, starts, feeds and stops Claude
 (headless with `claude -p`, or interactive in tmux). It is off three times over: Beacon's
 `BEACON_AGENT_ENABLED`, each machine's own agent switch (`PATCH /api/machines/{id}/agent`, panel
 login only, audited) and the agent's `allowed_roots` on the machine must all allow it. The agent
-checks every action again on the machine (allowed directories, a concurrency limit, three permission
-modes, only sessions it started) and runs nothing through a shell. In this release actions are sent
+checks every action again on the machine (allowed directories, the tool rules its own
+`allowed_tools` lists, a concurrency limit, three permission modes, only sessions it started, never
+typing into an open Claude Code dialog) and runs nothing through a shell. In this release actions are sent
 by the operator with `docker compose exec app beacon-agent-dispatch <machine> <kind> '<json>'`;
 the panel and the chat are not wired to it yet. Design, protocol and safety notes:
 [`docs/agent.md`](docs/agent.md).
