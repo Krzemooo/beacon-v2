@@ -37,7 +37,7 @@ def linked_and_polled(settings: Settings, slug: str = "demo") -> str:
 
 def knowledge_of(settings: Settings, project_id: str, budget: int = 10_000) -> str:
     async def go(db: AsyncSession) -> str:
-        return await knowledge.project_knowledge(db, project_id, budget)
+        return await knowledge.project_knowledge(db, project_id, budget, "lan")
 
     return run_db(settings, go)
 

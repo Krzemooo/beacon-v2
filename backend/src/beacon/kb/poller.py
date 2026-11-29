@@ -39,7 +39,15 @@ from beacon.kb import events, frontmatter, paths, writes
 from beacon.kb.base import KbError, KnowledgeBase, PageMeta
 from beacon.ledger import append
 from beacon.ledger.digest import clean
-from beacon.models import KbAdrRequest, KbPage, KbSyncState, KbWrite, LedgerCurrent, Project
+from beacon.models import (
+    KbAdrRequest,
+    KbPage,
+    KbSyncState,
+    KbWrite,
+    LedgerCurrent,
+    LedgerEntry,
+    Project,
+)
 
 log = logging.getLogger(__name__)
 
@@ -292,6 +300,19 @@ async def _append_ending(
     request = await db.scalar(select(KbAdrRequest).where(KbAdrRequest.kb_ref == page.path))
     subject = request.subject if request is not None else kb_subject(page.path)
     current = await db.get(LedgerCurrent, (page.project_id, subject))
+    # The page title is the decision's summary: the entry that records its end
+    # is as visible as the decision was. A page Beacon did not create was
+    # written in the KB, which is shared by design.
+    visibility = "shared"
+    if request is not None:
+        visibility = (
+            await db.scalar(
+                select(LedgerEntry.visibility).where(
+                    LedgerEntry.project_id == page.project_id, LedgerEntry.id == request.entry_id
+                )
+            )
+            or "shared"
+        )
     supersedes = []
     if current is not None and current.accepted_entry_id is not None:
         supersedes.append(current.accepted_entry_id)
@@ -305,6 +326,7 @@ async def _append_ending(
         summary=f"{title}: {ending} in the knowledge base (was {clean(old, 20)})",
         body=[{"kind": "data", "data": {"kb": page.path, "from": old, "to": ending}}],
         supersedes=supersedes,
+        visibility=visibility,
         source=KB_SOURCE,
         # The owner writes decisions down in the KB, but so can anything else
         # with write access to it (an Obsidian vault, a SilverBullet space):
