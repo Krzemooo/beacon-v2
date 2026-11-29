@@ -27,7 +27,7 @@ the knowledge base, or a roadmap change by the owner) — never silently worked 
 | Fail closed | Unconfigured auth / AI / integration = disabled, never open; no default credentials | `rules/security.md` |
 | Two status axes | Session status (what the process does, from hooks) and task status (how the work goes, chosen) are never merged | `docs/board.md` |
 | Session text is untrusted | Session/transcript/ledger/KB text reaching a model is fenced data; the action vocabulary is closed and typed; no arbitrary shell; policy enforced in code | `rules/security.md`, `ai/fence.py` |
-| Services never commit | The caller (route / job handler / executor) owns the transaction | `rules/python-async.md` |
+| Services never commit | The caller (route / job handler / executor) owns the transaction. The two exceptions end their own transactions because an external call must not sit inside one, and say so in their docstrings: `kb.writer.write_project` (commits after each external page write) and `ai.summaries.summarize` (a model call between a read-only plan and a short write) | `rules/python-async.md` |
 | Domain stays pure | `domain/` has no FastAPI, SQLAlchemy, httpx or Pydantic imports and no I/O | `rules/python-style.md` |
 | Unknown `/api/*` is a real 404 | The SPA fallback must not swallow API paths | `backend/src/beacon/spa.py` |
 | Reporter stays stdlib-only, Python 3.9 | It runs inside users' agent hooks on whatever Python the machine has and must never break or block the agent | `reporter/ruff.toml` |

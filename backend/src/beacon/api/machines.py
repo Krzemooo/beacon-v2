@@ -11,9 +11,9 @@ from sqlalchemy.exc import IntegrityError
 
 from beacon import audit, machines
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep, utcnow
-from beacon.auth.principals import Principal, machine_audience
+from beacon.auth.principals import Principal
 from beacon.config import Settings
-from beacon.domain.audience import Audience
+from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.models import Enrollment, Machine
 
 # Panel routes (cookie) and machine routes (token or nothing) are separate
@@ -45,7 +45,7 @@ def base_url(request: Request, settings: Settings) -> str:
 class EnrollmentCreate(BaseModel):
     # The ledger audience of the machine this invitation creates: `lan` only
     # for a machine that runs a model inside your network.
-    audience: Audience = "cloud"
+    audience: Audience = DEFAULT_AUDIENCE
 
 
 class EnrollmentCreated(BaseModel):
@@ -72,7 +72,7 @@ def _summary(row: Machine) -> MachineSummary:
         enrolled_at=row.enrolled_at,
         last_seen_at=row.last_seen_at,
         revoked_at=row.revoked_at,
-        audience=machine_audience(row.audience),
+        audience=row.audience,
     )
 
 

@@ -76,7 +76,7 @@ ALL_VISIBILITIES = ("shared", "lan-only", "private")
 # What the KB export includes (PLAN-007 open question 6: lan-only goes to
 # the KB, which is LAN-only itself).
 KB_VISIBILITIES = ("shared", "lan-only")
-VISIBLE_TO: dict[str, tuple[str, ...]] = {
+VISIBLE_TO: dict[ReadAudience, tuple[str, ...]] = {
     "cloud": ("shared",),
     "lan": ALL_VISIBILITIES,
     "kb": KB_VISIBILITIES,

@@ -38,7 +38,7 @@ from beacon.domain.actions import (
     Policy,
     ProposalStatus,
 )
-from beacon.domain.audience import AUDIENCES
+from beacon.domain.audience import AUDIENCES, Audience
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 
@@ -161,7 +161,7 @@ class Machine(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
     # Which ledger entries this machine's sessions may read (domain/audience.py).
     # Set by the operator at enrollment, never by the machine.
-    audience: Mapped[str] = mapped_column(Text, server_default=text("'cloud'"))
+    audience: Mapped[Audience] = mapped_column(Text, server_default=text("'cloud'"))
 
     __table_args__ = (
         CheckConstraint(f"audience IN {_in(list(AUDIENCES))}", name="audience"),
@@ -190,7 +190,7 @@ class Enrollment(Base):
         Text, ForeignKey("machines.machine_id", ondelete="SET NULL")
     )
     # The audience the machine this invitation creates will have.
-    audience: Mapped[str] = mapped_column(Text, server_default=text("'cloud'"))
+    audience: Mapped[Audience] = mapped_column(Text, server_default=text("'cloud'"))
 
     __table_args__ = (CheckConstraint(f"audience IN {_in(list(AUDIENCES))}", name="audience"),)
 

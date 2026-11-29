@@ -52,7 +52,7 @@ from beacon.auth.principals import (
     session_principal,
 )
 from beacon.config import Settings
-from beacon.domain.audience import Audience
+from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.errors import Forbidden, Invalid, NotFound
 from beacon.hookout.contributors import ledger as ledger_hook
 from beacon.ledger import append, digest, partitions, queries, review
@@ -329,7 +329,6 @@ async def append_own(
 async def _tail(
     slug: str | None,
     db: AsyncSession,
-    settings: Settings,
     principal: Principal,
     *,
     after_seq: int,
@@ -369,7 +368,6 @@ Order = Annotated[Literal["asc", "desc"], Query()]
 async def tail(
     slug: str,
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     after_seq: AfterSeq = 0,
     limit: TailLimit = 100,
@@ -384,7 +382,6 @@ async def tail(
     return await _tail(
         slug,
         db,
-        settings,
         principal,
         after_seq=after_seq,
         limit=limit,
@@ -399,7 +396,6 @@ async def tail(
 @router.get("/ledger/entries", response_model=list[EntryOut])
 async def tail_own(
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     after_seq: AfterSeq = 0,
     limit: TailLimit = 100,
@@ -411,7 +407,6 @@ async def tail_own(
     return await _tail(
         None,
         db,
-        settings,
         principal,
         after_seq=after_seq,
         limit=limit,
@@ -428,7 +423,6 @@ async def get_entry(
     slug: str,
     entry_id: Annotated[str, Path(max_length=40)],
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
 ) -> EntryOut:
     """One entry with its full body."""
@@ -451,7 +445,6 @@ async def get_entry(
 async def current(
     slug: str,
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     audience: AudienceQuery = None,
 ) -> list[CurrentOut]:
@@ -485,7 +478,6 @@ async def search_entries(
     q: str,
     limit: int,
     db: AsyncSession,
-    settings: Settings,
     principal: Principal,
 ) -> list[EntryOut]:
     project = await scoped_project(db, principal, slug)
@@ -504,7 +496,6 @@ async def search_entries(
 async def read_digest(
     slug: str | None,
     db: AsyncSession,
-    settings: Settings,
     principal: Principal,
     *,
     budget_chars: int | None,
@@ -519,11 +510,11 @@ async def read_digest(
     if principal.kind == "human":
         # The panel's preview: exactly what an agent of that audience would
         # get, without moving anybody's cursor.
-        seen_by: Audience = audience or "cloud"
+        seen_by: Audience = audience or DEFAULT_AUDIENCE
         budget = budget_chars or digest.CLI_DEFAULT_BUDGET
     else:
         row = await db.get_one(AgentSession, principal.session_id)
-        seen_by = audience_for(principal, audience) or "cloud"
+        seen_by = audience_for(principal, audience) or DEFAULT_AUDIENCE
         budget = budget_chars or digest.default_budget(row.tool, seen_by)
         readers = ledger_hook.consumers(row.session_id, row.machine, row.tool)
         git_head = row.git_head
@@ -548,7 +539,6 @@ async def read_digest(
 async def _digest(
     slug: str | None,
     db: AsyncSession,
-    settings: Settings,
     principal: Principal,
     *,
     budget_chars: int | None,
@@ -558,7 +548,6 @@ async def _digest(
     result = await read_digest(
         slug,
         db,
-        settings,
         principal,
         budget_chars=budget_chars,
         audience=audience,
@@ -593,7 +582,6 @@ DIGEST_RESPONSES: dict[int | str, dict[str, Any]] = {
 async def digest_route(
     slug: str,
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     budget_chars: BudgetQuery = None,
     audience: AudienceQuery = None,
@@ -603,7 +591,6 @@ async def digest_route(
     return await _digest(
         slug,
         db,
-        settings,
         principal,
         budget_chars=budget_chars,
         audience=audience,
@@ -614,7 +601,6 @@ async def digest_route(
 @router.get("/ledger/digest", response_class=PlainTextResponse, responses=DIGEST_RESPONSES)
 async def digest_own(
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     budget_chars: BudgetQuery = None,
     audience: AudienceQuery = None,
@@ -624,7 +610,6 @@ async def digest_own(
     return await _digest(
         None,
         db,
-        settings,
         principal,
         budget_chars=budget_chars,
         audience=audience,
@@ -641,24 +626,22 @@ async def search(
     slug: str,
     q: SearchQuery,
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     limit: SearchLimit = 20,
 ) -> list[EntryOut]:
     """Full-text search (summaries and text parts), best match first."""
-    return await search_entries(slug, q, limit, db, settings, principal)
+    return await search_entries(slug, q, limit, db, principal)
 
 
 @router.get("/ledger/search", response_model=list[EntryOut])
 async def search_own(
     q: SearchQuery,
     db: Db,
-    settings: SettingsDep,
     principal: LedgerPrincipal,
     limit: SearchLimit = 20,
 ) -> list[EntryOut]:
     """Search the calling session's own project."""
-    return await search_entries(None, q, limit, db, settings, principal)
+    return await search_entries(None, q, limit, db, principal)
 
 
 # --- review queue and quarantine (human decisions) ------------------------------

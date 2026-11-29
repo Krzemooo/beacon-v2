@@ -45,7 +45,10 @@ below are silent (no exception, wrong behaviour under load), so they are rules, 
 - **The caller owns the transaction** (an HTTP route, a worker job handler, the AI executor): it
   commits once at the end, so the change, its audit row and its notification commit together or not
   at all. Service functions (`projects.py`, `board/service.py`, ...) take a session, `flush()` when
-  they need a generated id, and **never commit**. A new service function that commits is a bug.
+  they need a generated id, and **never commit**. A new service function that commits is a bug,
+  except where an external call (an HTTP write to the KB, a model call) must not sit inside the
+  transaction: `kb.writer.write_project` and `ai.summaries.summarize` do that, and each says so in
+  its docstring.
 - Keep transactions short: no HTTP calls, LLM calls, `sleep` or file I/O between `BEGIN` and `COMMIT`.
   Do the slow work first, then open the transaction to record the result.
 - `expire_on_commit=False` is set deliberately; never rely on lazy loading in async code. Load what you
