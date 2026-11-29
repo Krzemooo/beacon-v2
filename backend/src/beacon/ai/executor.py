@@ -258,26 +258,15 @@ async def execute(
     except (DomainError, ActionFailed, ValidationError, ValueError) as exc:
         failure = exc.message if isinstance(exc, DomainError) else str(exc)
     except Exception:
-        # The claim already committed "approved", and nothing sweeps a proposal
-        # in that state while this process lives: whatever went wrong, the row
-        # must reach a final state here. (CancelledError is not an Exception, so
-        # a shutdown still propagates.) The savepoint above already undid the
-        # handler's writes.
+        # The claim already committed "approved". The worker's sweep would end
+        # it as failed after ten minutes, but only with "it may or may not have
+        # happened": whatever went wrong here, say so now and precisely.
+        # (CancelledError is not an Exception, so a shutdown still propagates.)
+        # The savepoint above already undid the handler's writes.
         log.exception("action %s of proposal %s failed unexpectedly", action, row.proposal_id)
         failure = UNEXPECTED_FAILURE
     if failure is not None:
-        row.status = ProposalStatus.FAILED.value
-        row.error = failure[:2000]
-        row.executed_at = utcnow()
-        await db.flush()
-        audit.record(
-            db,
-            actor,
-            "proposal.failed",
-            target=row.proposal_id,
-            payload=_audit_payload(row),
-            outcome="error",
-        )
+        await _mark_failed(db, row, actor, failure)
     else:
         row.status = ProposalStatus.EXECUTED.value
         row.result = result
@@ -290,24 +279,29 @@ async def execute(
     return row
 
 
+async def _mark_failed(db: AsyncSession, row: Proposal, actor: Principal, error: str) -> None:
+    """The one way a proposal ends as failed: status, message, audit row."""
+    row.status = ProposalStatus.FAILED.value
+    row.error = error[:2000]
+    row.executed_at = utcnow()
+    await db.flush()
+    audit.record(
+        db,
+        actor,
+        "proposal.failed",
+        target=row.proposal_id,
+        payload=_audit_payload(row),
+        outcome="error",
+    )
+
+
 async def fail_stranded(db: AsyncSession, row: Proposal) -> None:
     """End a proposal that was approved but never got a result (the caller commits).
 
     Never re-run: the action may already have happened (a message sent to a
     session), so the operator and the model are told to check first.
     """
-    row.status = ProposalStatus.FAILED.value
-    row.error = STRANDED_FAILURE
-    row.executed_at = utcnow()
-    await db.flush()
-    audit.record(
-        db,
-        SYSTEM,
-        "proposal.failed",
-        target=row.proposal_id,
-        payload=_audit_payload(row),
-        outcome="error",
-    )
+    await _mark_failed(db, row, SYSTEM, STRANDED_FAILURE)
     await announce(db, row)
     await store.append_message(
         db,

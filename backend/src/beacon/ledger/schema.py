@@ -55,8 +55,6 @@ Visibility = Literal["shared", "lan-only", "private"]
 # the knowledge base, which anything with write access to it can make.
 Trust = Literal["human", "reviewed", "agent", "system", "kb"]
 Confidence = Literal["low", "medium", "high"]
-# Who a digest is rendered for. `cloud`: the prompt leaves the network, so
-# only `shared` entries; `lan`: a model inside it, so everything.
 
 MAX_SUMMARY = 200
 MAX_SUBJECT = 200

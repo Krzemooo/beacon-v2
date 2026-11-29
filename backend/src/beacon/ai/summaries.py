@@ -86,23 +86,24 @@ class FoldPlan:
     prompt: list[dict[str, Any]]
 
 
-async def _is_busy(db: AsyncSession, conversation_id: str) -> bool:
-    """True while a chat turn holds the conversation's advisory lock.
+async def _try_lock(db: AsyncSession, conversation_id: str) -> bool:
+    """Take the conversation's advisory lock if no chat turn holds it.
 
-    ``pg_try_advisory_xact_lock``: a lock taken here lasts until the end of
-    the transaction, so it can never leak.
+    False means a turn is running (nothing was taken). True means the lock is
+    now held until the end of the current transaction (``pg_try_advisory_xact_lock``),
+    so it can never leak.
     """
     locked = await db.scalar(
         text("SELECT pg_try_advisory_xact_lock(:cls, hashtext(:cid))"),
         {"cls": LOCK_CLASS, "cid": conversation_id},
     )
-    return not locked
+    return bool(locked)
 
 
 async def _plan(db: AsyncSession, settings: Settings, conversation_id: str) -> FoldPlan | None:
     """Read what to fold, without locking anything. None: nothing to do, or
     a turn is running right now (checked early only to save a model call)."""
-    if await _is_busy(db, conversation_id):
+    if not await _try_lock(db, conversation_id):
         return None
     conversation = await store.get_conversation(db, conversation_id)
     upto = conversation.summary_upto_seq or 0
@@ -146,7 +147,7 @@ async def _store_summary(
     Another summary, or a deleted conversation, does: False, and the next
     run starts again from what is there.
     """
-    if await _is_busy(db, conversation_id):
+    if not await _try_lock(db, conversation_id):
         return False
     try:
         conversation = await store.get_conversation(db, conversation_id, for_update=True)
@@ -182,8 +183,9 @@ async def summarize(
     """Fold the older messages of one conversation into its summary. False
     when there was nothing to do, it was busy, or it changed meanwhile.
 
-    Unlike most services this one commits, twice, because it must not hold
-    a transaction open across the model call (up to 120 s, during which the
+    Unlike most services this one ends its transactions itself (a rollback
+    after planning, a commit after writing), because it must not hold a
+    transaction open across the model call (up to 120 s, during which the
     chat would answer "already answering" and an Approve click would wait on
     the row lock): a read-only transaction to plan, no transaction during
     the call, then a short one that locks, re-checks and writes.

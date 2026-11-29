@@ -119,11 +119,6 @@ async def authenticate_ingest(
     return principal
 
 
-def machine_audience(stored: str) -> Audience:
-    """The stored value as an ``Audience``; anything unexpected is the narrow one."""
-    return "lan" if stored == "lan" else DEFAULT_AUDIENCE
-
-
 async def authenticate_machine(db: AsyncSession, token: str) -> Principal | None:
     """A live enrolled machine's principal for a ``bm_…`` token, else None.
 
@@ -138,7 +133,7 @@ async def authenticate_machine(db: AsyncSession, token: str) -> Principal | None
         id=row.machine_id,
         machine_id=row.machine_id,
         machine_name=row.name,
-        audience=machine_audience(row.audience),
+        audience=row.audience,
     )
 
 

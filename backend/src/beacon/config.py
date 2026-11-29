@@ -13,6 +13,7 @@ from typing import Literal, Self
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
 from beacon.security import origin_of
 
@@ -177,7 +178,7 @@ class Settings(BaseSettings):
     # Which agent-ledger entries the chat model may read: "cloud" (shared
     # only) unless every model behind ai_base_url runs inside your network,
     # in which case "lan" also lets it read lan-only and private entries.
-    ai_ledger_audience: Literal["cloud", "lan"] = "cloud"
+    ai_ledger_audience: Audience = DEFAULT_AUDIENCE
 
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.

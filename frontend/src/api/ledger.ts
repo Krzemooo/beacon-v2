@@ -1,4 +1,4 @@
-import { request, requestText } from "./client";
+import { type MachineAudience, request, requestText } from "./client";
 import type { components } from "./schema";
 
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
@@ -10,7 +10,7 @@ export type ReviewItem = components["schemas"]["ReviewItemOut"];
 export type Quarantine = components["schemas"]["QuarantineOut"];
 export type QuarantineIn = components["schemas"]["QuarantineIn"];
 export type LedgerHealth = components["schemas"]["LedgerHealth"];
-export type Audience = "cloud" | "lan";
+export type Audience = MachineAudience;
 
 /**
  * What the panel's form writes. Checkpoints and retractions are the server's;
