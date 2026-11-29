@@ -15,7 +15,7 @@ from tests.fakes.fake_kb import FakeKb
 from tests.kb_helpers import seeded_kb
 from tests.ledger_helpers import add, agent, make_project
 from tests.test_kb_adr import requests, run
-from tests.test_kb_render import DIGEST, TODAY_LOG, cycle
+from tests.test_kb_render import DIGEST, TODAY_LOG, cycle, ledger_clock  # noqa: F401
 
 MARK = "PRIVATE-MARK"
 

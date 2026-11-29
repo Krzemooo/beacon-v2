@@ -30,6 +30,13 @@ DIGEST = "projects/demo/80-Agents/digest"
 TODAY_LOG = "projects/demo/80-Agents/log/2026-11-28"
 
 
+@pytest.fixture(autouse=True)
+def ledger_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Entries get the same fixed day as the writer's clock; with the real
+    clock these tests would pass on 2026-11-28 only."""
+    monkeypatch.setattr(append, "now_utc", lambda: NOW)
+
+
 def sample_digest() -> DigestPage:
     return DigestPage(
         name="Demo",
