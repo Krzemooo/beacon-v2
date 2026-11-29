@@ -492,6 +492,13 @@ printf '%s\n' "$TURN" | grep -c '"state":"offline"' >/dev/null
 curl -fsS -b "$JAR" "$URL/api/sessions" | grep -q '"session_id":"smoke-session"'
 compose start fakeai
 
+step "the machine agent: off by default, the socket refuses before the upgrade"
+WS_UPGRADE=(-H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13'
+  -H 'Sec-WebSocket-Key: c21va2UtdGVzdC1rZXkxMg==')
+expect_code 401 "${WS_UPGRADE[@]}" "$URL/api/agent/ws"
+expect_code 403 "${WS_UPGRADE[@]}" -H "Authorization: Bearer $MACHINE_TOKEN" "$URL/api/agent/ws"
+curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"agent":{"enabled":false,"available":false'
+
 step "a stopped worker does not make the app unhealthy"
 compose stop worker
 expect_code 200 "$URL/api/health"

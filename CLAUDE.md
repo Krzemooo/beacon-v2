@@ -10,7 +10,9 @@
 - Backend checks before any commit: `uv run ruff check . && uv run ruff format --check . && uv run
   mypy && uv run pytest` in `backend/`. Panel: `npm run lint && npm run typecheck && npm test && npm run build` in
   `frontend/`. Reporter: `uv run ruff check ../reporter && uv run ruff format --check ../reporter`
-  from `backend/`; it must stay stdlib-only and Python 3.9 compatible. Image: `docker/smoke-test.sh`.
+  from `backend/`; it must stay stdlib-only and Python 3.9 compatible. Machine agent: `uv sync
+  --python 3.11 && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run
+  pytest` in `agent/`; its only runtime dependency is `websockets`. Image: `docker/smoke-test.sh`.
 - After changing an API model: `npm run api:schema && npm run api:types` in `frontend/` (CI fails
   on a stale generated schema).
 - Every schema change is an Alembic migration with a working `downgrade()` (a round-trip test

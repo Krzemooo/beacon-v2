@@ -16,6 +16,7 @@ No claim without fresh evidence from *this* session, after the *last* edit.
 |---|---|
 | `backend/src/**`, `backend/tests/**` | `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` (`backend/`); while iterating: the one relevant test file |
 | `reporter/**` | `uv run ruff check ../reporter && uv run ruff format --check ../reporter` + `uv run pytest tests/test_reporter.py tests/test_beacon_log.py` (`backend/`); confirm no import beyond stdlib and no 3.9-incompatible syntax |
+| `agent/**` | `uv sync --python 3.11 && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` (`agent/`); a change to `agent/protocol/` also runs `uv run pytest tests/test_agent_protocol.py` (`backend/`) |
 | An API model / route signature | the backend check, then `npm run api:schema && npm run api:types` and `git diff --stat src/api` (`frontend/`) — generated files must be committed |
 | `backend/migrations/**` or `models.py` | backend check (includes `test_migrations.py` upgrade/downgrade round trip) |
 | `frontend/**` | `npm run lint && npm run typecheck && npm test && npm run build` (`frontend/`) |
