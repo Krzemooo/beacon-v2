@@ -102,6 +102,15 @@ async def _decide(
         raise Conflict(f"#{proposal.seq} is not a proposed decision or convention")
     if proposal.retracted:
         raise Conflict(f"#{proposal.seq} was retracted")
+    # An append-only row cannot say "decided", so look for the verdict entry
+    # that supersedes it. Under the counter lock: two requests that both saw
+    # "no verdict yet" would otherwise both append one (and an accepted copy
+    # queues an ADR page, so the second would write a second page).
+    next_seq = await append.lock_counter(db, project.project_id)
+    if await queries.verdicts(
+        db, project.project_id, [proposal.id], audience=None, up_to_seq=next_seq
+    ):
+        raise Conflict(f"#{proposal.seq} was already decided")
     result = await append.append_as(
         db,
         actor,

@@ -50,8 +50,8 @@ def test_only_the_human_accepts(client: TestClient, settings: Settings) -> None:
     assert (row.accepted_seq, row.accepted_entry_id, row.pending_seq) == (2, out["id"], None)
     actions = {(r["action"], r["actor_kind"]) for r in client.get("/api/audit").json()}
     assert (str(LedgerAction.ACCEPT), "human") in actions
-    # Accepting twice is refused: the proposal is no longer pending... and
-    # an accepted copy is not a proposal.
+    # An accepted copy is not a proposal, so it cannot be accepted again.
+    # (A second verdict on the proposal itself: test_ledger_decided_once.py.)
     assert client.post(f"{URL}/{out['id']}/accept", json={}).status_code == 409
     logout(client)
 
