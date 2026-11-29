@@ -27,8 +27,11 @@ description: >
 3. **Merge**: dedupe across agents, re-verify every CRITICAL/HIGH yourself by reading the cited lines
    (drop what does not reproduce), rank by *impact × likelihood*, group into fix batches that touch
    disjoint files.
-4. **Write the report** to `.ai/audits/YYYY-MM-DD.md` (summary table, findings with
-   ids, fix batches, "not an issue" list for false positives).
+4. **Write the report to the KB, not to the repo.** The repository is public, so a list of open
+   weaknesses must not be committed. Use the KB tools available in the session (the project's KB
+   space, a page such as `audits/YYYY-MM-DD`); if none is reachable, give the report in the chat and
+   save it only as an untracked, git-ignored file under `.ai/audits/` (the folder is in `.gitignore`)
+   and tell the owner it still has to be copied into the KB. Never `git add` it.
 5. **Codify**: add each recurring pattern to `.ai/rules/audit-lessons.md` (rule + one-line evidence)
    so it is prevented, not just fixed once.
 6. **Fix in batches** (owner decides which): each batch = tests first → fix → `verify-before-complete`
@@ -48,6 +51,8 @@ Rules added to audit-lessons.md
 
 ## Hygiene
 
-- The audit is a snapshot: record the commit sha it covers.
+- The audit is a snapshot: record the commit sha it covers (in the KB page).
+- Commit messages and PR descriptions of fixes say what was fixed and why it is safe now, not how to
+  exploit the old behaviour, and do not list what is still open.
 - A finding without `path:line` and a concrete scenario is noise; delete it.
 - Do not "fix while auditing".

@@ -21,8 +21,5 @@
 ## Commands
 `/check` · `/check-frontend` · `/api-sync` · `/review` · `/audit` · `/new-migration` · `/new-endpoint` · `/explain-python`
 
-## Audits
-[2026-11-29](./audits/2026-11-29.md)
-
 ## Hooks and settings
 [hooks/](./hooks/) · [settings/claude.settings.json](./settings/claude.settings.json)

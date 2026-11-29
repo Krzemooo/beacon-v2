@@ -7,7 +7,7 @@ paths:
 
 # Audit Lessons
 
-Recurring problems found by audits, as rules that prevent them. Source: `.ai/audits/2026-11-29.md`
+Recurring problems found by audits, as rules that prevent them. Source: the audit reports in the KB
 (finding ids in brackets). Add a line whenever an audit or review finds a pattern, not a one-off.
 
 ## Preserve (done well today — do not regress)
@@ -40,7 +40,7 @@ Recurring problems found by audits, as rules that prevent them. Source: `.ai/aud
 6. **Any string built from DB/session data that reaches a model or agent is fenced or `clean()`ed** —
    including error messages and header lines outside the fence. [SEC-10, SEC-11]
 7. **Rules must match code.** If `rules/security.md` requires a control the code lacks, either build it
-   or list it under "Known gaps" there. [see security.md]
+   or state it as the target without claiming it exists. [see security.md]
 8. **Bound everything a client can grow**: ingest quotas, retention for `events`, `max_length` on
    credential fields, streamed size checks for remote reads. [SEC-15]
 9. **Defaults are loopback-bound and TLS-fronted; docs/openapi routes are off or gated.** [SEC-5, SEC-13]
@@ -103,7 +103,7 @@ Recurring problems found by audits, as rules that prevent them. Source: `.ai/aud
 35. **CI gates:** branch coverage floor (ratchet), `pytest-timeout`, `filterwarnings = error`,
     `--strict-markers`, `pip-audit`, secret scan. [TST-7, SEC-14]
 
-## Lessons from round 2 (`.ai/audits/2026-11-29-round2.md`)
+## Lessons from round 2 (KB: audits, round 2)
 
 36. **Every consumer of data derived from a restricted source needs the same restriction.** When
     visibility/audience is added to a source, grep every reader of what is built from it (KB pages,

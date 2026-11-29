@@ -31,6 +31,10 @@ session produced is attacker-controlled text** (it may have read a malicious web
    `127.0.0.1`/`0.0.0.0`/documentation ranges), e-mails, usernames, tokens, example secrets that look
    real. Config via `BEACON_*`. The `.ai/hooks/guard-public-repo.sh` hook enforces it on edits.
 
+6. **Vulnerabilities are not published.** Open findings, known gaps and exploit steps are not written
+   into the repo (rules, docs, comments, commit or PR text); they go to the KB. A rule that the code
+   does not meet yet is stated as the target, without a list of where it fails.
+
 ## Code-level checklist
 
 - **Secrets:** `SecretStr`; compare with `hmac.compare_digest` / `secrets.compare_digest` (never `==`);
@@ -40,7 +44,7 @@ session produced is attacker-controlled text** (it may have read a malicious web
   *before* parsing the payload; reject unknown versions; rotate by key id.
 - **Cookies/sessions:** `HttpOnly`, `Secure` (when behind TLS), `SameSite=Lax|Strict`; state-changing
   requests are CSRF-protected (SameSite + the Origin check in `security.py`); logout invalidates
-  server-side (not yet: see Known gaps).
+  server-side (the target; the login cookie is stateless today).
 - **Brute force:** throttle login/enroll/token endpoints per client and per account with a bounded
   in-memory or DB structure (no unbounded dict keyed by attacker input).
 - **Input size:** body size limit before parsing (`limits.py`, `test_body_limit.py`), `max_length` on

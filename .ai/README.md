@@ -15,7 +15,6 @@ commands, hooks and settings. Tool-specific folders (`.claude/`) are symlinks in
 | `hooks/` | Shell guardrails wired up in `settings/` | automatically |
 | `settings/claude.settings.json` | Permissions and hook wiring | automatically |
 | `context/architecture.md` | Module map, runtime shape, commands | read when orienting |
-| `audits/` | Dated audit reports (snapshot of a commit) with fix batches | reference |
 | `mapping/` | How legacy tool paths map to `.ai/` | reference |
 
 ## Hooks
@@ -35,5 +34,6 @@ Hooks need `jq` and `uv` on the PATH. Exit code 2 = block / report to the model.
 
 - English only. Keep content aligned with the code; update `.ai/` in the same change as the structure
   it describes (skill `update-docs`).
-- A recurring audit/review finding becomes a line in `rules/audit-lessons.md`.
+- A recurring audit/review finding becomes a line in `rules/audit-lessons.md`. The reports
+  themselves go to the KB, not the repo (the repository is public).
 - Loosening a rule in `rules/constitution.md` needs the owner's explicit approval.

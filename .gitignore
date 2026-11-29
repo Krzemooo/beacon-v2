@@ -16,3 +16,6 @@ compose.override.yaml
 # Local AI tool state
 .claude/worktrees/
 .claude/settings.local.json
+
+# Audit reports belong in the KB (the repository is public)
+.ai/audits/
