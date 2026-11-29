@@ -293,3 +293,23 @@ def test_every_free_text_field_is_scanned(settings: Settings, fields: dict[str, 
     # Nothing was stored, and no seq was used up.
     assert fetch(settings, "SELECT count(*) FROM ledger")[0][0] == 0
     assert add(settings, session, pid).entry.seq == 1
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"body": [{"kind": "text", "text": "a\x00b"}]},
+        {"body": [{"kind": "data", "data": {"k": "a\x00b"}}]},
+        {"body": [{"kind": "data", "data": {"a\x00b": 1}}]},
+        {"body": [{"kind": "data", "data": {"nested": [{"k": "a\x00b"}]}}]},
+        {"model": "a\x00b"},
+        {"git": {"branch": "a\x00b"}},
+        {"git": {"repo": "a\x00b"}},
+    ],
+)
+def test_a_nul_character_is_a_validation_error_not_a_database_error(
+    fields: dict[str, Any],
+) -> None:
+    # Postgres refuses NUL in text and jsonb: without this, a 500.
+    with pytest.raises(ValidationError, match="NUL"):
+        entry(**fields)

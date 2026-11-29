@@ -467,3 +467,18 @@ def test_the_result_is_truncated(settings: Settings) -> None:
     assign(settings, create(settings))
     task = _report(settings, "done", "x" * 9000)
     assert len(task.result) == service.MAX_RESULT
+
+
+def test_the_board_shows_live_tasks_before_finished_ones(settings: Settings) -> None:
+    # The list is capped. Finished tasks never leave the table, so ordering
+    # them first would eventually push live work off the board.
+    for number in range(3):
+        _status(settings, create(settings, title=f"old {number}"), TaskStatus.CANCELLED)
+    create(settings, title="live")
+
+    async def go(db: AsyncSession) -> list[str]:
+        tasks, _ = await service.list_tasks(db, limit=2)
+        return [task.title for task in tasks]
+
+    titles = run_db(settings, go)
+    assert titles[0] == "live" and len(titles) == 2

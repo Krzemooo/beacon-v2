@@ -14,11 +14,12 @@ always get 204.
 
 import json
 import logging
+from datetime import timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field
-from sqlalchemy import and_, func, select
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, model_validator
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +57,23 @@ class TranscriptTurn(BaseModel):
     text: str = Field(max_length=4000)
 
 
+# A machine's clock may be wrong. An event dated further ahead than this is
+# treated as dated this far ahead, so one bad timestamp cannot make every later
+# event look "older" for hours.
+MAX_CLOCK_SKEW = timedelta(minutes=5)
+
+
+def _without_nul(value: Any) -> Any:
+    """``value`` with NUL characters removed from every string inside it."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, dict):
+        return {key: _without_nul(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_nul(item) for item in value]
+    return value
+
+
 def _drop_long_remote(url: str | None) -> str | None:
     return url if url is not None and len(url) <= MAX_LENGTH else None
 
@@ -63,6 +81,13 @@ def _drop_long_remote(url: str | None) -> str | None:
 class IngestEvent(BaseModel):
     """The ``POST /events`` body. Unknown fields are ignored (Pydantic's
     default), so a newer reporter sending extra fields still works."""
+
+    # Postgres refuses NUL in text, and the reporter swallows errors, so a 500
+    # would drop the event silently: strip the character instead.
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_nul(cls, data: Any) -> Any:
+        return _without_nul(data)
 
     event_id: str = Field(min_length=1, max_length=200)
     machine: str = Field(min_length=1, max_length=200)
@@ -147,9 +172,10 @@ async def ingest_event(
         else None
     )
 
-    # 1. Create the session, or bring it up to date. The `where` makes an
-    #    event that is *older* than what the session already shows (a late
-    #    retry) leave the session alone; it is still stored below.
+    # 1. Create the session, or bring it up to date. An event that is *older*
+    #    than what the session already shows (a late retry) leaves the
+    #    session's state alone, but still counts as a sign of life; it is
+    #    stored below either way.
     session_values: dict[str, Any] = {
         "session_id": event.session_id,
         "machine": event.machine,
@@ -159,7 +185,7 @@ async def ingest_event(
         "status": new_status,
         "last_message": event.message,
         "first_seen_at": received_at,
-        "last_event_at": event.timestamp,
+        "last_event_at": min(event.timestamp, received_at + MAX_CLOCK_SKEW),
         "last_event_received_at": received_at,
         "project_id": project_id,
         "git_remote": git_remote,
@@ -167,41 +193,45 @@ async def ingest_event(
         "git_head": event.git_head,
     }
     upsert = insert(AgentSession).values(session_values)
-    updated = [
-        "project",
-        "cwd",
-        "status",
-        "last_message",
-        "last_event_at",
-        "last_event_received_at",
-    ]
-    # `excluded` is Postgres's name for the row we tried to insert.
-    set_: dict[str, Any] = {column: upsert.excluded[column] for column in updated}
+    excluded = upsert.excluded  # Postgres's name for the row we tried to insert
+
+    # Each column takes the new value only if this event is not older than
+    # what the session already shows; otherwise it keeps the current one.
+    def if_newer(new: Any, current: Any) -> Any:
+        return case((AgentSession.last_event_at <= excluded.last_event_at, new), else_=current)
+
+    set_: dict[str, Any] = {
+        column: if_newer(excluded[column], getattr(AgentSession, column))
+        for column in ("project", "cwd", "status", "last_message", "last_event_at")
+    }
+    # Liveness runs on receive time, whatever the event says about itself:
+    # staleness and lease sweeps must not depend on a machine's clock.
+    set_["last_event_received_at"] = func.greatest(
+        AgentSession.last_event_received_at, excluded.last_event_received_at
+    )
     # Git fields: an event without git info (an older reporter, a hook that
     # skipped the lookup) keeps what the session already has.
     for column in ("git_remote", "git_branch", "git_head"):
-        set_[column] = func.coalesce(upsert.excluded[column], getattr(AgentSession, column))
+        current = getattr(AgentSession, column)
+        set_[column] = if_newer(func.coalesce(excluded[column], current), current)
     # The project follows the remote: re-resolved whenever a remote is sent.
-    if git_remote is not None:
-        set_["project_id"] = project_id
-    else:
-        set_["project_id"] = AgentSession.project_id
+    set_["project_id"] = (
+        if_newer(excluded.project_id, AgentSession.project_id)
+        if git_remote is not None
+        else AgentSession.project_id
+    )
     claimed = await db.scalar(
         upsert.on_conflict_do_update(
             index_elements=[AgentSession.session_id],
             set_=set_,
-            # Not an older event, and only the machine that owns the session:
-            # the owner check above is a separate statement, so two machines
-            # posting the first event of one session can race past it.
-            where=and_(
-                AgentSession.last_event_at <= upsert.excluded.last_event_at,
-                AgentSession.machine == upsert.excluded.machine,
-            ),
+            # Only the machine that owns the session: the owner check above
+            # is a separate statement, so two machines posting the first event
+            # of one session can race past it.
+            where=AgentSession.machine == excluded.machine,
         ).returning(AgentSession.session_id)
     )
     if claimed is None:
-        # Nothing written: either a stale event (fine, it is still stored
-        # below) or another machine owns the session.
+        # Nothing written: another machine owns the session.
         owner = await db.scalar(
             select(AgentSession.machine).where(AgentSession.session_id == event.session_id)
         )

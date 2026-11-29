@@ -36,6 +36,7 @@ from beacon.domain.tasks import (
     HELD_TASK_STATUSES,
     OUTCOME_FOR_STATUS,
     TASK_TRANSITIONS,
+    TERMINAL_TASK_STATUSES,
     AssignmentOutcome,
     TaskStatus,
 )
@@ -662,8 +663,13 @@ async def list_tasks(
     session_id: str | None = None,
     limit: int = 500,
 ) -> tuple[Sequence[Task], dict[str, Assignment]]:
-    """The board, best work first: priority descending, then FIFO. Two
-    queries (tasks, then their live leases), however many tasks there are."""
+    """The board: live work before finished work, then best first (priority
+    descending, then FIFO). Two queries (tasks, then their live leases),
+    however many tasks there are.
+
+    The list is capped, and finished tasks never leave the table, so they
+    sort last: otherwise enough old ones would push live work off the board.
+    """
     query = select(Task)
     if status is not None:
         query = query.where(Task.status == status)
@@ -680,7 +686,13 @@ async def list_tasks(
             )
         )
     tasks = (
-        await db.scalars(query.order_by(Task.priority.desc(), Task.created_at).limit(limit))
+        await db.scalars(
+            query.order_by(
+                Task.status.in_(TERMINAL_TASK_STATUSES),
+                Task.priority.desc(),
+                Task.created_at,
+            ).limit(limit)
+        )
     ).all()
     ids = [task.task_id for task in tasks]
     live = await db.scalars(
