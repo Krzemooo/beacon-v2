@@ -25,6 +25,9 @@ write (the server-side twin of a careful human's read -> modify -> write):
    read.
 6. **Write, then read back**: the adapter compares the bytes; a mismatch
    means a human wrote in the same instant -> conflict, never a second try.
+   If the read-back itself fails (the PUT may have landed), the row goes to
+   ``error``; the next cycle takes over a page that holds exactly the bytes it
+   is about to write instead of calling it a foreign edit.
 
 A conflict stops further writes to that page (``state=conflict``), adds an
 audit row with ``outcome=refused`` and a ``kb`` ``conflict`` event, which
@@ -41,7 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.kb import events, paths, secrets, writes
-from beacon.kb.base import KbConflict, KbError, KnowledgeBase
+from beacon.kb.base import KbConflict, KbError, KnowledgeBase, Page
 from beacon.models import KbWrite
 
 Outcome = Literal["created", "replaced", "unchanged", "skipped", "conflict", "refused", "error"]
@@ -115,6 +118,8 @@ async def write_owned_page(
                 return await _conflict(db, row, "deleted outside Beacon", now)
             stamp = await kb.create(path, text)
             outcome: Outcome = "created"
+        elif _is_our_unconfirmed_write(row, page, digest):
+            return await _adopt(db, row, page.last_modified, digest, now)
         else:
             if row.recorded_last_modified is None:
                 return await _conflict(db, row, "a page Beacon did not write is in the way", now)
@@ -142,15 +147,41 @@ async def write_owned_page(
         )
         return GuardResult("error", row.last_error, row)
 
+    await _record_written(db, row, stamp, digest, now)
+    return GuardResult(outcome, None, row)
+
+
+def _is_our_unconfirmed_write(row: KbWrite, page: Page, digest: str) -> bool:
+    """True when the last attempt ended in ``error`` and the page now holds
+    exactly the bytes we are about to write.
+
+    The KB can take our PUT and then fail the read-back (a timeout), so the
+    row kept its old baseline although the page is ours. A human who typed
+    byte-for-byte the same text loses nothing by being treated as us.
+    """
+    return row.state == "error" and sha256(page.text.encode()) == digest
+
+
+async def _adopt(
+    db: AsyncSession, row: KbWrite, stamp: int, digest: str, now: datetime
+) -> GuardResult:
+    """Take over the live page as Beacon's own write (see above)."""
+    await _record_written(db, row, stamp, digest, now)
+    return GuardResult("unchanged", None, row)
+
+
+async def _record_written(
+    db: AsyncSession, row: KbWrite, stamp: int, digest: str, now: datetime
+) -> None:
+    """The page now holds ``digest`` with last-modified ``stamp``: the new baseline."""
     row.recorded_last_modified = stamp
     row.content_sha256 = digest
     row.written_at = now
     row.state = "ok"
     row.last_error = None
     row.conflict_at = None
-    audit.record(db, writes.WRITER, writes.WRITE, target=path, payload_sha256=digest)
-    await events.announce(db, events.WRITTEN, project_id=project_id, path=path)
-    return GuardResult(outcome, None, row)
+    audit.record(db, writes.WRITER, writes.WRITE, target=row.path, payload_sha256=digest)
+    await events.announce(db, events.WRITTEN, project_id=row.project_id, path=row.path)
 
 
 async def _conflict(db: AsyncSession, row: KbWrite, reason: str, now: datetime) -> GuardResult:

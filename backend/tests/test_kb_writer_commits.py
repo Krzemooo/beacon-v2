@@ -1,0 +1,198 @@
+"""The KB writer commits every page as soon as it is written (audit LOG-3).
+
+A page written to the KB cannot be rolled back with the database. If the
+baseline (``recorded_last_modified``) were committed only at the end of a
+whole cycle, a timeout, a crash or one failing page would leave pages the
+guard no longer recognises as its own: the next cycle would report every
+one of them as "edited outside Beacon" and need a human click each.
+"""
+
+import asyncio
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from beacon.config import Settings
+from beacon.kb import writer
+from beacon.kb.base import KbError, KnowledgeBase, Page, PageMeta
+from beacon.ledger import append
+from beacon.models import KbWrite, Project
+from tests.board_helpers import in_db, run_db
+from tests.fakes.fake_kb import FakeKb
+from tests.ledger_helpers import add, agent, make_project
+
+ZONE = ZoneInfo("UTC")
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+DIGEST = "projects/demo/80-Agents/digest"
+TODAY_LOG = "projects/demo/80-Agents/log/2026-11-28"
+
+
+@pytest.fixture(autouse=True)
+def ledger_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Entries get the writer's day, so today's log page exists."""
+    monkeypatch.setattr(append, "now_utc", lambda: NOW)
+
+
+class FlakyKb:
+    """A KB that behaves like the fake, except that writing ``path`` first
+    runs ``before_write`` (to raise, or to wait to be cancelled), or, with
+    ``fail_after_write``, performs the write and then reports a failure
+    (the PUT landed, the read-back did not)."""
+
+    adapter = "flaky"
+    writable = True
+
+    def __init__(
+        self,
+        inner: KnowledgeBase,
+        path: str,
+        *,
+        raises: BaseException | None = None,
+        in_write: asyncio.Event | None = None,
+        fail_after_write: bool = False,
+    ) -> None:
+        self.inner = inner
+        self.path = path
+        self.raises = raises
+        self.in_write = in_write
+        self.fail_after_write = fail_after_write
+
+    async def list_pages(self) -> list[PageMeta]:
+        return await self.inner.list_pages()
+
+    async def read(self, path: str) -> Page | None:
+        return await self.inner.read(path)
+
+    async def create(self, path: str, text: str) -> int:
+        if path == self.path:
+            await self._trouble_before()
+        stamp = await self.inner.create(path, text)
+        self._trouble_after(path)
+        return stamp
+
+    async def replace(self, path: str, text: str, expect_last_modified: int) -> int:
+        if path == self.path:
+            await self._trouble_before()
+        stamp = await self.inner.replace(path, text, expect_last_modified)
+        self._trouble_after(path)
+        return stamp
+
+    async def _trouble_before(self) -> None:
+        if self.in_write is not None:
+            self.in_write.set()
+            await asyncio.Event().wait()  # until the test cancels the cycle
+        if self.raises is not None:
+            raise self.raises
+
+    def _trouble_after(self, path: str) -> None:
+        if path == self.path and self.fail_after_write:
+            raise KbError(f"reading {path} failed: ReadTimeout")
+
+
+@pytest.fixture
+def fake() -> FakeKb:
+    return FakeKb()
+
+
+@pytest.fixture
+def demo(settings: Settings) -> str:
+    """A linked project with one finding, so both the digest and today's log exist."""
+    project_id = make_project(settings, "demo")
+
+    async def go(db: AsyncSession) -> None:
+        (await db.get_one(Project, project_id)).kb_path = "projects/demo"
+
+    run_db(settings, go)
+    add(settings, agent(settings, project_id), project_id, summary="The cache ignores the locale")
+    return project_id
+
+
+def cycle(settings: Settings, kb: KnowledgeBase) -> list[writer.PageWrite]:
+    async def go(db: AsyncSession) -> list[writer.PageWrite]:
+        return await writer.run(db, kb, now=NOW, zone=ZONE, settings=settings)
+
+    return run_db(settings, go)
+
+
+def row(settings: Settings, path: str) -> KbWrite | None:
+    async def go(db: AsyncSession) -> KbWrite | None:
+        return await db.scalar(select(KbWrite).where(KbWrite.path == path))
+
+    return run_db(settings, go)
+
+
+def test_a_failing_page_keeps_the_baseline_of_the_pages_written_before_it(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    broken = FlakyKb(fake.kb(), TODAY_LOG, raises=RuntimeError("boom"))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        cycle(settings, broken)
+
+    digest = row(settings, DIGEST)
+    assert digest is not None
+    assert digest.state == "ok"
+    assert digest.recorded_last_modified == fake.pages[DIGEST].last_modified
+    # The next cycle recognises the digest as its own and finishes the job.
+    results = cycle(settings, fake.kb())
+    assert [(r.path, r.result.outcome) for r in results] == [
+        (DIGEST, "unchanged"),
+        (TODAY_LOG, "created"),
+    ]
+
+
+def test_a_cancelled_cycle_keeps_the_baseline_of_the_pages_written_before_it(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    in_write = asyncio.Event()
+    stuck = FlakyKb(fake.kb(), TODAY_LOG, in_write=in_write)
+
+    async def cancelled_cycle() -> None:
+        async def go(db: AsyncSession) -> list[writer.PageWrite]:
+            return await writer.run(db, stuck, now=NOW, zone=ZONE, settings=settings)
+
+        task = asyncio.create_task(in_db(settings, go))
+        await in_write.wait()  # the digest is written; the log write is in flight
+        task.cancel()  # what the job's timeout does
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancelled_cycle())
+
+    digest = row(settings, DIGEST)
+    assert digest is not None and digest.recorded_last_modified is not None
+    assert [r.result.outcome for r in cycle(settings, fake.kb())] == ["unchanged", "created"]
+    assert (row(settings, DIGEST) or digest).state == "ok"
+
+
+def test_a_put_whose_read_back_failed_is_not_reported_as_a_conflict(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    flaky = FlakyKb(fake.kb(), DIGEST, fail_after_write=True)
+
+    first = cycle(settings, flaky)
+
+    assert first[0].result.outcome == "error"
+    assert fake.text(DIGEST) is not None  # the page did land
+    second = cycle(settings, fake.kb())
+    assert second[0].result.outcome == "unchanged"
+    digest = row(settings, DIGEST)
+    assert digest is not None
+    assert digest.state == "ok"
+    assert digest.recorded_last_modified == fake.pages[DIGEST].last_modified
+
+
+def test_a_human_edit_after_a_failed_read_back_is_still_a_conflict(
+    settings: Settings, fake: FakeKb, demo: str
+) -> None:
+    flaky = FlakyKb(fake.kb(), DIGEST, fail_after_write=True)
+    cycle(settings, flaky)
+    fake.human_edit(DIGEST, "# Mine\n")
+
+    second = cycle(settings, fake.kb())
+
+    assert second[0].result.outcome == "conflict"
+    assert fake.text(DIGEST) == "# Mine\n"

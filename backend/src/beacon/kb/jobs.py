@@ -44,6 +44,8 @@ async def kb_write(db: AsyncSession, payload: dict[str, Any]) -> None:
     kb = build_kb(settings)
     if kb is None or not kb.writable:
         return
+    # Unlike other handlers this one commits as it goes (once per page): an
+    # external page write cannot be rolled back with the database.
     await writer.run(
         db, kb, now=payload_now(payload), zone=render_log.local_zone(), settings=settings
     )
