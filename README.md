@@ -12,10 +12,11 @@ session — which run according to a per-action policy (`auto` / `confirm` / `de
 The AI runs on any OpenAI-compatible endpoint (a local model behind LiteLLM, llama.cpp, Ollama, or
 a hosted one). Without a model configured, everything except the chat still works.
 
-> **Status: Phase 1 — aggregation.** Machines report Claude Code hook events; the panel shows
-> every session live, with staleness, alerts and acknowledgement, behind a password, and adds a
-> machine with one command.
-> See [`docs/roadmap.md`](docs/roadmap.md).
+> **Status: pre-release (v2.0 in development).** On `main`: aggregation (machines report Claude
+> Code hook events; the panel shows every session live, with staleness, alerts and acknowledgement,
+> behind a password, and adds a machine with one command), the task board, the agent ledger, the
+> knowledge-base link and the AI chat with actions. Not built yet: the machine agent,
+> notifications and adapters, and packaged deployment. See [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Run it
 
@@ -135,7 +136,8 @@ With an OpenAI-compatible model endpoint (LiteLLM, llama.cpp, Ollama, vLLM or a 
 **Chat** page answers questions about your sessions, tasks and ledger, and proposes changes
 (create or assign a task, acknowledge an alert, answer a permission request) that run only under the
 per-action policy you set in **Settings → Actions**: `auto`, `confirm` (a card with Approve /
-Reject; the default) or `deny`. Starting, stopping or typing into a session can never be `auto`.
+Reject; the default) or `deny`. Starting a session, sending input to one and answering a permission
+prompt can never be `auto`: they always wait for your click.
 Text that sessions wrote is treated as data, never as instructions, and a turn that read any of it
 never runs anything without your click. Without `BEACON_AI_BASE_URL` nothing changes: every other
 feature works, and the chat page says AI is off.
