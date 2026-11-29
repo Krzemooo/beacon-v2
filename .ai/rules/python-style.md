@@ -28,7 +28,7 @@ plain, idiomatic form and add a one-line comment where the *why* is not obvious.
 ## Functions and modules
 
 - One function = one level of abstraction; if you need a comment to label a block inside a function,
-  extract it. Aim for < 40 lines and < 5 parameters; more parameters → a small dataclass.
+  extract it. Aim for at most 40 lines and 5 parameters; more parameters → a small dataclass.
 - Keyword-only (`*,`) for any boolean flag or more than two same-typed arguments.
 - Return early; avoid `else` after `return`/`raise`; avoid nesting deeper than 3.
 - A module over ~400 lines or with more than one reason to change gets split by responsibility
@@ -40,7 +40,8 @@ plain, idiomatic form and add a one-line comment where the *why* is not obvious.
   `MappingProxyType`).
 - No mutable default arguments; use `None` + create inside, or `field(default_factory=...)`.
 - Magic numbers and strings with meaning (limits, timeouts, statuses, header names) are named
-  constants next to their owner (see `limits.py`), with the unit in the name (`_TIMEOUT_S`).
+  constants next to their owner (see `limits.py`), with the unit in the name
+  (`REQUEST_TIMEOUT_SECONDS`, `job_lease_seconds`).
 
 ## Errors
 
@@ -63,10 +64,11 @@ plain, idiomatic form and add a one-line comment where the *why* is not obvious.
   does; never leave commented-out code. Public functions get a docstring with a one-line summary;
   add `Raises:` when callers must handle something.
 - Logging: `log = logging.getLogger(__name__)` per module, lazy formatting
-  (`log.info("claimed %s", job_id)`, no f-strings), `log.exception` inside `except`. Never log
+  (`log.info("claimed %s", job_id)`, no f-strings), `log.exception` inside `except`. Level and
+  handlers are set once for both processes, in `logs.py`; no `basicConfig` anywhere else. Never log
   tokens, passwords, cookies, `Authorization` headers, session transcripts or KB page bodies.
 - Time: always timezone-aware UTC (`datetime.now(UTC)`); never `datetime.utcnow()` or naive values.
-  Durations are `timedelta` or an `_S`/`_MS`-suffixed number, never a bare `5`.
+  Durations are `timedelta` or a number whose name carries the unit (`_SECONDS`), never a bare `5`.
 - Paths: `pathlib.Path`, never string concatenation. Files: `with open(..., encoding="utf-8")`.
 - Money-like/precision values: `Decimal`. Randomness for secrets: `secrets`, never `random`.
 

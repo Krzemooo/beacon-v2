@@ -1,6 +1,6 @@
 ---
 name: test-auditor
-description: Read-only audit of Beacon's tests: maps source modules to tests, finds untested branches and error paths, weak/tautological assertions, flaky patterns, fixture problems and CI coverage gaps; proposes a prioritised list of missing tests. Use for audits and when a package has grown without tests.
+description: "Read-only audit of Beacon's tests: maps source modules to tests, finds untested branches and error paths, weak/tautological assertions, flaky patterns, fixture problems and CI coverage gaps; proposes a prioritised list of missing tests. Use for audits and when a package has grown without tests."
 model: sonnet
 tools:
   - Read

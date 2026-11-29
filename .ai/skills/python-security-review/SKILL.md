@@ -51,7 +51,8 @@ Assets: panel access, ability to inject work into sessions (the hook response / 
 - [ ] SQL: only bound parameters; identifiers from a whitelist.
 - [ ] Paths: `resolve()` + `is_relative_to(root)`; symlink escape considered.
 - [ ] Shell/subprocess: none, or list args + timeout + minimal env.
-- [ ] YAML `safe_load`; no pickle/eval/exec; HTML from KB sanitised before the panel renders it.
+- [ ] YAML `safe_load`; no pickle/eval/exec; agent text is made inert before it is written to a KB
+      page (`kb/sanitize.py`); the panel renders untrusted text as text, never as HTML.
 
 **Outbound**
 - [ ] URLs from config only, or validated (scheme, host, resolved IP not loopback/private/link-local);
@@ -78,5 +79,7 @@ rg -n "text\(f|execute\(f|\.format\(|%s.*execute" src          # SQL string buil
 rg -n "==\s*.*(secret|token|hash|digest|password)" src         # non-constant-time compares
 rg -n "shell=True|os\.system|pickle|yaml\.load\(|eval\(|exec\(" src ../reporter
 rg -n "create_task\(" src                                      # orphan tasks
+rg -n "dangerouslySetInnerHTML|innerHTML|localStorage" ../frontend/src   # panel: raw HTML, stored secrets
 rg -n "(\b10\.\d+\.\d+\.\d+|\b192\.168\.|\b172\.(1[6-9]|2\d|3[01])\.)" -g '!uv.lock' ..   # private IPs in repo
+uv audit                                                       # known vulnerabilities in dependencies
 ```

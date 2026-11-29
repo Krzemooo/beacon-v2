@@ -43,7 +43,7 @@ always think (adaptive thinking cannot be switched off); Haiku and Sonnet think 
 | Task | Tier |
 |---|---|
 | Regenerate OpenAPI schema and TS types, fix a typo, sync docs with code, list call sites of a symbol | Haiku |
-| Write tests for behaviour described in a plan; migration for a finished model edit; implement an approved plan in named files | Sonnet |
+| Write tests for behaviour described in a plan; migration for a finished model edit; implement an approved plan in named files; `frontend-reviewer` on a panel change | Sonnet |
 | `security-reviewer`, `logic-reviewer`, `python-reviewer` on a real change; designing the fix for a race; anything under `ledger/`, `kb/`, `auth/` where visibility or trust is decided | Opus |
 | Whole-repo `/audit` merge and re-verification of CRITICAL/HIGH findings; a state-machine invariant spanning executor, worker sweep and board; a bug nobody has reproduced | Opus first, Fable if it falls short |
 
@@ -69,7 +69,8 @@ always think (adaptive thinking cannot be switched off); Haiku and Sonnet think 
   `fable` = Fable). That is configuration of the machine, not of this repository.
 - **Claude Code:** pass `model` on the Agent call (`haiku`, `sonnet`, `opus` or a full model id)
   to override the agent's front matter default.
-- **Front matter defaults** in `agents/*.md` are the *floor* for that role: implementers and
-  test writers Sonnet, reviewers Opus. Override per task in either direction.
+- **Front matter defaults** in `agents/*.md` are the usual tier for that role, not a limit:
+  implementers, the test writer, the test auditor and the panel reviewer Sonnet; the security,
+  logic and Python reviewers Opus. Override per task in either direction, within rules 5 and 6.
 - State the choice in one line when delegating ("Opus: unknown-cause race"), so the owner can
   correct it.

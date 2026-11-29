@@ -26,9 +26,10 @@ raises `DomainError` subclasses (`Invalid`, `Forbidden`, `NotFound`, `Conflict`)
 4. **Models** — a new column/table? Skill `add-migration` (same commit).
 5. **Route** in the resource's router file:
    - `router = APIRouter(tags=[...], dependencies=[CurrentUser])` already protects the file; a public
-     route is an explicit exception with a comment and a test.
+     route is an explicit exception with a comment, a test and an entry in `PUBLIC_PATHS`
+     (`tests/test_route_auth.py`).
    - Request model: `BaseModel` with `Field(max_length=...)`, `min_length`, `ge/le`; no unbounded
-     strings or lists; `extra="forbid"` when the shape is closed.
+     strings or lists; `extra="forbid"` when Beacon owns the shape (not for payloads other tools send).
    - Response model: explicit `BaseModel`; never ORM objects, never secrets/hashes; use
      `response_model=` or a return annotation and `status_code=` (201 for create, 204 for delete).
    - Use the `Db`, `SettingsDep`, `HumanPrincipal` aliases from `api/deps.py`.
@@ -36,11 +37,16 @@ raises `DomainError` subclasses (`Invalid`, `Forbidden`, `NotFound`, `Conflict`)
    - Commit once, after the service call: `await db.commit()`.
    - Collections: `limit`/`offset` (or cursor) with a max, deterministic `ORDER BY` with tiebreaker.
 6. **Register** a new router in `create_app()` (`main.py`) — and confirm unknown `/api/*` still 404s.
+   A route outside `/api` also goes into `API_PATHS` / `API_PREFIXES` in `spa.py`, or the panel
+   fallback swallows it.
 7. **Sync the contract**: in `frontend/` run `npm run api:schema && npm run api:types`; commit
-   `src/api/openapi.json` and `src/api/schema.d.ts`. Update the panel code/tests that consume it.
-8. **Docs** — user-visible behaviour: update the matching `docs/*.md` / `README.md`.
-9. **Verify** — skill `verify-before-complete` (backend check + frontend check). Security-sensitive?
-   run `security-reviewer`.
+   `src/api/openapi.json` and `src/api/schema.d.ts`.
+8. **Panel**, when it consumes the endpoint (`rules/frontend.md`): a function on `api` in
+   `src/api/client.ts` typed from the generated schema, a query hook with its key (or a mutation
+   that invalidates), the view's loading/error/empty states, and a Vitest test.
+9. **Docs** — user-visible behaviour: update the matching `docs/*.md` / `README.md`.
+10. **Verify** — skill `verify-before-complete` (backend check + frontend check). Security-sensitive?
+    run `security-reviewer`.
 
 ## Checklist before review
 

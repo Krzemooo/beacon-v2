@@ -18,9 +18,10 @@ No claim without fresh evidence from *this* session, after the *last* edit.
 | `reporter/**` | `uv run ruff check ../reporter && uv run ruff format --check ../reporter` + `uv run pytest tests/test_reporter.py tests/test_beacon_log.py` (`backend/`); confirm no import beyond stdlib and no 3.9-incompatible syntax |
 | An API model / route signature | the backend check, then `npm run api:schema && npm run api:types` and `git diff --stat src/api` (`frontend/`) — generated files must be committed |
 | `backend/migrations/**` or `models.py` | backend check (includes `test_migrations.py` upgrade/downgrade round trip) |
-| `frontend/src/**` | `npm run typecheck && npm test && npm run build` (`frontend/`) |
+| `frontend/**` | `npm run typecheck && npm test && npm run build` (`frontend/`) |
 | `Dockerfile`, `compose.yaml`, `docker/**`, entrypoint | `docker/smoke-test.sh` |
-| Docs / `.ai/**` only | link/path check by reading; no test run needed |
+| Docs only | link/path check by reading; no test run needed |
+| `.ai/**` | every path and command it names exists; hooks: `bash -n .ai/hooks/*.sh` (`shellcheck` if installed) and a run with sample JSON on stdin; settings: `jq . .ai/settings/claude.settings.json`; an added or removed file is in `.ai/README.md` and `.ai/index.md` |
 
 ## Protocol
 

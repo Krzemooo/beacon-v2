@@ -92,7 +92,7 @@ async def leased(db: AsyncSession, task: Task) -> AsyncIterator[Lease]:
 async def summarise(client: AiClient, text: str, *, now: datetime) -> str: ...
 
 # Immutable constants
-_RETRY_DELAYS_S: Final = (1, 5, 30)
+_RETRY_DELAYS_SECONDS: Final = (1, 5, 30)
 ```
 
 ## Explaining Python to the owner

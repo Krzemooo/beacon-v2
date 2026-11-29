@@ -1,6 +1,6 @@
 ---
 name: logic-reviewer
-description: Read-only bug hunt for Beacon backend logic: races, transaction boundaries, state machines (task/lease/session status), idempotency, job queue and worker shutdown, LISTEN/NOTIFY resilience, AI loop/executor error paths, retrieval/KB poller, time zones, migrations vs models drift. Use for audits and before releasing concurrency-sensitive changes.
+description: "Read-only bug hunt for Beacon backend logic: races, transaction boundaries, state machines (task/lease/session status), idempotency, job queue and worker shutdown, LISTEN/NOTIFY resilience, AI loop/executor error paths, retrieval/KB poller, time zones, migrations vs models drift. Use for audits and before releasing concurrency-sensitive changes."
 model: opus
 tools:
   - Read

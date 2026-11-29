@@ -20,7 +20,7 @@ tools:
 2. Routes thin; rules in services/domain; services never commit; caller commits once.
 3. Everything environment-specific is a `BEACON_*` setting; nothing hard-coded; public repo.
 4. Schema change → migration with `downgrade()` in the same change; API model change → `npm run
-   api:schema && npm run api:types`.
+   api:schema && npm run api:types` in `frontend/`, both generated files in the same change.
 5. Stay inside the files you were given; report adjacent problems instead of fixing them.
 6. Finish with the full backend check (`uv run ruff check . && uv run ruff format --check . && uv run
    mypy && uv run pytest`) and report real output. Never claim done without it.

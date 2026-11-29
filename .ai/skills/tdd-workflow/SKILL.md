@@ -15,11 +15,12 @@ what the code does, not what it should do.
 ## Cycle
 
 1. **RED** — write the smallest test of the new behaviour through the *public* entry point. Run only
-   that test: `cd backend && uv run pytest tests/test_x.py -k name -x -q`. It must fail *for the right
-   reason* (assertion about behaviour, not ImportError/typo). Show the failure.
+   that test: `cd backend && uv run pytest tests/test_x.py -k name -x -q` (panel: `cd frontend &&
+   npx vitest run src/views/X.test.tsx -t "name"`). It must fail *for the right reason* (assertion
+   about behaviour, not ImportError/typo). Show the failure.
 2. **GREEN** — the least code that passes. No extras, no "while I'm here".
 3. **REFACTOR** — with the suite green, remove duplication/improve names (skill `python-clean-code`).
-   Re-run the test file, then `mypy`.
+   Re-run the test file, then `uv run mypy` (panel: `npm run typecheck`).
 4. Repeat. Finish with the full check (skill `verify-before-complete`).
 
 ## Where to start (cheapest layer that can express the rule)
@@ -27,12 +28,12 @@ what the code does, not what it should do.
 | Change | First test | Needs DB? |
 |---|---|---|
 | Business rule / state transition (`domain/`) | pure function test | no |
-| Parser, normaliser, token, path guard | pure + `hypothesis` property | no |
+| Parser, normaliser, token, path guard | pure, `parametrize` over hostile and boundary inputs | no |
 | Query / constraint / claim / lease / idempotency | service test on Postgres via helpers (`board_helpers`, `ledger_helpers`) | yes |
 | Endpoint behaviour, auth, status codes | `TestClient` test (`client`, `user_client` fixtures) | yes |
 | Concurrency invariant | race N tasks with `asyncio.gather`, assert invariant | yes |
 | Reporter / CLI | subprocess or direct call with a fake server | no |
-| Panel behaviour | Vitest + Testing Library, query by role | no |
+| Panel behaviour | Vitest: `renderWithProviders` + `routeFetch` (`src/test/fakes.ts`), query by role | no |
 
 ## Bug fix protocol
 

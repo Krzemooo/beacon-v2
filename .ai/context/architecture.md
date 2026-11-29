@@ -28,19 +28,21 @@ and `worker` (`beacon-worker`, refuses to run against an older schema).
 
 | Path | Responsibility | Layer |
 |---|---|---|
-| `main.py`, `config.py`, `db.py`, `errors.py`, `limits.py`, `spa.py`, `openapi.py` | App factory + lifespan, `BEACON_*` settings, engine/session factory, `DomainError` family → HTTP, body-limit middleware, SPA fallback (unknown `/api/*` stays 404) | composition |
+| `main.py`, `config.py`, `db.py`, `errors.py`, `limits.py`, `spa.py`, `openapi.py` | App factory + lifespan, `BEACON_*` settings, engine/session factory, `DomainError` family → HTTP, body-limit middleware, SPA fallback (unknown `/api/*` stays 404), the schema dump the panel's types are generated from | composition |
+| `security.py`, `secret_scan.py`, `logs.py`, `plugins.py`, `partitions.py` | Origin check + security-header middleware, the one secret scanner, the one logging setup, the list of modules that register jobs/tools/contributors on import, the partition tables Alembic must leave alone | composition |
 | `api/` | One router per resource; thin: parse → call service → commit → response model. `deps.py` has `Db`, `SettingsDep`, `require_human` | HTTP |
 | `auth/` | Password hashing, signed cookie, login throttle, principals (human / machine / MCP) | security |
 | `ingest/` | HMAC ingest tokens (`hmac_tokens.py`) | security |
 | `domain/` | Pure rules: session status, task state machine, action vocabulary, remotes. No I/O, no framework | domain |
-| `projects.py`, `machines.py`, `audit.py`, `board/` | Services: take a session, never commit; write audit row + notify in the caller's transaction | service |
-| `board/` | Tasks, leases (`grants.py`), sweep, directives handed back through the hook response (`hookout/`) | service |
+| `projects.py`, `machines.py`, `audit.py` | Services: take a session, never commit; write audit row + notify in the caller's transaction | service |
+| `board/` | Tasks and leases (`service.py`), tool grants (`grants.py`), lease sweep, directives; its hook-response contributors are in `board/hookout.py` | service |
+| `hookout/` | The composer that decides what Beacon answers a hook (the one way into a running session) and its other contributors (`contributors/`: KB, ledger, project notice) | service |
 | `ledger/` | Append-only per-project agent ledger: append, queries, digest, review, partitions, jobs | service |
 | `kb/` | Knowledge-base adapters (folder, SilverBullet), guard/paths/secrets, poller, ADR, rendering | integration |
 | `ai/` | OpenAI client, untrusted-text fence, tool loop, typed tools, action policy + executor, handlers, summaries | integration |
 | `retrieval/` | Chunking, embedding backlog, hybrid (vector + keyword) search | integration |
 | `mcp/` | MCP server + auth + tools exposed to agents | HTTP |
-| `realtime/` | Postgres LISTEN/NOTIFY bus, SSE fan-out (`hub.py`) | infra |
+| `realtime/`, `hub.py` | Postgres LISTEN/NOTIFY bus (`realtime/bus.py`); in-process fan-out to the SSE connections, one bounded queue per panel (`hub.py`) | infra |
 | `worker/` | Job queue, registry, built-in jobs, presence, shutdown | infra |
 | `models.py` | All SQLAlchemy models (1 file; split by aggregate when touched) | persistence |
 
@@ -50,10 +52,21 @@ integrations (`ai`, `kb`, `retrieval`) are called by services/worker, never impo
 ## Other components
 
 - `reporter/` — stdlib-only, Python 3.9 hook reporter and `beacon-log` CLI (own `ruff.toml`).
-- `frontend/` — React + Vite + TypeScript panel; API types generated from the backend's OpenAPI
-  (`api:schema`, `api:types`); Vitest tests.
+- `frontend/` — React + Vite + TypeScript panel (layout below); API types generated from the
+  backend's OpenAPI (`api:schema`, `api:types`); Vitest tests.
 - `backend/migrations/` — Alembic (`test_migrations.py` round-trips upgrade/downgrade).
 - `docker/` — entrypoint and the image smoke test used by CI's `image` job.
+
+## Frontend layout (`frontend/src/`)
+
+| Path | Responsibility |
+|---|---|
+| `main.tsx`, `App.tsx` | Entry; login state and the one `QueryClient` (a 401 from any request returns to the login screen) |
+| `routes.tsx`, `PanelLayout.tsx` | Route table shared with the tests; header plus the single `EventSource` on `/api/stream`, which updates or invalidates the query cache |
+| `api/` | `client.ts` (`request`, `ApiError`, the `api` object), `kb.ts` / `ledger.ts` / `chat.ts` (per-feature calls), `sse.ts` (streamed POST answers); `openapi.json` and `schema.d.ts` are generated |
+| `queries.ts`, `tasks.ts`, `ledger.ts`, `kb.ts`, `chat.ts`, `sessions.ts` | Query keys and hooks per feature, and pure helpers |
+| `views/`, `components/` | One page per view, tests next to them; shared pieces |
+| `test/` | `setup.ts` (jest-dom matchers), `fakes.ts` (`renderWithProviders`, `routeFetch`, `FakeEventSource`, payload factories) |
 
 ## Commands
 
@@ -65,6 +78,13 @@ integrations (`ai`, `kb`, `retrieval`) are called by services/worker, never impo
 | API sync | `npm run api:schema && npm run api:types` (`frontend/`) |
 | Image smoke | `docker/smoke-test.sh` (repo root) |
 | New migration | `uv run alembic revision -m "..."` (`backend/`), then write up **and** down |
+| One test file | `uv run pytest tests/test_x.py -q` (`backend/`); `npx vitest run src/views/X.test.tsx` (`frontend/`) |
+| Dev servers | `uv run uvicorn --factory beacon.main:create_app --reload` (`backend/`); `npm run dev` (`frontend/`, proxies `/api` to port 8000) |
+
+CI (`.github/workflows/ci.yml`) runs three jobs: `backend` (ruff, reporter ruff, mypy, pytest, then
+a diff of `python -m beacon.openapi` against the committed `openapi.json`), `frontend` (`npm ci`,
+regenerates `schema.d.ts` and fails on a diff, typecheck, test, build) and, after both, `image`
+(`docker/smoke-test.sh`).
 
 ## Conventions that are easy to miss
 

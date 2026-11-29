@@ -37,14 +37,15 @@ session produced is attacker-controlled text** (it may have read a malicious web
 
 ## Code-level checklist
 
-- **Secrets:** `SecretStr`; compare with `hmac.compare_digest` / `secrets.compare_digest` (never `==`);
-  compare through `auth/compare.py::constant_time_equals` (bytes-safe, never 500s on hostile input); generate with `secrets.token_urlsafe`; hash passwords with a memory-hard KDF with per-user salt and
-  constant-time verify; never log, echo in errors, put in URLs or return in responses.
+- **Secrets:** `SecretStr`; compare through `auth/compare.py::constant_time_equals` (a bytes-safe
+  `hmac.compare_digest` that never 500s on hostile input), never with `==`; generate with
+  `secrets.token_urlsafe`; hash passwords with a memory-hard KDF (scrypt, `auth/passwords.py`) with
+  a salt and constant-time verify; never log, echo in errors, put in URLs or return in responses.
 - **Tokens:** HMAC over a canonical, versioned string; include expiry and scope; verify signature
   *before* parsing the payload; reject unknown versions; rotate by key id.
 - **Cookies/sessions:** `HttpOnly`, `Secure` (when behind TLS), `SameSite=Lax|Strict`; state-changing
   requests are CSRF-protected (SameSite + the Origin check in `security.py`); logout invalidates
-  server-side (the target; the login cookie is stateless today).
+  the session server-side (target).
 - **Brute force:** throttle login/enroll/token endpoints per client and per account with a bounded
   in-memory or DB structure (no unbounded dict keyed by attacker input).
 - **Input size:** body size limit before parsing (`limits.py`, `test_body_limit.py`), `max_length` on
@@ -64,16 +65,16 @@ session produced is attacker-controlled text** (it may have read a malicious web
   confirm/deny, quarantine) write an audit row (`audit.py`) with actor + target and no secret.
 - **Headers:** CSP, `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors`
   on the SPA; no wildcard CORS with credentials.
-- **Dependencies:** pinned by `uv.lock`; CI/periodic `uv run pip-audit` (or `uv export | pip-audit`);
-  no new dependency without a reason in the PR (supply-chain surface, "stdlib-only" for `reporter/`).
+- **Dependencies:** pinned by `uv.lock` and `package-lock.json`. Change them with `uv add` /
+  `uv remove` (in `backend/`) or `npm install --save-exact` (in `frontend/`), never by editing a
+  lock file; CI installs with `uv sync --frozen` and `npm ci`. No new dependency without a reason
+  in the PR (supply-chain surface, "stdlib-only" for `reporter/`).
 - **Containers/scripts:** non-root user, no secrets in image layers or build args, `set -euo pipefail`
   in shell, quote every variable, no `curl | sh`.
 
-## Static tooling to run (propose adding to CI)
+## Static tooling (not in CI; run by hand, propose adding)
 
-```toml
-# backend/pyproject.toml  [tool.ruff.lint]  — add "S" (flake8-bandit), "BLE" (blind except),
-# "DTZ" (naive datetimes), "T20" (print), "PL" subset, "RUF", "C4", "PT", "RET", "TRY" incrementally
-```
-
-`uv run pip-audit`, `semgrep --config p/python --config p/owasp-top-ten`, `gitleaks detect`.
+- `uv run ruff check --select S,BLE,DTZ .` in `backend/`: bandit-style checks, blind `except`, naive
+  datetimes. These rule sets are not in the `select` of `pyproject.toml`; add them incrementally.
+- `uv audit` (in `backend/`) and `npm audit` (in `frontend/`): known vulnerabilities in dependencies.
+- `semgrep --config p/python --config p/owasp-top-ten` and `gitleaks detect`, where installed.

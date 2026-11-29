@@ -1,11 +1,11 @@
 ---
 name: code-audit
 description: >
-  Use when asked to audit the repository (or a slice of it): "przeanalizuj repo", "audit the code",
-  "security/logic/clean-code/test-coverage review", or before a release. Runs four read-only
-  reviewers in parallel (security, logic, Python style, test coverage), merges their findings into
-  one ranked report and turns recurring problems into rules. Not for single-PR review (use
-  python-reviewer / security-reviewer).
+  Use when asked to audit the repository (or a slice of it): "analyse the repo", "audit the code",
+  "security/logic/clean-code/test-coverage review", or before a release. Runs the read-only
+  reviewers in parallel (security, logic, Python style, test coverage, and the panel when it is in
+  scope), merges their findings into one ranked report and turns recurring problems into rules. Not
+  for single-PR review (use python-reviewer / security-reviewer / frontend-reviewer).
 ---
 
 # code-audit
@@ -13,7 +13,7 @@ description: >
 ## Steps
 
 1. **Scope**: whole repo or named paths. Read `CLAUDE.md`, `docs/roadmap.md`, `context/architecture.md`.
-2. **Fan out four read-only agents in one batch** (no overlapping writes — they edit nothing):
+2. **Fan out the read-only agents in one batch** (no overlapping writes — they edit nothing):
 
    | Agent | Finding prefix | Focus |
    |---|---|---|
@@ -21,10 +21,12 @@ description: >
    | `logic-reviewer` | `LOG-n` | races, transactions, state machines, async pitfalls, migrations drift |
    | `python-reviewer` | `PY-n` | typing, layering, size, errors, idioms, duplication |
    | `test-auditor` | `TST-n` | module→test map, untested branches, weak assertions, CI gaps |
+   | `frontend-reviewer` | `FE-n` | only when the scope includes `frontend/`: contract drift, server state, effects, accessibility, missing states |
 
-   Models (see `rules/model-selection.md`): `security-reviewer`, `logic-reviewer` and `python-reviewer` start on Opus at `high`
-   effort, `test-auditor` on Sonnet at `high`; raise a single reviewer to Fable when its slice is a state-machine or concurrency invariant that Opus left
-   unresolved. Do not downgrade the security reviewer.
+   Models (see `rules/model-selection.md`): `security-reviewer`, `logic-reviewer` and
+   `python-reviewer` start on Opus at `high` effort, `test-auditor` and `frontend-reviewer` on Sonnet
+   at `high`; raise a single reviewer to Fable when its slice is a state-machine or concurrency
+   invariant that Opus left unresolved. Do not downgrade the security reviewer.
 
    Give each: scope, the repo rules to read first, "read-only", evidence format (`path:line`, why,
    fix), and a ≤1800-word cap with a "patterns worth codifying" section.
@@ -36,8 +38,9 @@ description: >
    space, a page such as `audits/YYYY-MM-DD`); if none is reachable, give the report in the chat and
    save it only as an untracked, git-ignored file under `.ai/audits/` (the folder is in `.gitignore`)
    and tell the owner it still has to be copied into the KB. Never `git add` it.
-5. **Codify**: add each recurring pattern to `.ai/rules/audit-lessons.md` (rule + one-line evidence)
-   so it is prevented, not just fixed once.
+5. **Codify**: add each recurring pattern to `.ai/rules/audit-lessons.md` as the rule and its
+   one-line why (no finding id, no location, nothing about what is still open), so it is prevented,
+   not just fixed once.
 6. **Fix in batches** (owner decides which): each batch = tests first → fix → `verify-before-complete`
    → one commit. Never mix a structural refactor with a behaviour fix.
 

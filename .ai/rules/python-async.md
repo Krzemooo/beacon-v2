@@ -11,9 +11,9 @@ below are silent (no exception, wrong behaviour under load), so they are rules, 
 ## Event loop
 
 - No blocking call inside `async def`: `time.sleep`, `requests`, sync file/network I/O, `subprocess.run`,
-  CPU-heavy loops, `hashlib.pbkdf2`/`scrypt` on the request path. Use `await asyncio.sleep`,
-  `httpx.AsyncClient`, `asyncio.to_thread(...)` or `loop.run_in_executor`. (`ruff ASYNC` catches the
-  obvious ones.)
+  CPU-heavy loops, `hashlib.scrypt`/`pbkdf2_hmac` on the request path. Use `await asyncio.sleep`,
+  `httpx.AsyncClient` or `asyncio.to_thread(...)` (the login route runs scrypt that way, see
+  `api/auth.py`). (`ruff ASYNC` catches the obvious ones.)
 - A sync `def` endpoint runs in a threadpool; an `async def` endpoint runs on the loop. Pick `async def`
   only if everything awaited inside is truly async.
 - Use `asyncio.TaskGroup` (3.11+) for related concurrent work: if one fails, siblings are cancelled and
@@ -73,8 +73,9 @@ below are silent (no exception, wrong behaviour under load), so they are rules, 
   objects live on `app.state` (set in `create_app`) and are reached through a dependency, never a
   module-level singleton. Tests override dependencies, not monkeypatch globals.
 - Every endpoint declares `response_model` (or a return annotation) and a typed request body; never
-  return ORM objects or `dict[str, Any]`. Request models set `extra="forbid"` and explicit
-  `max_length`/`ge`/`le`; responses never include secrets or hashes.
+  return ORM objects or `dict[str, Any]`. Request models set explicit `max_length`/`ge`/`le`, and
+  `extra="forbid"` when Beacon owns the shape (panel, MCP); a payload produced by another tool
+  (hook events) tolerates unknown fields. Responses never include secrets or hashes.
 - Authentication is a dependency on the router (`APIRouter(dependencies=[...])`), so a new endpoint
   is protected by default; public endpoints are the explicit, tested exception.
 - Domain errors → HTTP through registered exception handlers; endpoints do not build `HTTPException`
@@ -86,7 +87,9 @@ below are silent (no exception, wrong behaviour under load), so they are rules, 
 
 ## Pydantic v2
 
-- `model_config = ConfigDict(frozen=True, extra="forbid")` on inputs unless there is a reason.
+- New request models: `model_config = ConfigDict(extra="forbid")`, so a misspelt field is a 422
+  instead of being silently dropped (the exception is a payload from another tool, see FastAPI
+  above). Add `frozen=True` when the object is passed on after validation.
 - `Field(min_length=..., max_length=..., pattern=...)` instead of hand-rolled checks;
   `field_validator`/`model_validator(mode="after")` for cross-field rules; `Annotated` aliases for
   reused constraints.

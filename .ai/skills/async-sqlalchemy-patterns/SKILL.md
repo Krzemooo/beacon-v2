@@ -14,12 +14,14 @@ Rules: `.ai/rules/python-async.md`. Patterns below are the "how".
 ## 1. Caller owns the transaction
 
 ```python
-# route
-@router.post("/tasks", status_code=201)
-async def create(body: TaskCreate, db: Db, who: HumanPrincipal) -> TaskOut:
-    task = await board.create_task(db, who, body)   # service: no commit
-    await db.commit()                                # the only commit
-    return TaskOut.model_validate(task, from_attributes=True)
+# api/tasks.py
+@router.post("", response_model=TaskDetail, status_code=status.HTTP_201_CREATED)
+async def create_task(
+    body: TaskSpec, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> TaskDetail:
+    task = await service.create_task(db, actor, body)   # service: flushes, never commits
+    await db.commit()                                    # the only commit
+    return await task_detail(db, task.task_id, settings.stale_after)
 ```
 
 Slow work (HTTP/LLM) happens **before** the transaction opens; then one short transaction records the
@@ -28,20 +30,30 @@ result. Never hold a transaction (or a row lock) across an `await` on the networ
 ## 2. Atomic claim instead of read-then-write
 
 ```python
-# claim one due job; other workers skip locked rows
-stmt = (
-    select(Job)
-    .where(Job.state == "queued", Job.run_at <= now)
-    .order_by(Job.run_at, Job.job_id)      # deterministic tiebreaker
-    .limit(1)
-    .with_for_update(skip_locked=True)
+# worker/jobs.py (shortened): claim one due job in a single statement; another worker running the
+# same statement skips the locked row instead of waiting for it
+_CLAIM = text(
+    """
+    UPDATE jobs
+       SET locked_until = now() + make_interval(secs => :lease), attempts = attempts + 1
+     WHERE id = (
+            SELECT id FROM jobs
+             WHERE finished_at IS NULL AND failed_at IS NULL
+               AND run_after <= now()
+               AND (locked_until IS NULL OR locked_until < now())
+             ORDER BY run_after
+             LIMIT 1
+               FOR UPDATE SKIP LOCKED
+           )
+    RETURNING id, kind, payload
+    """
 )
-job = (await db.execute(stmt)).scalar_one_or_none()
+row = (await db.execute(_CLAIM, {"lease": lease_seconds})).one_or_none()
 ```
 
-Or one statement: `UPDATE ... SET state='running', locked_by=:w WHERE job_id = (SELECT ... FOR UPDATE
-SKIP LOCKED LIMIT 1) RETURNING *`. Lease/uniqueness invariants belong in the database (partial unique
-index) *and* are handled in code by catching `IntegrityError` → `Conflict`.
+The ORM spelling of the same lock is `select(...).with_for_update(skip_locked=True)`. Lease and
+uniqueness invariants belong in the database (partial unique index) *and* are handled in code by
+catching `IntegrityError` → `Conflict`.
 
 ## 3. Idempotent write (replays are no-ops)
 
@@ -107,13 +119,17 @@ Retry only idempotent operations and only on transient errors (connection reset,
 ## 8. Avoiding lazy-load and N+1
 
 ```python
-stmt = select(Task).options(selectinload(Task.assignments)).where(Task.project_id == pid).limit(100)
+# board/service.py: the live assignment of every listed task in one query, not one per task
+select(Assignment).where(Assignment.task_id.in_(ids), Assignment.released_at.is_(None))
 ```
-One query per collection, not per row. For counts per parent use a grouped subquery/`func.count` join.
+One query per collection, not per row. Most models here have no `relationship()`: related rows are
+fetched with an explicit `select`. The one that exists (`Conversation.messages`) is `lazy="raise"`,
+so reading it without `selectinload` fails loudly instead of hiding a query. For counts per parent
+use a grouped subquery/`func.count` join.
 
 ## 9. Testing async code here
 
-Tests are sync; drive coroutines through the helpers (`in_db(settings, fn)`, `asyncio.run(go())`) or
+Tests are sync; drive coroutines through `run_db(settings, fn)` (`tests/board_helpers.py`) or
 `TestClient`. Race tests: `await asyncio.gather(*(op() for _ in range(N)))`, each with its own session,
 then assert the invariant in a fresh session.
 

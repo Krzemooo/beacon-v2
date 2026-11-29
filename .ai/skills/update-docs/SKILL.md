@@ -17,8 +17,10 @@ description: >
 | New package/module or moved code | `.ai/context/architecture.md` table, doc "Code:" lines |
 | New worker job | doc of the feature + `README.md` worker paragraph if operator-visible |
 | New panel page | README feature list; screenshots only if the repo already has them |
+| New panel module, script or convention | `.ai/context/architecture.md` (frontend layout), `.ai/rules/frontend.md` |
 | Roadmap package finished | `docs/roadmap.md` state column |
 | New rule learned from a bug/audit | `.ai/rules/*` or `.ai/rules/audit-lessons.md` |
+| Added, renamed or removed file under `.ai/` | `.ai/README.md`, `.ai/index.md`; for an agent also `.ai/agents/README.md` |
 
 ## Rules
 

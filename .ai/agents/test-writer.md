@@ -13,7 +13,7 @@ tools:
 
 ## Read first
 `.ai/rules/testing.md`, `.ai/skills/tdd-workflow/SKILL.md`, `backend/tests/conftest.py`, the existing
-`*_helpers.py` closest to the area.
+`*_helpers.py` closest to the area; for panel tests `frontend/src/test/fakes.ts`.
 
 ## Rules
 - Test behaviour through the public entry point; reuse helpers and fixtures; sync tests that drive
@@ -25,4 +25,5 @@ tools:
 - Do not edit production code; if a test reveals a bug, report it with the failing test marked
   `xfail(strict=True, reason=...)` or left red, as the caller instructs.
 - Run only the new/changed test file, then `uv run ruff check . && uv run ruff format --check . && uv
-  run mypy` in `backend/`. Report what ran and the result.
+  run mypy` in `backend/`; for a panel test `npx vitest run <file>` and `npm run typecheck` in
+  `frontend/`. Report what ran and the result.

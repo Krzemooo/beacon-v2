@@ -14,7 +14,12 @@ into it; never duplicate content and never edit through the legacy path.
 | `.claude/settings.local.json`, `.claude/worktrees/` | local, git-ignored |
 
 Hook scripts live in `.ai/hooks/` and are referenced from the settings file through
-`$CLAUDE_PROJECT_DIR/.ai/hooks/<name>.sh`.
+`"$CLAUDE_PROJECT_DIR"/.ai/hooks/<name>.sh` (quoted, so a checkout path with spaces still works).
+
+Only Claude Code is wired up. Rules, skills and context are plain Markdown that any assistant can
+be pointed at; the front matter of `agents/` and `commands/`, the hook wiring and
+`settings/claude.settings.json` are Claude Code formats. A second tool gets its own row above and a
+symlink or a one-line pointer file, never a copy.
 
 Recreate the links:
 

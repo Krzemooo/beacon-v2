@@ -11,14 +11,15 @@ the knowledge base, or a roadmap change by the owner) — never silently worked 
 | Design before code | Non-trivial change (new module, schema change, new endpoint family, new dependency): state the approach and get a yes before writing code | skill `brainstorming` |
 | Test before code | Behaviour change or bug fix starts with a failing test (RED → GREEN → REFACTOR) | skill `tdd-workflow`, `rules/testing.md` |
 | Evidence before "done" | No completion claim without the check's fresh output from this session | skill `verify-before-complete` |
-| All checks green before commit | `ruff check`, `ruff format --check`, `mypy`, `pytest` (backend); `typecheck`, `test`, `build` (frontend) | `CLAUDE.md`, command `/check` |
+| All checks green before commit | `ruff check`, `ruff format --check`, `mypy`, `pytest` (backend); `typecheck`, `test`, `build` (frontend); the reporter lint when `reporter/` changed; `docker/smoke-test.sh` when the image changed | `CLAUDE.md`, commands `/check`, `/check-frontend` |
 | Migration discipline | Every schema change is an Alembic migration with a working `downgrade()`; `models.py` and migrations change in the same commit | skill `add-migration`, `test_migrations.py` |
 | API contract sync | After changing an API model run `npm run api:schema && npm run api:types`; commit both generated files | skill `add-endpoint`, command `/api-sync` |
 | Characterise before refactor | Refactor starts with tests pinning current behaviour; structure and behaviour changes are separate commits | skill `python-clean-code` |
-| Review before merge | Non-trivial PR gets `python-reviewer`; anything touching auth, tokens, ingest, KB fetching, MCP or AI actions also gets `security-reviewer` | `agents/README.md` |
+| Review before merge | Non-trivial PR gets `python-reviewer` (Python) and `frontend-reviewer` (panel), each when its part of the tree changed; anything touching auth, tokens, ingest, KB fetching, MCP or AI actions also gets `security-reviewer` | `agents/README.md`, command `/review` |
 | Audit results stay out of the repo | The repository is public. Audit and review reports, lists of open findings and exploit details go to the knowledge base (KB), never to a file, a commit message or a PR description in the repo. The repo gets the *fix*, the *test* and, for patterns, a rule in `rules/audit-lessons.md` | skill `code-audit` |
-| Model fits the task | Delegated work gets a model and effort chosen for *that task's* difficulty (Haiku mechanical, Sonnet scoped, Opus design-bearing and review, Fable only after Opus at high effort fell short), not the agent type's default; risky reviews are never downgraded for cost | `rules/model-selection.md` |
+| Model fits the task | Delegated work gets a model and effort chosen for *that task's* difficulty (Haiku mechanical, Sonnet scoped, Opus design-bearing and review, Fable only after Opus at its highest effort fell short), not the agent type's default; risky reviews are never downgraded for cost | `rules/model-selection.md` |
 | Docs in the same commit | A user-visible or structural change updates `README.md` / `docs/*.md` / `.ai/context/` in the same commit | skill `update-docs` |
+| Commits say what and why | One logical change per commit. The subject is a plain English sentence in the imperative that says what changes for the reader (no `feat:`-style prefix; see `git log`); the body says why. The PR description adds "Python notes" for non-obvious language features | `CLAUDE.md`, skill `python-clean-code` |
 
 ## Architectural invariants
 
@@ -41,6 +42,7 @@ the knowledge base, or a roadmap change by the owner) — never silently worked 
 - Python style and typing → `rules/python-style.md`
 - Async, FastAPI, SQLAlchemy, Pydantic → `rules/python-async.md`
 - Security → `rules/security.md`
+- Panel (React, TypeScript) → `rules/frontend.md`
 - Testing and coverage → `rules/testing.md`
 - Which model runs which task → `rules/model-selection.md`
 - Module map and data flow → `context/architecture.md`

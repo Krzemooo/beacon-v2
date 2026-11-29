@@ -8,7 +8,7 @@ commands, hooks and settings. Tool-specific folders (`.claude/`) are symlinks in
 
 | Path | What | Loaded |
 |---|---|---|
-| `rules/` | Non-negotiables and conventions (constitution, Python style, async/FastAPI/SQLAlchemy, security, testing, audit lessons, model selection) | automatically; scoped rules via `paths:` front matter |
+| `rules/` | Non-negotiables and conventions (constitution, Python style, async/FastAPI/SQLAlchemy, the React/TypeScript panel, security, testing, audit lessons, model selection) | automatically; scoped rules via `paths:` front matter |
 | `skills/<name>/SKILL.md` | Step-by-step workflows (+ optional `references/`) | on demand, by `description` |
 | `agents/` | Subagent roles (reviewers are read-only) and `README.md` routing | when spawned |
 | `commands/` | Slash commands: `/check`, `/check-frontend`, `/api-sync`, `/review`, `/audit`, `/new-migration`, `/new-endpoint`, `/explain-python` | when invoked |
@@ -16,6 +16,7 @@ commands, hooks and settings. Tool-specific folders (`.claude/`) are symlinks in
 | `settings/claude.settings.json` | Permissions and hook wiring | automatically |
 | `context/architecture.md` | Module map, runtime shape, commands | read when orienting |
 | `mapping/` | How legacy tool paths map to `.ai/` | reference |
+| `audits/` | Local scratch for a report that could not reach the KB; git-ignored | never committed |
 
 ## Hooks
 
@@ -24,11 +25,13 @@ commands, hooks and settings. Tool-specific folders (`.claude/`) are symlinks in
 | `session-start.sh` | SessionStart | injects branch, gates and the check command |
 | `protect-files.sh` | PreToolUse Edit/Write | blocks `.env`, lock files, generated OpenAPI/TS schema |
 | `guard-bash.sh` | PreToolUse Bash | blocks `--no-verify`, force push, reading `.env`, `curl \| sh` |
-| `python-format.sh` | PostToolUse Edit/Write | `ruff format` the file, feed `ruff check` errors back |
-| `guard-public-repo.sh` | PostToolUse Edit/Write | flags private IPs, e-mails, token shapes, internal hostnames (public repo) |
-| `stop-lint.sh` | Stop | refuses to finish while changed Python files fail ruff (once, no loop) |
+| `python-format.sh` | PostToolUse Edit/Write | sorts imports and formats the file with ruff, feeds the remaining `ruff check` errors back |
+| `guard-public-repo.sh` | PostToolUse Edit/Write | flags private IPs, e-mails, token shapes, internal hostnames in the text just written (public repo) |
+| `stop-lint.sh` | Stop | refuses to finish while changed Python files fail ruff or changed panel files fail `tsc` (once, no loop) |
 
-Hooks need `jq` and `uv` on the PATH. Exit code 2 = block / report to the model.
+Hooks need `jq` and `uv` on the PATH (and `npm` for the panel type check, which is skipped without
+`frontend/node_modules`). Exit code 2 = block / report to the model. Try one by piping sample JSON
+into it: `echo '{"tool_input":{"command":"cat .env"}}' | .ai/hooks/guard-bash.sh; echo $?`.
 
 ## Maintenance
 
