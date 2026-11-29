@@ -159,6 +159,7 @@ class Tmux:
         if not self.executor.caps.get("interactive"):
             raise ActionFailed("unsupported", "interactive sessions are not available here")
         cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
+        guards.tools_permitted(params.allowed_tools, self.config.allowed_tools)
         claude = guards.claude_executable(self.config.claude_path)
         session_id = str(uuid.uuid4())
         name = session_name(session_id)

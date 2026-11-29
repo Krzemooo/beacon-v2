@@ -44,7 +44,11 @@ class Harness:
     def __init__(self, tmp_path: Path, claude: Path | None, **config: Any) -> None:
         self.root = tmp_path / "src"
         self.root.mkdir(exist_ok=True)
-        values: dict[str, Any] = {"allowed_roots": [str(self.root)], "max_concurrent": 2}
+        values: dict[str, Any] = {
+            "allowed_roots": [str(self.root)],
+            "max_concurrent": 2,
+            "allowed_tools": ["Read", "Edit", "Bash(npm test *)"],
+        }
         if claude is not None:
             values["claude_path"] = str(claude)
         values.update(config)
@@ -285,7 +289,11 @@ def test_stop_interrupts_then_terminates(
             started = ok(
                 await h.do("start_session", mode="headless", cwd=str(h.root), prompt="SLEEP 60")
             )
-            await asyncio.sleep(0.8)  # let it install its signal handlers
+            # Its handlers are installed before it writes "init".
+            run_file = h.executor.headless.run_file(started["session_id"])
+            async with asyncio.timeout(10):
+                while '"init"' not in run_file.read_text():  # noqa: ASYNC110
+                    await asyncio.sleep(0.02)
             stopped = ok(await h.do("stop_session", session_id=started["session_id"], grace_s=1))
             exits = await h.wait_exit()
             again = ok(await h.do("stop_session", session_id=started["session_id"], grace_s=1))
@@ -397,3 +405,67 @@ def test_a_non_executable_claude_is_refused(tmp_path: Path) -> None:
             return await h.do("start_session", mode="headless", cwd=str(h.root), prompt="x")
 
     assert "not executable" in run(scenario())["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("machine_list", "asked"),
+    [
+        ([], ["Read"]),
+        (["Read"], ["Bash"]),
+        (["Bash(npm test *)"], ["Bash(*)"]),
+        (["Read"], ["Read", "Bash(npm test *)"]),
+    ],
+    ids=["none-listed", "bare-bash", "wider-pattern", "one-of-two"],
+)
+def test_tool_rules_must_be_on_the_machines_own_list(
+    tmp_path: Path, fake_claude: Path, machine_list: list[str], asked: list[str]
+) -> None:
+    async def scenario() -> tuple[dict[str, Any], Harness]:
+        async with Harness(tmp_path, fake_claude, allowed_tools=machine_list) as h:
+            result = await h.do(
+                "start_session", mode="headless", cwd=str(h.root), prompt="x", allowed_tools=asked
+            )
+            return result, h
+
+    result, h = run(scenario())
+    assert error(result) == "invalid_params"
+    assert h.calls() == []  # claude was never started
+
+
+def test_a_start_without_tool_rules_needs_no_list(tmp_path: Path, fake_claude: Path) -> None:
+    async def scenario() -> dict[str, Any]:
+        async with Harness(tmp_path, fake_claude, allowed_tools=[]) as h:
+            result = await h.do("start_session", mode="headless", cwd=str(h.root), prompt="x")
+            await h.wait_exit()
+            return result
+
+    assert ok(run(scenario()))["mode"] == "headless"
+
+
+@pytest.mark.parametrize(
+    "cwd",
+    ["\\\\server\\share\\src", "\\\\?\\C:\\src", "//server/share/src", "/elsewhere/src"],
+    ids=["unc", "device", "unc-slashes", "outside"],
+)
+def test_a_refused_cwd_is_never_looked_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cwd: str
+) -> None:
+    from beacon_agent.actions import guards
+    from beacon_agent.actions.base import ActionFailed
+
+    root = tmp_path / "src"
+    root.mkdir()
+    looked_up: list[str] = []
+    real_resolve = Path.resolve
+
+    def recording_resolve(self: Path, strict: bool = False) -> Path:
+        looked_up.append(str(self))
+        return real_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", recording_resolve)
+
+    with pytest.raises(ActionFailed) as refused:
+        guards.allowed_cwd(cwd, (root,))
+
+    assert refused.value.code == "cwd_not_allowed"
+    assert set(looked_up) <= {str(root)}  # at most the configured root, never the path asked

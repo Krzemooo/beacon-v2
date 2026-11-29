@@ -131,6 +131,12 @@ async def dispatch(
         first = exc.errors()[0]
         where = ".".join(str(part) for part in first["loc"]) or kind.value
         raise Invalid(f"invalid {kind.value} params: {where}: {first['msg']}") from None
+    # Only a person may hand a session an unlimited tool (a bare Bash):
+    # whatever acts for one (the chat, a policy) is held to narrow rules.
+    if actor.kind != "human":
+        wide = [rule for rule in clean.get("allowed_tools", []) if proto.is_catch_all(rule)]
+        if wide:
+            raise Invalid(f"only a person may allow these tool rules: {', '.join(wide)}")
     caps = conn.capabilities or {}
     if kind is AgentActionKind.START_SESSION:
         mode = clean["mode"]

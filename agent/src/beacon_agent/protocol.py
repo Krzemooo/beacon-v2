@@ -80,6 +80,8 @@ MODEL_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}")
 # Control characters a prompt or typed text may not hold: all but tab,
 # newline and carriage return. An escape character could end a terminal's
 # bracketed paste early and turn the rest of the text into keystrokes.
+# A path holds no control character at all, line breaks included.
+PATH_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 SESSION_NAME = re.compile(r"[A-Za-z0-9._\- ]{1,100}")
 
@@ -286,6 +288,8 @@ def parse_params(kind: str, params: Any) -> Params:
         if mode not in MODES:
             raise ProtocolError(f"mode must be one of {sorted(MODES)}")
         cwd = _str(params["cwd"], "cwd", max_len=MAX_PATH)
+        if PATH_CONTROL_CHARS.search(cwd):
+            raise ProtocolError("cwd contains control characters")
         if not is_absolute(cwd):
             raise ProtocolError("cwd must be an absolute path")
         prompt = None if params.get("prompt") is None else _text(params["prompt"], "prompt")

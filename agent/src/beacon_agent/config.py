@@ -6,6 +6,7 @@ Example::
     beacon_url = "https://beacon.example"
     token_file = "/home/me/.beacon/token"      # the reporter's machine token
     allowed_roots = ["/home/me/src"]           # empty: every start is refused
+    allowed_tools = ["Read", "Edit", "Bash(npm test *)"]  # empty: any tool rule is refused
     max_concurrent = 2
     claude_path = "/home/me/.local/bin/claude"  # absolute: services get a tiny PATH
     tmux_path = "/usr/bin/tmux"                 # optional; no tmux, no interactive
@@ -70,6 +71,9 @@ class Config:
     ca_file: Path | None = None
     tls_allow_legacy_ca: bool = False
     allow_insecure_http: bool = False
+    # The tool rules a session may be started with (--allowedTools). A rule
+    # Beacon sends must be one of these, exactly; empty: none is accepted.
+    allowed_tools: tuple[str, ...] = ()
     # How long an interactive session gets to draw its first screen before
     # the prompt is pasted in.
     interactive_ready_s: float = 15.0
@@ -159,6 +163,11 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         root = _path(item, "allowed_roots entry")
         if root is not None:
             roots.append(root)
+    tools_raw = raw.get("allowed_tools", [])
+    if not isinstance(tools_raw, list) or not all(
+        isinstance(rule, str) and rule.strip() for rule in tools_raw
+    ):
+        raise ConfigError("allowed_tools must be a list of permission rules")
     max_concurrent = raw.get("max_concurrent", DEFAULT_MAX_CONCURRENT)
     if type(max_concurrent) is not int or not 0 <= max_concurrent <= 64:
         raise ConfigError("max_concurrent must be an integer 0-64")
@@ -186,6 +195,7 @@ def load(path: Path | None = None, *, env: dict[str, str] | None = None) -> Conf
         tls_allow_legacy_ca=legacy,
         interactive_ready_s=float(ready),
         allow_insecure_http=insecure,
+        allowed_tools=tuple(tools_raw),
         extra={k: v for k, v in raw.items() if k not in KNOWN_KEYS},
     )
 
@@ -203,6 +213,7 @@ KNOWN_KEYS = frozenset(
         "tls_allow_legacy_ca",
         "interactive_ready_s",
         "allow_insecure_http",
+        "allowed_tools",
     }
 )
 

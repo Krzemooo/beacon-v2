@@ -131,6 +131,7 @@ class Headless:
 
     async def start(self, params: StartSession) -> dict[str, Any]:
         cwd = guards.allowed_cwd(params.cwd, self.config.allowed_roots)
+        guards.tools_permitted(params.allowed_tools, self.config.allowed_tools)
         if not self.executor.caps.get("headless"):
             raise ActionFailed("unsupported", self.executor.claude_problem or "no headless claude")
         assert params.prompt is not None  # the protocol requires one for headless
@@ -158,8 +159,9 @@ class Headless:
             raise ActionFailed("invalid_params", "a headless session takes whole messages")
         if not self.executor.caps.get("resume"):
             raise ActionFailed("unsupported", "this claude cannot resume sessions")
-        # The cwd is checked again: the roots may have changed since.
+        # Checked again: the config may have changed since the start.
         guards.allowed_cwd(managed.cwd, self.config.allowed_roots)
+        guards.tools_permitted(managed.allowed_tools, self.config.allowed_tools)
         # The same lock as a start: two inputs arriving together must not
         # both resume the session.
         async with self.executor.launching:

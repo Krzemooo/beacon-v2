@@ -38,6 +38,10 @@ def describe(config: Config) -> list[str]:
     else:
         lines.append("Allowed roots:   none, so every start_session is refused")
     lines.append(f"Max concurrent:  {config.max_concurrent}")
+    if config.allowed_tools:
+        lines.append(f"Allowed tools:   {', '.join(config.allowed_tools)}")
+    else:
+        lines.append("Allowed tools:   none, so every start that asks for a tool rule is refused")
     lines.append(f"claude:          {config.claude_path or 'not configured'}")
     lines.append(
         f"tmux:            {config.tmux_path or 'not configured (no interactive sessions)'}"
@@ -102,8 +106,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         outcome = asyncio.run(_run(config, token))
     except KeyboardInterrupt:
         return 0
-    # Superseded: another agent serves this machine. Exit 0, so a service
-    # manager set to restart on failure leaves it at that.
+    # Only an explicit stop (SIGINT, SIGTERM) gets here: a takeover by
+    # another agent is waited out and retried inside run_forever.
     logging.info("beacon-agent stopped (%s)", outcome.value)
     return 0
 

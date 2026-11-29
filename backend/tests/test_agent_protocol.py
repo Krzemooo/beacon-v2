@@ -140,3 +140,30 @@ def test_a_close_reason_fits_a_close_frame() -> None:
     reason = proto.close_reason("ł" * 200)
     assert len(reason.encode()) <= proto.MAX_CLOSE_REASON_BYTES
     assert reason == "ł" * (proto.MAX_CLOSE_REASON_BYTES // 2)
+
+
+@pytest.mark.parametrize(
+    ("rule", "catch_all"),
+    [
+        ("Bash", True),
+        ("Bash(*)", True),
+        ("Bash( * )", True),
+        ("Edit(:*)", True),
+        ("*", True),
+        ("mcp__*", True),
+        ("PowerShell", True),
+        ("Read", False),
+        ("Bash(npm test *)", False),
+        ("Edit(src/**)", False),
+    ],
+)
+def test_catch_all_tool_rules_are_recognised(rule: str, catch_all: bool) -> None:
+    assert proto.is_catch_all(rule) is catch_all
+
+
+@pytest.mark.parametrize("cwd", ["/w/a\nb", "/w/\tx", "/w/\x1bx"], ids=["newline", "tab", "escape"])
+def test_a_cwd_holds_no_control_characters(cwd: str) -> None:
+    with pytest.raises(ValidationError, match="control characters"):
+        proto.validate_params(
+            AgentActionKind.START_SESSION, {"mode": "headless", "cwd": cwd, "prompt": "x"}
+        )

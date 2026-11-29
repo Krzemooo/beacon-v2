@@ -80,6 +80,10 @@ MODEL = r"^[A-Za-z0-9][A-Za-z0-9._\-\[\]]{0,99}$"
 # newline and carriage return. NUL cannot be stored, and an escape character
 # could end a terminal's bracketed paste early and turn the rest of the text
 # into keystrokes. The agent refuses the same set.
+# A path holds no control character at all, line breaks included.
+PATH_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+# Tools whose bare name in a rule allows every use without a prompt.
+SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
@@ -95,6 +99,8 @@ def _uuid(value: str) -> str:
 
 
 def _absolute(value: str) -> str:
+    if PATH_CONTROL_CHARS.search(value):
+        raise ValueError("must not contain control characters")
     # Absolute on either OS: Beacon does not care which platform the
     # machine runs; the agent resolves the path for real.
     if not (PurePosixPath(value).is_absolute() or PureWindowsPath(value).is_absolute()):
@@ -108,6 +114,18 @@ def _no_control_chars(value: str) -> str:
     if CONTROL_CHARS.search(value):
         raise ValueError("must not contain control characters")
     return value
+
+
+def is_catch_all(rule: str) -> bool:
+    """Does this permission rule allow a tool without any limit: a bare
+    shell tool (``Bash``), a specifier that is only wildcards (``Bash(*)``,
+    ``Edit(:*)``) or a wildcard in the tool name?"""
+    name, _, rest = rule.partition("(")
+    if "*" in name:
+        return True
+    if not rest:
+        return name in SHELL_TOOLS
+    return rest.removesuffix(")").strip(" *:") == ""
 
 
 def _tool_rule(value: str) -> str:

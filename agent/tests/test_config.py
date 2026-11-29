@@ -67,6 +67,8 @@ def test_http_url_maps_to_ws(tmp_path: Path) -> None:
         {"claude_path": "claude"},
         {"tmux_socket": "a b"},
         {"allow_insecure_http": "yes"},
+        {"allowed_tools": "Read"},
+        {"allowed_tools": [""]},
     ],
 )
 def test_invalid_settings(tmp_path: Path, values: dict[str, object]) -> None:
@@ -125,3 +127,14 @@ def test_plain_http_elsewhere_needs_the_operators_choice(
     assert config.load(path, env={}).allow_insecure_http
     assert main(["--config", str(path), "check"]) == 0
     assert "not encrypted" in capsys.readouterr().out
+
+
+def test_check_lists_the_tools_a_session_may_be_given(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "token").write_text("bm_abc\n")
+    assert main(["--config", str(write(tmp_path)), "check"]) == 0
+    assert "every start that asks for a tool rule is refused" in capsys.readouterr().out
+    path = write(tmp_path, allowed_tools=["Read", "Bash(npm test *)"])
+    assert main(["--config", str(path), "check"]) == 0
+    assert "Allowed tools:   Read, Bash(npm test *)" in capsys.readouterr().out

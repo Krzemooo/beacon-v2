@@ -18,7 +18,7 @@ from beacon.agents import cli, dispatch
 from beacon.agents import registry as registry_module
 from beacon.agents.dispatch import DispatchRefused
 from beacon.agents.registry import Connection, Registry
-from beacon.auth.principals import OWNER
+from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.agents import AgentActionKind
@@ -497,3 +497,31 @@ def test_re_enrolling_a_name_drops_what_was_queued_for_the_old_machine(
 
     rows = fetch(settings, "SELECT state FROM agent_actions WHERE action_id = :id", id=action_id)
     assert [r.state for r in rows] == ["expired"]
+
+
+def test_only_a_person_may_allow_an_unlimited_tool(
+    server: LiveServer, agent_settings: Settings
+) -> None:
+    with server.client() as client:
+        machine_id, token = enroll(client)
+    params = {"mode": "headless", "cwd": "/w", "prompt": "x", "allowed_tools": ["Read", "Bash"]}
+    chat = Principal(kind="orchestrator", id="chat")
+
+    async def scenario() -> int:
+        ws = await open_agent(server, token)
+        async with db_sessions(agent_settings) as sessions:
+            async with sessions() as db:
+                with pytest.raises(Invalid, match="only a person"):
+                    await dispatch.dispatch(
+                        db, machine_id, AgentActionKind.START_SESSION, params,
+                        actor=chat, settings=agent_settings,
+                    )  # fmt: skip
+            await _dispatch(
+                sessions, agent_settings, machine_id, AgentActionKind.START_SESSION, params
+            )
+            async with sessions() as db:
+                count = len((await db.scalars(select(AgentAction))).all())
+        await ws.close()
+        return count
+
+    assert asyncio.run(scenario()) == 1  # the operator's own dispatch only

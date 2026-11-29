@@ -166,3 +166,9 @@ def test_a_result_too_large_to_send_becomes_an_error() -> None:
     assert protocol.sendable_result(big) == protocol.result_error(
         action_id, "internal", "the result is too large to send"
     )
+
+
+@pytest.mark.parametrize("cwd", ["/w/a\nb", "/w/\tx", "/w/\x1bx"], ids=["newline", "tab", "escape"])
+def test_a_cwd_holds_no_control_characters(cwd: str) -> None:
+    with pytest.raises(ProtocolError, match="control characters"):
+        protocol.parse_params("start_session", {"mode": "headless", "cwd": cwd, "prompt": "x"})
