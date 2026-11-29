@@ -44,8 +44,10 @@ on that machine (needs `curl` and `python3`). See [`reporter/README.md`](reporte
 Machines wired to Beacon v1 with the shared `BEACON_INGEST_SECRET` report here unchanged once their
 `BEACON_URL` points at this server.
 
-Behind a reverse proxy, set `BEACON_PUBLIC_URL` if the address the panel is opened at is not the
-one machines should use.
+Behind a reverse proxy, set `BEACON_PUBLIC_URL` to the address the panel is opened at. Machines use
+it in the install command, and the panel's POSTs are accepted only from that origin or from the
+request's own `Host`: a proxy that rewrites `Host` makes every panel POST (login included) fail with
+403 until it is set.
 
 Coding agents can call Beacon's MCP tools at `/mcp` (Streamable HTTP, JSON responses). It is on by
 default and every call needs an enrolled machine's token, optionally narrowed to one of that

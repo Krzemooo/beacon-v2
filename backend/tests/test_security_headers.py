@@ -15,7 +15,9 @@ def _spa(settings: Settings, static_dir: Path) -> TestClient:
 def _check(headers: "object") -> None:
     h = {k.lower(): v for k, v in headers.items()}  # type: ignore[attr-defined]
     assert h["x-content-type-options"] == "nosniff"
-    assert h["referrer-policy"] == "no-referrer"
+    # same-origin, not no-referrer: some browsers send "Origin: null" for same-origin
+    # POSTs under no-referrer, which the Origin check would then refuse.
+    assert h["referrer-policy"] == "same-origin"
     assert h["x-frame-options"] == "DENY"
     csp = h["content-security-policy"]
     assert "default-src 'self'" in csp
