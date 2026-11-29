@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -70,18 +71,69 @@ def test_oauth_discovery_paths_are_real_404s(settings: Settings, tmp_path: Path,
     assert "<title>" not in response.text
 
 
+def _get(app: object, path: str) -> tuple[int, bytes]:
+    """GET ``path`` straight through the ASGI app, byte for byte: an HTTP
+    client would normalise ``/../`` away before it was ever sent."""
+    sent: list[dict[str, object]] = []
+
+    messages = [{"type": "http.request", "body": b"", "more_body": False}]
+    never = asyncio.Event()
+
+    async def receive() -> dict[str, object]:
+        # The request once, then silence: a file response listens for a
+        # disconnect while it streams and cancels the listener when it is done.
+        if messages:
+            return messages.pop(0)
+        await never.wait()
+        raise AssertionError("unreachable")
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": [(b"host", b"testserver")],
+        "client": ("127.0.0.1", 1),
+        "server": ("testserver", 80),
+    }
+
+    async def run() -> None:
+        await app(scope, receive, send)  # type: ignore[operator]
+
+    asyncio.run(run())
+    status = int(next(m["status"] for m in sent if m["type"] == "http.response.start"))  # type: ignore[call-overload]
+    body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")  # type: ignore[misc]
+    return status, body
+
+
 def test_the_panel_never_serves_a_file_outside_its_directory(
     settings: Settings, tmp_path: Path
 ) -> None:
+    from beacon.spa import SpaStaticFiles
+
     static = tmp_path / "static"
     static.mkdir()
+    (static / "index.html").write_text("<title>Beacon</title>")
+    (static / "app.js").write_text("console.log('panel')")
     (tmp_path / "secret.txt").write_text("not for the panel")
-    with _client(settings, static) as client:
-        for path in ["/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "//secret.txt"]:
-            response = client.get(path)
-            assert "not for the panel" not in response.text, path
+    panel = SpaStaticFiles(static)
+
+    # Positive control: the same route does serve a file inside the directory.
+    assert _get(panel, "/app.js") == (200, b"console.log('panel')")
+    for path in ["/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "//secret.txt"]:
+        status, body = _get(panel, path)
+        assert b"not for the panel" not in body, path
+        # Either refused, or answered with the panel's own page: never the file.
+        assert (status, body) in ((200, b"<title>Beacon</title>"),) or status == 404, path
 
 
 def test_an_unknown_path_does_not_accept_writes(settings: Settings, tmp_path: Path) -> None:
     with _client(settings, tmp_path) as client:
-        assert client.post("/sessions/x", json={}).status_code in (404, 405)
+        assert client.post("/sessions/x", json={}).status_code == 405

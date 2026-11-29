@@ -31,7 +31,7 @@ PUBLIC_PREFIXES = ("/reporter/", "/api/reporter/")  # the reporter's own source 
 # before they get as far as the credential check.
 NEEDS_BODY = {"/events", "/api/events"}
 
-REFUSALS = {401, 403, 503}  # 503: login not configured at all
+REFUSALS = {401, 403}
 
 
 def _filled(path: str) -> str:
@@ -62,9 +62,18 @@ def _calls(app: object) -> list[tuple[str, str]]:
     return calls
 
 
-def test_the_route_table_is_not_empty(settings: Settings) -> None:
-    # Guards the guard: if the walk finds nothing, the test below proves nothing.
-    assert len(_calls(create_app(settings))) > 50
+def test_the_walk_finds_every_route_openapi_documents(settings: Settings) -> None:
+    # Guards the guard with an independent oracle: the schema lists every
+    # documented operation, so a walk that misses one (a FastAPI upgrade
+    # changing how routers are stored) fails here instead of proving nothing.
+    app = create_app(settings)
+    walked = set(_calls(app))
+    documented = {
+        (method.upper(), _filled(path))
+        for path, operations in app.openapi()["paths"].items()
+        for method in operations
+    }
+    assert documented <= walked, sorted(documented - walked)
 
 
 def test_every_non_public_route_refuses_anonymous_callers(settings: Settings) -> None:
@@ -100,3 +109,51 @@ def test_every_backend_route_outside_api_is_kept_from_the_panel_fallback(
         }
     )
     assert not unlisted, f"add to spa.API_PATHS / API_PREFIXES: {unlisted}"
+
+
+# Routes where a machine token (with a session header) is a legitimate caller.
+MACHINE_PREFIXES = ("/events", "/api/events", "/machine", "/api/machine", "/mcp")
+
+
+def _machine_may_call(path: str) -> bool:
+    return path.startswith(MACHINE_PREFIXES) or "/ledger" in path
+
+
+def test_a_machine_token_reaches_only_the_routes_meant_for_machines(settings: Settings) -> None:
+    """A credential of the wrong kind is the realistic escalation: an agent
+    holds its machine's token, so every human-only route must refuse it."""
+    from tests.conftest import enroll_machine
+    from tests.ledger_helpers import login
+
+    app = create_app(settings)
+    reached = []
+    with TestClient(app) as client:
+        login(client)
+        token = enroll_machine(client)
+        client.cookies.clear()  # the machine token is the only credential
+        headers = {"Authorization": f"Bearer {token}", "X-Beacon-Session": "s-1"}
+        for method, path in _calls(app):
+            if _is_public(path) or _machine_may_call(path):
+                continue
+            body = make_event() if path in NEEDS_BODY else None
+            response = client.request(method, path, json=body, headers=headers)
+            if response.status_code not in REFUSALS:
+                reached.append(f"{method} {path} -> {response.status_code}")
+    assert not reached, "human-only routes that answered a machine token:\n" + "\n".join(reached)
+
+
+def test_the_shared_ingest_secret_reaches_only_ingest(settings: Settings) -> None:
+    from tests.conftest import auth_for
+
+    app = create_app(settings)
+    event = make_event()
+    reached = []
+    with TestClient(app) as client:
+        headers = {**auth_for(event), "X-Beacon-Session": event["session_id"]}
+        for method, path in _calls(app):
+            if _is_public(path) or path in NEEDS_BODY:
+                continue
+            response = client.request(method, path, headers=headers)
+            if response.status_code not in REFUSALS:
+                reached.append(f"{method} {path} -> {response.status_code}")
+    assert not reached, "routes that answered the v1 secret:\n" + "\n".join(reached)
