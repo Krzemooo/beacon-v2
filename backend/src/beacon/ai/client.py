@@ -21,7 +21,6 @@ Two failure kinds, as in v1:
   model name the proxy does not know, a malformed answer).
 """
 
-import asyncio
 import logging
 import math
 import time
@@ -195,9 +194,7 @@ class AiClient:
             async with stream:
                 async for chunk in stream:
                     yield chunk
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
+        except Exception as exc:  # CancelledError is not an Exception: it passes through
             raise failure(exc) from exc
 
     async def complete_json(

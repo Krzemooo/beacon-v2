@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
-from beacon import plugins
+from beacon import logs, plugins
 from beacon.ai.client import AiClient
 from beacon.ai.runner import ChatRunner
 from beacon.api import (
@@ -67,7 +67,7 @@ async def _reconcile_ledger(app: FastAPI) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    logging.basicConfig(level=settings.log_level)
+    logs.configure(settings)
     # Import every module that registers a hook contributor, job or MCP tool
     # before the first request.
     plugins.load()

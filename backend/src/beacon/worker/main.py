@@ -31,9 +31,10 @@ from typing import Any
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from beacon import plugins
+from beacon import logs, plugins
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.worker import jobs, presence
@@ -81,7 +82,7 @@ async def check_schema(db: AsyncSession, settings: Settings) -> None:
     head = script.get_current_head()
     try:
         current = await db.scalar(text("SELECT version_num FROM alembic_version"))
-    except Exception:  # no alembic_version table at all
+    except ProgrammingError:  # no alembic_version table at all
         current = None
     if current != head:
         raise SchemaNotAtHead(f"schema not at head (database {current}, code {head})")
@@ -345,7 +346,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     settings = get_settings()
-    logging.basicConfig(level=settings.log_level, format="%(levelname)s %(name)s: %(message)s")
+    logs.configure(settings)
     plugins.load()
     if args.command == "enqueue":
         sys.exit(asyncio.run(_enqueue(settings, args.kind, args.payload, args.timeout)))

@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # development, where Vite serves the panel itself and proxies /api here.
     static_dir: Path | None = None
 
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
     # --- ingest -------------------------------------------------------------
     # Shared secret reporters use to mint per-session HMAC tokens (same scheme
@@ -213,6 +213,12 @@ class Settings(BaseSettings):
         if value is None or not value.get_secret_value().strip():
             return None
         return value
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def log_level_any_case(cls, value: object) -> object:
+        # "debug" is what people type; the logging module wants upper case.
+        return value.strip().upper() if isinstance(value, str) else value
 
     @field_validator("kb_url", "kb_write_url", "kb_search_url", "kb_browse_url")
     @classmethod

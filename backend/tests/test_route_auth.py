@@ -79,3 +79,24 @@ def test_every_non_public_route_refuses_anonymous_callers(settings: Settings) ->
             if response.status_code not in REFUSALS:
                 open_routes.append(f"{method} {path} -> {response.status_code}")
     assert not open_routes, "routes that answered an anonymous caller:\n" + "\n".join(open_routes)
+
+
+def test_every_backend_route_outside_api_is_kept_from_the_panel_fallback(
+    settings: Settings,
+) -> None:
+    # The panel answers any unknown path with index.html. spa.API_PATHS and
+    # API_PREFIXES list the backend's own routes outside /api by hand, so a new
+    # root-level route that is not listed would be shadowed on a miss (a 200
+    # page of HTML where an API client expects a 404).
+    from beacon.spa import API_PATHS, API_PREFIXES
+
+    unlisted = sorted(
+        {
+            path
+            for _, path in _calls(create_app(settings))
+            if not path.startswith("/api/")
+            and path.lstrip("/") not in API_PATHS
+            and not path.lstrip("/").startswith(API_PREFIXES)
+        }
+    )
+    assert not unlisted, f"add to spa.API_PATHS / API_PREFIXES: {unlisted}"

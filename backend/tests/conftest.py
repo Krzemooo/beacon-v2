@@ -25,7 +25,7 @@ from testcontainers.community.postgres import PostgresContainer
 from beacon.ai import client as ai_client
 from beacon.auth.passwords import hash_password
 from beacon.config import Settings
-from beacon.db import create_engine
+from beacon.db import Base, create_engine
 from beacon.ingest.hmac_tokens import mint_token
 from beacon.main import create_app
 from tests.fakes.openai_server import FakeOpenAI
@@ -83,16 +83,10 @@ async def _truncate(url: str) -> None:
             # them but leave them behind, and hundreds of leftover partitions
             # slow every later query's planning. Drop them.
             await drop_project_partitions(conn)
-            await conn.execute(
-                text(
-                    "TRUNCATE sessions, events, enrollments, machines, projects, project_repos, "
-                    "hook_outputs, audit, jobs, worker_heartbeat, tasks, assignments, directives, "
-                    "tool_grants, ledger_counters, ledger, ephemeral, ledger_current, "
-                    "ledger_cursors, ledger_retracted, ledger_quarantine, kb_pages, kb_writes, "
-                    "kb_adr_requests, kb_sync_state, conversations, messages, proposals, "
-                    "action_policies, embeddings, embed_cursors"
-                )
-            )
+            # Every table the models define, so a new table cannot leak state
+            # from one test into the next just because nobody listed it here.
+            tables = ", ".join(table.name for table in Base.metadata.sorted_tables)
+            await conn.execute(text(f"TRUNCATE {tables}"))
     finally:
         await engine.dispose()
 
