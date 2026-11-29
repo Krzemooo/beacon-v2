@@ -35,10 +35,10 @@ from enum import StrEnum
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import audit
+from beacon import audit, secret_scan
 from beacon.auth.principals import Principal
 from beacon.errors import Conflict, Forbidden, Invalid, NotFound, Unprocessable
-from beacon.ledger import append, events, queries, secrets
+from beacon.ledger import append, events, queries
 from beacon.ledger.append import Appended
 from beacon.ledger.schema import DECIDABLE, MAX_SUMMARY
 from beacon.models import LedgerQuarantine, Project
@@ -172,7 +172,7 @@ async def retract(
         raise Conflict(f"#{target.seq} is already retracted")
     reason = _one_line(reason)[:MAX_REASON]
     # The reason becomes part of an entry, so it passes the same scanner.
-    rule = secrets.scan([reason])
+    rule = secret_scan.scan([reason], secret_scan.ENTRY_RULES)
     if rule is not None:
         raise Unprocessable(f"the reason looks like it contains a secret (rule {rule.name!r})")
     summary = f"Retracted #{target.seq}" + (f": {reason}" if reason else "")

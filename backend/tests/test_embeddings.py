@@ -2,7 +2,7 @@
 embedder."""
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -17,6 +17,8 @@ from tests.ai_helpers import add_event, execute
 from tests.board_helpers import add_session, create, fetch, run_db
 from tests.fakes.openai_server import FakeOpenAI
 from tests.ledger_helpers import add, agent, make_project
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
 
 # --- chunking ---------------------------------------------------------------------------
 
@@ -140,6 +142,63 @@ def test_text_that_looks_like_a_secret_is_never_queued_for_embedding(
     stored = " ".join(r.content for r in rows(ai_settings))
     assert "hunter2" not in stored and "ghp_" not in stored
     assert "Make the build green." in stored  # clean sources are unaffected
+
+
+# A synthetic ~1.7 kB private key: longer than one chunk window, so the header
+# and the footer land in different chunks.
+PEM = (
+    "-----BEGIN RSA PRIVATE KEY-----\n"
+    + "\n".join("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo" * 2 for _ in range(24))
+    + "\n-----END RSA PRIVATE KEY-----"
+)
+
+
+def test_a_private_key_split_across_chunks_is_never_queued(ai_settings: Settings) -> None:
+    assert len(PEM) > 1_600
+    project_id = make_project(ai_settings, "demo")
+    add_session(ai_settings, "s1", project_id=project_id)
+    key_turns = [
+        {"role": "user", "text": "here is the deploy key:\n" + PEM},
+        {"role": "assistant", "text": "thanks, using it now"},
+    ]
+    add_event(ai_settings, "s1", "key", transcript=key_turns)
+
+    scan(ai_settings)
+
+    # Every chunk of the source goes, including the ones without the header.
+    assert rows(ai_settings) == []
+
+
+def test_a_key_value_pair_split_across_chunks_drops_the_whole_source(
+    ai_settings: Settings,
+) -> None:
+    source = enqueue.Source(
+        kind="task_result",
+        source_id="t1",
+        chunks=["export DB_PASSWORD=", "hunter2hunter2 && make deploy"],
+        source_at=NOW,
+    )
+
+    async def go(db: AsyncSession) -> int:
+        return await enqueue.add(db, source, NOW)
+
+    assert run_db(ai_settings, go) == 0
+    assert rows(ai_settings) == []
+
+
+def test_a_body_only_key_fragment_is_never_queued(ai_settings: Settings) -> None:
+    source = enqueue.Source(
+        kind="task_result",
+        source_id="t1",
+        chunks=["QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo\n-----END OPENSSH PRIVATE KEY-----"],
+        source_at=NOW,
+    )
+
+    async def go(db: AsyncSession) -> int:
+        return await enqueue.add(db, source, NOW)
+
+    assert run_db(ai_settings, go) == 0
+    assert rows(ai_settings) == []
 
 
 def test_a_changed_task_replaces_its_chunks(ai_settings: Settings) -> None:

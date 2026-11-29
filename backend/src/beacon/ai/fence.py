@@ -29,7 +29,7 @@ import secrets
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from beacon.kb import secrets as secret_scan
+from beacon import secret_scan
 
 MAX_EVENTS = 12
 MAX_MESSAGE_CHARS = 200
@@ -51,24 +51,21 @@ _DOUBLE_ANGLE = re.compile(r"<(?=<)")
 _BREAK = "<\u200b"
 
 
-# What replaces a text that looks like a credential.
-WITHHELD = "[withheld: possible secret]"
-
-
 def clip(text: str | None, limit: int) -> str | None:
     """``text`` cut to ``limit`` characters, for a prompt or a tool result.
 
     Everything that passes through here is on its way to a model endpoint,
     which may be a hosted one, so text that looks like a credential (a
-    command with ``DB_PASSWORD=...``, a pasted ``Authorization`` header) is
-    replaced by ``WITHHELD``. The scan sees the whole text, not the clipped
-    part: a secret must not slip out because it started after the cut.
+    command with ``DB_PASSWORD=...``, a pasted ``Authorization`` header) has
+    the matching span replaced by ``secret_scan.WITHHELD`` (a private key
+    replaces the whole text). Only the span, not the text: otherwise one
+    injected ``token=...`` would hide a whole transcript turn from the model.
+    Redaction runs on the whole text before the cut: a secret must not slip
+    out because it started after the limit.
     """
     if text is None:
         return None
-    if secret_scan.scan([text]) is not None:
-        return WITHHELD
-    text = text.strip()
+    text = secret_scan.redact(text).strip()
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 

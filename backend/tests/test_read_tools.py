@@ -95,6 +95,9 @@ def test_transcript_tail_withholds_secrets(settings: Settings) -> None:
     output = run_tool(settings, "get_transcript_tail", '{"session_id": "s1"}')
     assert "hunter2" not in output.content
     assert "the build is green" in output.content
+    # Only the secret's span is replaced: the rest of that turn is still read.
+    assert "export DB_" in output.content
+    assert "[withheld: possible secret]" in output.content
 
 
 def test_transcript_tail_without_transcript(settings: Settings) -> None:

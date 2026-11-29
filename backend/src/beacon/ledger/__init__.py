@@ -4,7 +4,6 @@ Agents of any vendor append entries and read back a budgeted, fenced digest;
 only a human accepts decisions. Modules:
 
 * ``schema.py``: what a client may send (closed vocabularies, size caps).
-* ``secrets.py``: the secret scanner every entry passes before storage.
 * ``append.py``: the append transaction (counter lock, idempotency, routing,
   the compacted view, retractions, NOTIFY), and the system append path.
 * ``queries.py``: tail, get, current, search, the review queue.

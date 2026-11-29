@@ -42,8 +42,8 @@ from typing import Literal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import audit
-from beacon.kb import events, paths, secrets, writes
+from beacon import audit, secret_scan
+from beacon.kb import events, paths, writes
 from beacon.kb.base import KbConflict, KbError, KnowledgeBase, Page
 from beacon.models import KbWrite
 
@@ -95,7 +95,7 @@ async def write_owned_page(
         await db.flush()
     row.withheld_count = withheld
 
-    rule = secrets.scan([text])
+    rule = secret_scan.scan([text])
     if rule is not None:
         reason = f"the page matched the secret rule {rule.name!r}"
         row.last_error = reason
