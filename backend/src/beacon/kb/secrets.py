@@ -10,8 +10,8 @@ hold entries from before a rule existed, so every export is scanned again:
   counted (the panel shows "N entries withheld (possible secret)");
 * **the whole page last**, as a backstop: a hit refuses the write.
 
-The rules are the ledger's plus a few that only matter for text leaving
-Beacon (a bare ``Bearer`` header, a ``token=`` assignment).
+The rules are the ledger's plus one that only matters for text leaving
+Beacon (a ``token=`` assignment: too common in prose to refuse on entry).
 """
 
 import re
@@ -21,12 +21,12 @@ from beacon.ledger.secrets import RULES as LEDGER_RULES
 from beacon.ledger.secrets import Rule
 
 EXTRA_RULES: tuple[Rule, ...] = (
-    Rule("bearer-header", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
-    # token: ..., "token" = ... with a value of 8+ characters that is not a
-    # placeholder (<...>, ${...}).
+    # token: ..., "token" = ..., GITHUB_TOKEN=... with a value of 8+ characters
+    # that is not a placeholder (<...>, ${...}). No \b: see the ledger's
+    # credential-assignment rule ("_" is a word character).
     Rule(
         "token-assignment",
-        re.compile(r"(?i)\btoken[\"']?\s*[:=]\s*[\"']?(?![<$*{])[^\s\"',;]{8,}"),
+        re.compile(r"(?i)(?<![a-z])token[\"']?\s*[:=]\s*[\"']?(?![<$*{])[^\s\"',;]{8,}"),
     ),
 )
 RULES: tuple[Rule, ...] = LEDGER_RULES + EXTRA_RULES

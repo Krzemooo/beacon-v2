@@ -25,6 +25,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings, get_settings
+from beacon.kb import secrets
 from beacon.ledger.queries import visibilities
 from beacon.models import EmbedCursor, Embedding
 from beacon.retrieval import chunk
@@ -53,8 +54,13 @@ class Source:
 
 
 async def add(db: AsyncSession, source: Source, now: datetime) -> int:
-    """Store a source's chunks (the caller commits); returns how many were new."""
-    shas = [chunk.sha256(c) for c in source.chunks]
+    """Store a source's chunks (the caller commits); returns how many were new.
+
+    A chunk that looks like it holds a credential is dropped here, before it
+    is stored or sent to the embedding endpoint (which may be a hosted one).
+    """
+    chunks = [c for c in source.chunks if secrets.scan([c]) is None]
+    shas = [chunk.sha256(c) for c in chunks]
     if source.replace:
         await db.execute(
             delete(Embedding).where(
@@ -64,7 +70,7 @@ async def add(db: AsyncSession, source: Source, now: datetime) -> int:
             )
         )
     added = 0
-    for number, (content, sha) in enumerate(zip(source.chunks, shas, strict=True)):
+    for number, (content, sha) in enumerate(zip(chunks, shas, strict=True)):
         statement = (
             insert(Embedding)
             .values(

@@ -81,6 +81,22 @@ def test_transcript_tail_dedupes_and_caps(settings: Settings) -> None:
     assert all(len(t["text"]) <= 600 for t in got)
 
 
+def test_transcript_tail_withholds_secrets(settings: Settings) -> None:
+    add_session(settings, "s1")
+    add_event(
+        settings,
+        "s1",
+        "a",
+        transcript=[
+            {"role": "user", "text": "export DB_PASSWORD=hunter2hunter2"},
+            {"role": "assistant", "text": "done, the build is green"},
+        ],
+    )
+    output = run_tool(settings, "get_transcript_tail", '{"session_id": "s1"}')
+    assert "hunter2" not in output.content
+    assert "the build is green" in output.content
+
+
 def test_transcript_tail_without_transcript(settings: Settings) -> None:
     add_session(settings)
     output = run_tool(settings, "get_transcript_tail", '{"session_id": "s1"}')

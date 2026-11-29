@@ -123,6 +123,25 @@ def test_enqueue_finds_each_source_once(ai_settings: Settings) -> None:
     assert scan(ai_settings) == 0
 
 
+def test_text_that_looks_like_a_secret_is_never_queued_for_embedding(
+    ai_settings: Settings,
+) -> None:
+    # The chunks go to the embedding endpoint (possibly hosted) and are stored
+    # for search_history, so a credential in a transcript must not reach either.
+    project_id = make_project(ai_settings, "demo")
+    add_session(ai_settings, "s1", project_id=project_id)
+    leaked = [{"role": "user", "text": "run export DB_PASSWORD=hunter2hunter2 then deploy"}]
+    add_event(ai_settings, "s1", "leak", transcript=leaked)
+    create(ai_settings, title="Rotate", brief="token ghp_" + "a" * 36, project_id=project_id)
+    create(ai_settings, title="Fix CI", brief="Make the build green.", project_id=project_id)
+
+    scan(ai_settings)
+
+    stored = " ".join(r.content for r in rows(ai_settings))
+    assert "hunter2" not in stored and "ghp_" not in stored
+    assert "Make the build green." in stored  # clean sources are unaffected
+
+
 def test_a_changed_task_replaces_its_chunks(ai_settings: Settings) -> None:
     task_id = create(ai_settings, title="Fix CI", brief="Make the build green.")
     scan(ai_settings)

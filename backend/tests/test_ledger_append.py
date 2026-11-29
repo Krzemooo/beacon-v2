@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -216,6 +217,18 @@ def test_the_schema_normalises() -> None:
         ("password=hunter22", "credential-assignment"),
         ('"api_key": "abcdef123"', "credential-assignment"),
         ("https://user:pa55word@example.com/repo", "url-credentials"),
+        ("xoxb-1234567890-abcdef", "slack-token"),
+        # Environment-variable style names: the keyword follows an underscore,
+        # which is not a word boundary, so these used to slip through.
+        ("DB_PASSWORD=hunter2hunter2", "credential-assignment"),
+        ("export STRIPE_SECRET=abcdef123456", "credential-assignment"),
+        ("AWS_SECRET_ACCESS_KEY=abcd1234efgh5678", "credential-assignment"),
+        ("MY_API_KEY: abcdef123456", "credential-assignment"),
+        ("GITHUB_ACCESS_TOKEN='abcdef123456'", "credential-assignment"),
+        ("SECRET_KEY=abcdef123456", "credential-assignment"),
+        ("dbPassword = hunter2hunter2", "credential-assignment"),
+        ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "authorization-basic"),
+        ("curl -H 'Authorization: Bearer abcdefghijklmnopqrstuvwxyz'", "bearer-header"),
     ],
 )
 def test_secret_rules(text: str, rule: str) -> None:
@@ -231,7 +244,52 @@ def test_secret_rules(text: str, rule: str) -> None:
         "BEACON_SECRET_KEY=${SECRET}",
         "https://github.com/example/shop/pull/412",
         "sk-short",
+        "password_min_length: 12",
+        "SECRET_KEY=${SECRET_KEY}",
+        "the password policy needs 12 characters",
+        "pwd: ok",
+        "Bearer auth is required",
+        "Authorization: Basic auth is not used here",
+        "max_tokens=100000",
     ],
 )
 def test_clean_text_passes(text: str) -> None:
     assert secrets.scan([text]) is None
+
+
+TOKEN = "ghp_" + "a" * 36
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"summary": f"see {TOKEN}"},
+        {"subject": f"keys/{TOKEN}"},
+        {"model": TOKEN},
+        {"body": [{"kind": "text", "text": f"the value is {TOKEN}"}]},
+        {"body": [{"kind": "data", "data": {"nested": {"value": TOKEN}}}]},
+        {"body": [{"kind": "file", "uri": f"https://example.com/{TOKEN}"}]},
+        {"body": [{"kind": "file", "uri": "https://example.com/a", "mediaType": TOKEN}]},
+        {"git": {"repo": f"https://example.com/{TOKEN}"}},
+        {"git": {"branch": f"fix/{TOKEN}"}},
+    ],
+    ids=[
+        "summary",
+        "subject",
+        "model",
+        "text part",
+        "data part",
+        "file uri",
+        "file mediaType",
+        "git repo",
+        "git branch",
+    ],
+)
+def test_every_free_text_field_is_scanned(settings: Settings, fields: dict[str, Any]) -> None:
+    pid = make_project(settings)
+    session = agent(settings, pid)
+    with pytest.raises(Unprocessable, match="github-token"):
+        add(settings, session, pid, **fields)
+    # Nothing was stored, and no seq was used up.
+    assert fetch(settings, "SELECT count(*) FROM ledger")[0][0] == 0
+    assert add(settings, session, pid).entry.seq == 1

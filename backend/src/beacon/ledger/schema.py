@@ -207,7 +207,7 @@ def entry_texts(entry: EntryIn) -> list[str]:
         elif isinstance(part, DataPart):
             texts.append(json.dumps(part.data))
         else:
-            texts.append(part.uri)
+            texts.extend([part.uri, part.mediaType or ""])
     if entry.git is not None:
         texts.extend([entry.git.repo or "", entry.git.branch or ""])
     return texts

@@ -47,6 +47,19 @@ def test_clip() -> None:
     assert fence.clip(None, 10) is None
 
 
+def test_clip_withholds_text_that_looks_like_a_secret() -> None:
+    # Everything clip() returns is on its way to a model endpoint.
+    out = fence.clip("run: export DB_PASSWORD=hunter2hunter2 && make", 200)
+    assert out == fence.WITHHELD
+    assert fence.clip("curl -H 'Authorization: Bearer " + "a" * 30 + "'", 400) == fence.WITHHELD
+    assert fence.clip("deploy finished, 3 tests failed", 200) == "deploy finished, 3 tests failed"
+
+
+def test_a_secret_past_the_clip_limit_is_still_caught() -> None:
+    text = "x" * 500 + " ghp_" + "a" * 36
+    assert fence.clip(text, 100) == fence.WITHHELD
+
+
 def test_session_facts_have_no_cwd_or_tmux_field() -> None:
     fields = set(fence.SessionFacts.__dataclass_fields__)
     assert "cwd" not in fields

@@ -32,14 +32,24 @@ RULES: tuple[Rule, ...] = (
     Rule("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
     # Beacon's own machine and enrollment tokens.
     Rule("beacon-token", re.compile(r"\b(bm|be)_[A-Za-z0-9_-]{20,}")),
-    # password=..., "api_key": "...", token: ... (a value of 6+ characters
-    # that is not obviously a placeholder like <...> or ${...}).
+    # password=..., "api_key": "...", DB_PASSWORD=..., AWS_SECRET_ACCESS_KEY=...
+    # (a value of 6+ characters that is not obviously a placeholder like <...>
+    # or ${...}). There is deliberately no \b before the keyword: "_" is a word
+    # character, so \b would miss every environment-variable name that has a
+    # prefix. Only the short "pwd" keeps a guard (no letter before it).
     Rule(
         "credential-assignment",
         re.compile(
-            r"(?i)\b(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)"
+            r"(?i)(?:(?<![a-z])pwd|passw(?:or)?d|secret[_-]?access[_-]?key|secret[_-]?key|secret"
+            r"|api[_-]?key|access[_-]?token|auth[_-]?token)"
             r"[\"']?\s*[:=]\s*[\"']?(?![<$*{])[^\s\"',;]{6,}"
         ),
+    ),
+    # Authorization: Bearer <token> / Basic <base64> (an agent pasting a curl).
+    Rule("bearer-header", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
+    Rule(
+        "authorization-basic",
+        re.compile(r"(?i)\bauthorization[\"']?\s*[:=]\s*[\"']?basic\s+[A-Za-z0-9+/=]{8,}"),
     ),
     Rule("url-credentials", re.compile(r"\b[a-z][a-z0-9+.-]*://[^/\s:@]+:[^/\s@]{3,}@")),
 )

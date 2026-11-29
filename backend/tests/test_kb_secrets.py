@@ -21,6 +21,10 @@ from beacon.kb import sanitize, secrets
         ("https://user:pa55word@example.com/repo", "url-credentials"),
         ("Authorization: Bearer abcdefghijklmnopqrstuvwxyz", "bearer-header"),
         ("token = abcdefgh12345678", "token-assignment"),
+        ("GITHUB_TOKEN=abcdefgh12345678", "token-assignment"),
+        ("export NPM_TOKEN: abcdefgh12345678", "token-assignment"),
+        ("DB_PASSWORD=hunter2hunter2", "credential-assignment"),
+        ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "authorization-basic"),
     ],
 )
 def test_every_rule_matches(text: str, rule: str) -> None:
@@ -38,6 +42,8 @@ def test_every_rule_matches(text: str, rule: str) -> None:
         "Bearer auth is required",
         "Use sk-learn for this",
         "set BEACON_KB_SEARCH_TOKEN in .env",
+        "max_tokens=100000000",
+        "GITHUB_TOKEN=${GITHUB_TOKEN}",
     ],
 )
 def test_non_matches(text: str) -> None:
