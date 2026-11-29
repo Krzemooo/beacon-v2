@@ -11,7 +11,7 @@ the knowledge base, or a roadmap change by the owner) — never silently worked 
 | Design before code | Non-trivial change (new module, schema change, new endpoint family, new dependency): state the approach and get a yes before writing code | skill `brainstorming` |
 | Test before code | Behaviour change or bug fix starts with a failing test (RED → GREEN → REFACTOR) | skill `tdd-workflow`, `rules/testing.md` |
 | Evidence before "done" | No completion claim without the check's fresh output from this session | skill `verify-before-complete` |
-| All checks green before commit | `ruff check`, `ruff format --check`, `mypy`, `pytest` (backend); `typecheck`, `test`, `build` (frontend); the reporter lint when `reporter/` changed; `docker/smoke-test.sh` when the image changed | `CLAUDE.md`, commands `/check`, `/check-frontend` |
+| All checks green before commit | `ruff check`, `ruff format --check`, `mypy`, `pytest` (backend); `lint`, `typecheck`, `test`, `build` (frontend); the reporter lint when `reporter/` changed; `docker/smoke-test.sh` when the image changed | `CLAUDE.md`, commands `/check`, `/check-frontend` |
 | Migration discipline | Every schema change is an Alembic migration with a working `downgrade()`; `models.py` and migrations change in the same commit | skill `add-migration`, `test_migrations.py` |
 | API contract sync | After changing an API model run `npm run api:schema && npm run api:types`; commit both generated files | skill `add-endpoint`, command `/api-sync` |
 | Characterise before refactor | Refactor starts with tests pinning current behaviour; structure and behaviour changes are separate commits | skill `python-clean-code` |

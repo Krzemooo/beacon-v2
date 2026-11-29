@@ -103,8 +103,9 @@ about what is still open (the reports live in the KB; the repository is public).
     exact assert.
 34. **Pure parsers/normalisers get property-based tests**; state machines get a stateful one (see
     `rules/testing.md` for the state of `hypothesis` in this repo).
-35. **CI gates to keep or add:** branch coverage floor (ratchet), `pytest-timeout`,
-    `filterwarnings = error`, `--strict-markers`, `uv audit`, secret scan.
+35. **CI gates:** in place: `pytest-timeout`, `--strict-markers`, `npm run lint`, and `uv audit` /
+    `npm audit` (report-only). To add: branch coverage floor (ratchet), `filterwarnings = error`,
+    secret scan.
 
 ## Visibility, scanners, locks and recovery
 

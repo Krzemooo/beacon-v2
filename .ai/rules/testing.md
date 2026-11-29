@@ -65,7 +65,8 @@ endpoint, KB), Vitest + Testing Library in `frontend/`, `docker/smoke-test.sh` f
 - CI does not measure coverage. Target: add `pytest-cov`
   (`--cov=beacon --cov-branch --cov-report=term-missing`), start the floor at the measured value and
   ratchet it up; aim for security/domain/ledger/board ≥ 90%, rest ≥ 80%. A drop in a PR needs a reason
-  in the description. Also target: `pytest-timeout`, `filterwarnings = error`, `--strict-markers`.
+  in the description. In place already: `pytest-timeout` (120 s per test) and `--strict-markers`. Still a
+  target: `filterwarnings = error`.
 - Coverage finds *untested lines*, not *untested behaviour*: review the uncovered branches of the
   files you touch and decide deliberately.
 - Mutation testing (`mutmut`/`cosmic-ray`) is the periodic audit tool for the pure core (`domain/`,

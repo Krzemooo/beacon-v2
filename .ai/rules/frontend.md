@@ -6,9 +6,10 @@ paths:
 # Panel Rules (React + TypeScript)
 
 Stack: React 19, React Router, TanStack Query 5, Vite, Vitest + Testing Library, TypeScript `strict`
-with `noUnusedLocals`/`noUnusedParameters`. There is no ESLint: `tsc` is the only static check, so
-the effect, state and accessibility rules below are checked in review (`frontend-reviewer`), not by
-a tool.
+with `noUnusedLocals`/`noUnusedParameters`. Two static checks run: `tsc` (`npm run typecheck`) and
+ESLint (`npm run lint`: `typescript-eslint`, `react-hooks` rules-of-hooks and exhaustive-deps,
+`jsx-a11y`). What no tool sees (server state, derived state, test ids, loading and error states) is
+checked in review (`frontend-reviewer`).
 
 ## API contract
 
@@ -40,8 +41,8 @@ a tool.
   views do not special-case it.
 - `useEffect` is for synchronising with something outside React (the stream, a timer, the document
   title) and returns a cleanup that undoes it. Not for fetching and not for deriving state: compute
-  derived values during render. Every value the effect reads is in its dependency array (nothing
-  enforces this, so check it by eye); a value that must not re-subscribe goes in a `useRef`, with a
+  derived values during render. Every value the effect reads is in its dependency array
+  (`react-hooks/exhaustive-deps` enforces this); a value that must not re-subscribe goes in a `useRef`, with a
   comment saying why.
 
 ## Components and types
@@ -72,7 +73,9 @@ Conventions are in `rules/testing.md` (Frontend). One file while iterating:
 
 ## Build and dependencies
 
-- `npm run build` (`tsc -b && vite build`) must pass: it is what the image ships.
+- `npm run lint` and `npm run build` (`tsc -b && vite build`) must pass: the build is what the image
+  ships. Fix a lint finding in the code; a `eslint-disable-next-line` needs a one-line reason and is
+  only for code that is correct where the rule cannot express why.
 - Versions in `package.json` are exact (no `^` or `~`): add with `npm install --save-exact <pkg>`
   and commit `package-lock.json`; never edit the lock by hand. CI installs with `npm ci` on Node 22.
 - A new runtime dependency is a design decision (ask first). Prefer the platform (`fetch`,

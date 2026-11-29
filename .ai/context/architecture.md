@@ -76,7 +76,7 @@ integrations (`ai`, `kb`, `retrieval`) are called by services/worker, never impo
 |---|---|
 | Backend full check | `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` (`backend/`) |
 | Reporter lint | `uv run ruff check ../reporter && uv run ruff format --check ../reporter` (`backend/`) |
-| Panel check | `npm run typecheck && npm test && npm run build` (`frontend/`) |
+| Panel check | `npm run lint && npm run typecheck && npm test && npm run build` (`frontend/`) |
 | API sync | `npm run api:schema && npm run api:types` (`frontend/`) |
 | Image smoke | `docker/smoke-test.sh` (repo root) |
 | New migration | `uv run alembic revision -m "..."` (`backend/`), then write up **and** down |

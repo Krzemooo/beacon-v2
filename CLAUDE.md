@@ -8,7 +8,7 @@
   where the *why* is not obvious over clever code. Explain non-obvious language features in the PR
   description rather than hiding them.
 - Backend checks before any commit: `uv run ruff check . && uv run ruff format --check . && uv run
-  mypy && uv run pytest` in `backend/`. Panel: `npm run typecheck && npm test && npm run build` in
+  mypy && uv run pytest` in `backend/`. Panel: `npm run lint && npm run typecheck && npm test && npm run build` in
   `frontend/`. Reporter: `uv run ruff check ../reporter && uv run ruff format --check ../reporter`
   from `backend/`; it must stay stdlib-only and Python 3.9 compatible. Image: `docker/smoke-test.sh`.
 - After changing an API model: `npm run api:schema && npm run api:types` in `frontend/` (CI fails
@@ -20,3 +20,4 @@
 - AI context lives in `.ai/` (`.claude/` is symlinks into it): start with `.ai/rules/constitution.md`
   and `.ai/index.md`; rules, skills, agents, commands and hooks are described in `.ai/README.md`.
   Recurring audit findings are codified in `.ai/rules/audit-lessons.md`.
+- Panel conventions (API types, server state, effects, accessibility, tests): `.ai/rules/frontend.md`.
