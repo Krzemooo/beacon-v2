@@ -68,3 +68,20 @@ def test_oauth_discovery_paths_are_real_404s(settings: Settings, tmp_path: Path,
 
     assert response.status_code == 404
     assert "<title>" not in response.text
+
+
+def test_the_panel_never_serves_a_file_outside_its_directory(
+    settings: Settings, tmp_path: Path
+) -> None:
+    static = tmp_path / "static"
+    static.mkdir()
+    (tmp_path / "secret.txt").write_text("not for the panel")
+    with _client(settings, static) as client:
+        for path in ["/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "//secret.txt"]:
+            response = client.get(path)
+            assert "not for the panel" not in response.text, path
+
+
+def test_an_unknown_path_does_not_accept_writes(settings: Settings, tmp_path: Path) -> None:
+    with _client(settings, tmp_path) as client:
+        assert client.post("/sessions/x", json={}).status_code in (404, 405)
