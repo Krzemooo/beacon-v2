@@ -24,8 +24,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import machines
-from beacon.api.deps import Db, SettingsDep, utcnow
+from beacon.api.deps import Db, SettingsDep
 from beacon.auth.principals import Principal, authenticate_ingest
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.remotes import MAX_LENGTH, normalize_remote
 from beacon.domain.sessions import announce

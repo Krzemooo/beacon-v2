@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import store
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.models import ChatMessage
 from tests.board_helpers import fetch, run_db
@@ -101,7 +102,7 @@ def test_seq_is_unique_per_conversation(settings: Settings) -> None:
                 seq=1,
                 role="user",
                 content="two",
-                created_at=store.utcnow(),
+                created_at=utcnow(),
             )
         )
         await db.flush()

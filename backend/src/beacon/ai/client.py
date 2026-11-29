@@ -34,12 +34,10 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 
 from beacon.config import Settings
+from beacon.models import EMBED_DIMENSIONS
 
 log = logging.getLogger(__name__)
 
-# The embedding column is vector(1024) (PLAN-004 §2.7): an HNSW index needs a
-# fixed dimension, and changing it is a migration plus a re-embed.
-EMBED_DIMENSIONS = 1024
 # A model may take this long to produce its first token (a local model being
 # loaded can take a while) before the chat calls it offline.
 REQUEST_TIMEOUT_SECONDS = 120.0

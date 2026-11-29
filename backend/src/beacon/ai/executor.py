@@ -29,7 +29,7 @@ the model need to read.
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -43,9 +43,11 @@ from beacon.ai.policy import effective_policy
 from beacon.ai.schemas import ProposalOut
 from beacon.ai.tools import read
 from beacon.auth.principals import ORCHESTRATOR, SYSTEM, Principal
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.actions import ActionName, Policy, ProposalStatus
 from beacon.errors import Conflict, DomainError, NotFound
+from beacon.ids import new_id
 from beacon.models import Proposal
 from beacon.realtime.bus import notify
 
@@ -101,10 +103,6 @@ def handles(action: ActionName) -> Callable[[Handler], Handler]:
     return decorator
 
 
-def utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
 def ttl(action: ActionName, settings: Settings) -> timedelta:
     # answer_permission is only useful while the request is fresh (v1: a
     # short TTL); everything else waits a day by default (open question 3).
@@ -149,7 +147,7 @@ async def propose(
     now = utcnow()
     data = actions.stored(payload)
     row = Proposal(
-        proposal_id=store.new_id(),
+        proposal_id=new_id(),
         conversation_id=conversation_id,
         message_id=message_id,
         tool_call_id=tool_call_id,

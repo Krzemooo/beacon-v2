@@ -15,7 +15,8 @@ from typing import Any
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
-from beacon.api.deps import CurrentUser, HubDep, utcnow
+from beacon.api.deps import CurrentUser, HubDep
+from beacon.clock import utcnow
 from beacon.hub import Hub
 
 router = APIRouter(tags=["stream"], dependencies=[CurrentUser])

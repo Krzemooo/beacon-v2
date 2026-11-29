@@ -19,6 +19,7 @@ from beacon.ai.runner import ChatRunner, TurnHandle
 from beacon.ai.schemas import ProposalOut
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.stream import sse_frame
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.errors import Conflict, Unprocessable
 from beacon.models import ChatMessage, Conversation
@@ -158,7 +159,7 @@ async def update_conversation(
     if "model" in fields:
         check_model(settings, body.model)
         row.model = body.model
-    row.updated_at = store.utcnow()
+    row.updated_at = utcnow()
     await store.announce(db, conversation_id)
     await db.commit()
     return ConversationOut.build(row)
@@ -237,6 +238,6 @@ async def post_message(
 async def archive_conversation(conversation_id: str, db: Db) -> None:
     row = await store.get_conversation(db, conversation_id, for_update=True)
     if row.archived_at is None:
-        row.archived_at = store.utcnow()
+        row.archived_at = utcnow()
         await store.announce(db, conversation_id)
     await db.commit()

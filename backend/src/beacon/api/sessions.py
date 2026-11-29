@@ -8,8 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
-from beacon.api.deps import CurrentUser, Db, SettingsDep, utcnow
+from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.schemas import EventSummary, SessionDetail, SessionSummary
+from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.sessions import acknowledge_session
 from beacon.hub import Message

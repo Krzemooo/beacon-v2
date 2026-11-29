@@ -8,7 +8,6 @@ result in as an argument. ``Annotated[AsyncSession, Depends(get_db)]`` reads
 
 import time
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -18,10 +17,6 @@ from beacon.auth import cookies
 from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
 from beacon.hub import Hub
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 def get_settings(request: Request) -> Settings:

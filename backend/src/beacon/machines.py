@@ -26,6 +26,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon.ids import new_id
 from beacon.models import Enrollment, Machine
 
 ENROLLMENT_TTL = timedelta(minutes=30)
@@ -45,10 +46,6 @@ def new_token(prefix: str) -> str:
 
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-def new_id() -> str:
-    return secrets.token_hex(8)
 
 
 async def redeem_enrollment(
