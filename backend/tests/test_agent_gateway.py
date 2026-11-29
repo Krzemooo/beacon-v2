@@ -247,8 +247,8 @@ def test_a_disable_that_lands_while_the_agent_connects_still_closes_it(
         machine_id, token = enroll(client)
     record_connect = AgentGateway._record_connect
 
-    async def disable_meanwhile(self: AgentGateway, *args: Any) -> None:
-        await record_connect(self, *args)
+    async def disable_meanwhile(self: AgentGateway, *args: Any, **kwargs: Any) -> None:
+        await record_connect(self, *args, **kwargs)
         # A disable committed now: its NOTIFY found no socket to close.
         async with self.sessions() as db:
             await db.execute(
@@ -297,3 +297,28 @@ def test_the_newer_connection_keeps_the_presence_row(
     asyncio.run(scenario())
     rows = fetch(agent_settings, "SELECT conn_id FROM agent_connections")
     assert [r.conn_id for r in rows] == ["newer"]
+
+
+def test_connects_and_takeovers_are_audited(server: LiveServer) -> None:
+    with server.client() as client:
+        machine_id, token = enroll(client)
+
+    async def scenario() -> None:
+        first = await open_agent(server, token)
+        second = await open_agent(server, token)
+        assert await close_code(first) == 4409
+        await second.close()
+
+    asyncio.run(scenario())
+    with server.client() as client:
+        audit = client.get("/api/audit").json()
+    rows = [
+        (e["action"], e["actor_kind"], e["target"])
+        for e in audit
+        if e["action"].startswith("agent.")
+    ]
+    assert sorted(rows) == [
+        ("agent.connect", "machine", machine_id),
+        ("agent.connect", "machine", machine_id),
+        ("agent.superseded", "machine", machine_id),
+    ]

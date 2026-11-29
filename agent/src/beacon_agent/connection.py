@@ -12,7 +12,8 @@ Reconnecting (PLAN-009, the same rules as v1's device protocol):
   not met by every agent in the same second;
 * refused (HTTP 401/403, close 4401/4403): a fixed 5 minutes, and a log
   line that names the fix;
-* superseded (4409): another agent for this machine took over; stop.
+* superseded (4409): another agent for this machine took over: wait 1-2
+  minutes, doubling up to 30, and try again.
 
 ``beacon-agent reconnect`` cuts any wait short (it touches a file in the
 agent directory; nothing listens on a socket).
@@ -47,6 +48,11 @@ log = logging.getLogger(__name__)
 BACKOFF_BASE = 1.0
 BACKOFF_MAX = 60.0
 AUTH_BACKOFF = 300.0
+# Another agent took this machine's connection over (4409): wait long and
+# grow the wait, so two agents on one machine cannot take turns in a tight
+# loop, but keep trying, so the survivor of a restart is not left down.
+SUPERSEDED_BACKOFF = 120.0
+SUPERSEDED_BACKOFF_MAX = 1800.0
 WELCOME_TIMEOUT = 10.0
 # How far ahead of Beacon's clock this machine's may be before an action
 # that Beacon still considers valid would be refused as expired.
@@ -62,7 +68,7 @@ CLOSE_NO_COMMON_VERSION = 4426
 class Outcome(Enum):
     DROPPED = "dropped"  # try again soon
     REFUSED = "refused"  # credentials or opt-in: wait 5 minutes
-    SUPERSEDED = "superseded"  # another agent runs for this machine: stop
+    SUPERSEDED = "superseded"  # another agent took over: wait long, then retry
     STOPPED = "stopped"  # asked to stop
 
 
@@ -83,6 +89,13 @@ def tls_context(config: Config) -> ssl.SSLContext | None:
         # browsers and curl accept them. Opt-in only, like the reporter.
         context.verify_flags &= ~ssl.VERIFY_X509_STRICT
     return context
+
+
+def superseded_delay(times: int) -> float:
+    """The wait after the ``times``-th takeover in a row (0 for the first):
+    doubling from SUPERSEDED_BACKOFF to SUPERSEDED_BACKOFF_MAX, with jitter."""
+    ceiling = min(SUPERSEDED_BACKOFF_MAX, SUPERSEDED_BACKOFF * 2**times)
+    return random.uniform(ceiling / 2, ceiling)
 
 
 def full_jitter(attempt: int) -> float:
@@ -140,17 +153,28 @@ class Agent:
 
     async def run_forever(self) -> Outcome:
         attempt = 0
+        superseded = 0
         await self.executor.start()
         try:
             while not self._stop.is_set():
                 outcome, welcomed = await self.run_once()
                 if welcomed:
                     attempt = 0
-                if outcome in (Outcome.SUPERSEDED, Outcome.STOPPED):
+                if outcome is Outcome.STOPPED:
                     return outcome
-                if outcome is Outcome.REFUSED:
+                if outcome is Outcome.SUPERSEDED:
+                    delay = superseded_delay(superseded)
+                    superseded += 1
+                    log.warning(
+                        "another beacon-agent took over this machine's connection; "
+                        "trying again in %.0f s (stop one of them)",
+                        delay,
+                    )
+                elif outcome is Outcome.REFUSED:
+                    superseded = 0
                     delay = AUTH_BACKOFF
                 else:
+                    superseded = 0
                     delay = full_jitter(attempt)
                     attempt += 1
                 self._set_status("waiting", self.status.detail, next_attempt_in=round(delay, 1))
@@ -233,7 +257,6 @@ class Agent:
             self._refused(code, reason)
             return Outcome.REFUSED
         if code == CLOSE_SUPERSEDED:
-            log.warning("another beacon-agent connected for this machine; this one stops")
             self._set_status("superseded", "another agent for this machine took over")
             return Outcome.SUPERSEDED
         if code == CLOSE_NO_COMMON_VERSION:

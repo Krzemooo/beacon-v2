@@ -130,17 +130,35 @@ def test_close_4401_and_4403_wait_the_auth_backoff(tmp_path: Path, code: int, wo
     assert word in asyncio.run(scenario())
 
 
-def test_superseded_stops_for_good(tmp_path: Path) -> None:
+def test_a_takeover_is_waited_out_and_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Superseded (4409): no exit (a service would leave it down for good)
+    and no tight loop: a long, growing wait, then another try."""
+    monkeypatch.setattr(connection, "SUPERSEDED_BACKOFF", 0.02)
+
     async def supersede(beacon: FakeBeacon, ws: ServerConnection) -> None:
         await ws.close(4409, "superseded")
 
-    async def scenario() -> tuple[Outcome, int]:
+    async def scenario() -> tuple[Outcome, int, str]:
         async with FakeBeacon(supersede) as beacon:
             agent = make_agent(make_config(tmp_path, beacon.port))
-            outcome = await asyncio.wait_for(agent.run_forever(), 5)
-            return outcome, beacon.connections
+            run = asyncio.create_task(agent.run_forever())
+            await _until(lambda: beacon.connections >= 3)
+            agent.stop()
+            return await asyncio.wait_for(run, 5), beacon.connections, agent.status.detail
 
-    assert asyncio.run(scenario()) == (Outcome.SUPERSEDED, 1)
+    outcome, connections, detail = asyncio.run(scenario())
+    assert outcome is Outcome.STOPPED and connections >= 3
+    assert "another agent for this machine took over" in detail
+
+
+@pytest.mark.parametrize("times", [0, 1, 3, 10])
+def test_the_takeover_wait_doubles_up_to_its_cap(times: int) -> None:
+    ceiling = min(connection.SUPERSEDED_BACKOFF_MAX, connection.SUPERSEDED_BACKOFF * 2**times)
+    for _ in range(20):
+        assert ceiling / 2 <= connection.superseded_delay(times) <= ceiling
+    assert connection.superseded_delay(10) >= connection.SUPERSEDED_BACKOFF_MAX / 2
 
 
 def test_reconnect_file_cuts_the_wait_short(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

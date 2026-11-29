@@ -34,7 +34,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
-from beacon import machines
+from beacon import audit, machines
 from beacon.agents import dispatch
 from beacon.agents import protocol as proto
 from beacon.agents.presence import HEARTBEAT_RESOLUTION
@@ -149,7 +149,7 @@ class AgentGateway:
             if old is not None:
                 log.info("agent of %s reconnected; closing its older socket", machine.name)
                 await old.close(proto.CLOSE_SUPERSEDED, "superseded by a newer connection")
-            await self._record_connect(conn, hello, max(common))
+            await self._record_connect(conn, hello, max(common), superseded=old)
             # A revoke or disable that committed while this socket was being
             # set up sent its close notice before the socket was registered.
             if not await self._still_allowed(conn):
@@ -243,7 +243,16 @@ class AgentGateway:
             return False
         return True
 
-    async def _record_connect(self, conn: Connection, hello: proto.Hello, version: int) -> None:
+    async def _record_connect(
+        self,
+        conn: Connection,
+        hello: proto.Hello,
+        version: int,
+        *,
+        superseded: Connection | None = None,
+    ) -> None:
+        """Presence, and an audit row for the connect (and for the older
+        connection it replaced), in one transaction."""
         now = utcnow()
         values: dict[str, Any] = {
             "conn_id": conn.conn_id,
@@ -269,6 +278,26 @@ class AgentGateway:
                     where=AgentConnection.connected_at <= now,
                 )
             )
+            actor = dispatch.machine_principal(conn)
+            audit.record(
+                db,
+                actor,
+                "agent.connect",
+                target=conn.machine_id,
+                payload={
+                    "conn_id": conn.conn_id,
+                    "agent_version": hello.agent_version,
+                    "platform": hello.platform,
+                },
+            )
+            if superseded is not None:
+                audit.record(
+                    db,
+                    actor,
+                    "agent.superseded",
+                    target=conn.machine_id,
+                    payload={"conn_id": superseded.conn_id, "by": conn.conn_id},
+                )
             await notify(db, "agent", {"machine_id": conn.machine_id, "change": "connected"})
             await db.commit()
 
