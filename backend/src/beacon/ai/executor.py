@@ -59,6 +59,16 @@ class ActionFailed(Exception):
     """The action could not be done; the message is shown verbatim."""
 
 
+# What the operator and the model are told when a handler fails in a way it did
+# not mean to (a database or network error, a bug). The details go to the log,
+# not to a card or a prompt.
+UNEXPECTED_FAILURE = "the action failed unexpectedly; the server log has the details"
+STRANDED_FAILURE = (
+    "the action did not finish (the process stopped or lost its connection); "
+    "it may or may not have happened, so check before asking again"
+)
+
+
 @dataclass
 class ActionContext:
     db: AsyncSession
@@ -226,6 +236,8 @@ async def execute(
     """
     action = ActionName(row.action)
     handler = HANDLERS.get(action)
+    failure: str | None = None
+    result: dict[str, Any] = {}
     try:
         payload = actions.parse(action, row.payload)
         if handler is None:
@@ -235,9 +247,18 @@ async def execute(
         async with db.begin_nested():
             result = await handler(ctx, payload)
     except (DomainError, ActionFailed, ValidationError, ValueError) as exc:
-        message = exc.message if isinstance(exc, DomainError) else str(exc)
+        failure = exc.message if isinstance(exc, DomainError) else str(exc)
+    except Exception:
+        # The claim already committed "approved", and nothing sweeps a proposal
+        # in that state while this process lives: whatever went wrong, the row
+        # must reach a final state here. (CancelledError is not an Exception, so
+        # a shutdown still propagates.) The savepoint above already undid the
+        # handler's writes.
+        log.exception("action %s of proposal %s failed unexpectedly", action, row.proposal_id)
+        failure = UNEXPECTED_FAILURE
+    if failure is not None:
         row.status = ProposalStatus.FAILED.value
-        row.error = message[:2000]
+        row.error = failure[:2000]
         row.executed_at = utcnow()
         await db.flush()
         audit.record(
@@ -260,6 +281,44 @@ async def execute(
     return row
 
 
+async def fail_stranded(db: AsyncSession, row: Proposal) -> None:
+    """End a proposal that was approved but never got a result (the caller commits).
+
+    Never re-run: the action may already have happened (a message sent to a
+    session), so the operator and the model are told to check first.
+    """
+    row.status = ProposalStatus.FAILED.value
+    row.error = STRANDED_FAILURE
+    row.executed_at = utcnow()
+    await db.flush()
+    audit.record(
+        db,
+        SYSTEM,
+        "proposal.failed",
+        target=row.proposal_id,
+        payload=_audit_payload(row),
+        outcome="error",
+    )
+    await announce(db, row)
+    await store.append_message(
+        db,
+        row.conversation_id,
+        "action_result",
+        f"[Beacon] Proposal {row.proposal_id} ({row.action}) was approved but did not finish. "
+        + outcome_text(row),
+        untrusted=is_untrusted(row),
+    )
+
+
+def is_untrusted(row: Proposal) -> bool:
+    """Whether the outcome message carries text the model must treat as data:
+    a result that can hold session text, or any failure (a refusal quotes
+    whatever the service was looking at)."""
+    return row.error is not None or (
+        ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None
+    )
+
+
 def outcome_text(row: Proposal) -> str:
     """What the model is told about a proposal, as compact JSON. A result
     that can carry session text is fenced."""
@@ -274,7 +333,7 @@ def outcome_text(row: Proposal) -> str:
     else:
         data["status"] = row.status
         if row.error:
-            data["error"] = row.error
+            data["error"] = fence.fence(row.error, "action-error")
         if row.result is not None:
             if ActionName(row.action) in UNTRUSTED_RESULTS:
                 data["result"] = fence.fence(row.result, "action-result")
@@ -317,7 +376,7 @@ async def decide(
             row.conversation_id,
             "action_result",
             notice + outcome_text(row),
-            untrusted=ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None,
+            untrusted=is_untrusted(row),
         )
         await db.commit()
     return row
@@ -367,7 +426,7 @@ async def dispatch_action(
     output = read.ToolOutput(
         content=outcome_text(row),
         ok=row.status not in (ProposalStatus.FAILED.value, ProposalStatus.DENIED.value),
-        untrusted=ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None,
+        untrusted=is_untrusted(row),
         preview=f"{row.action}: {row.status}",
     )
     card = ProposalOut.build(row).model_dump(mode="json")
