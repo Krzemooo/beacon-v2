@@ -38,32 +38,54 @@ CONTENT_SECURITY_POLICY = (
 SECURITY_HEADERS = {
     "Content-Security-Policy": CONTENT_SECURITY_POLICY,
     "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
+    # same-origin, not no-referrer: under no-referrer some browsers send
+    # "Origin: null" for same-origin POSTs, which the check above would refuse.
+    "Referrer-Policy": "same-origin",
     # CSP's frame-ancestors is the modern form; this covers older browsers.
     "X-Frame-Options": "DENY",
 }
 
 
-def _host_of(origin: str) -> str | None:
-    """``host[:port]`` of an Origin value; None for ``null`` and non-HTTP origins."""
-    parts = urlsplit(origin)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def origin_of(url: str) -> tuple[str, str] | None:
+    """``(scheme, host[:port])`` of an origin or URL, or None if it is not a
+    usable http(s) address (``null``, an empty value, another scheme, text
+    ``urlsplit`` refuses). A default port is dropped, because browsers send
+    ``https://host``, never ``https://host:443``.
+
+    Never raises: this parses a header a client controls.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
         return None
-    return parts.netloc.lower()
+    host = parts.hostname
+    if parts.scheme not in _DEFAULT_PORTS or not host:
+        return None
+    host = f"[{host}]" if ":" in host else host  # an IPv6 literal keeps its brackets
+    if port is not None and port != _DEFAULT_PORTS[parts.scheme]:
+        host = f"{host}:{port}"
+    return parts.scheme, host
 
 
 class OriginCheckMiddleware:
     def __init__(self, app: ASGIApp, public_url: str | None = None) -> None:
         self.app = app
         # Behind a reverse proxy the Host header may be rewritten; the
-        # configured public address is the other origin we accept.
-        self.public_host = _host_of(public_url) if public_url else None
+        # configured public address is the other origin we accept (scheme
+        # included: an http origin is not the https site).
+        self.public = origin_of(public_url) if public_url else None
 
     def _allowed(self, origin: str, host: str | None) -> bool:
-        origin_host = _host_of(origin)
-        if origin_host is None:
+        parsed = origin_of(origin)
+        if parsed is None:
             return False
-        return origin_host == (host or "").lower() or origin_host == self.public_host
+        # Matching the Host header ignores the scheme: behind a TLS-terminating
+        # proxy the app cannot know which one the browser used.
+        return parsed[1] == (host or "").lower() or parsed == self.public
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["method"] not in UNSAFE_METHODS:

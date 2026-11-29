@@ -14,6 +14,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from beacon.limits import DEFAULT_MAX_BODY_BYTES
+from beacon.security import origin_of
 
 
 class Settings(BaseSettings):
@@ -208,6 +209,19 @@ class Settings(BaseSettings):
     def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
         if value is None or not value.get_secret_value().strip():
             return None
+        return value
+
+    @field_validator("public_url")
+    @classmethod
+    def public_url_is_an_http_address(cls, value: str | None) -> str | None:
+        """Refused at start if it cannot work: it names the address machines
+        use and the origin the panel may post from behind a proxy, and a value
+        without a scheme would silently disable the latter."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if origin_of(value) is None:
+            raise ValueError("BEACON_PUBLIC_URL must be an http:// or https:// address")
         return value
 
     @field_validator("log_level", mode="before")

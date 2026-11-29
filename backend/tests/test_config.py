@@ -27,3 +27,25 @@ def test_an_unknown_log_level_is_refused_at_start() -> None:
     # logging.basicConfig(level="LOUD") would fail on the first request instead.
     with pytest.raises(ValidationError, match="log_level"):
         Settings(log_level="LOUD")
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"),
+    [
+        ("https://beacon.example.com", "https://beacon.example.com"),
+        ("https://beacon.example.com/", "https://beacon.example.com"),
+        (" http://192.0.2.7:8000 ", "http://192.0.2.7:8000"),
+        ("", None),
+    ],
+)
+def test_public_url_is_normalised(given: str, stored: str | None) -> None:
+    assert Settings(public_url=given).public_url == stored
+
+
+@pytest.mark.parametrize(
+    "bad", ["beacon.example.com", "ftp://beacon.example.com", "https://", "http://["]
+)
+def test_a_public_url_that_cannot_work_is_refused_at_start(bad: str) -> None:
+    # Unvalidated, it silently disabled the cross-origin allowance behind a proxy.
+    with pytest.raises(ValidationError, match="public_url"):
+        Settings(public_url=bad)
