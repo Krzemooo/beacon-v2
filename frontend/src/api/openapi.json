@@ -1016,6 +1016,21 @@
         "title": "EnrollResponse",
         "type": "object"
       },
+      "EnrollmentCreate": {
+        "properties": {
+          "audience": {
+            "default": "cloud",
+            "enum": [
+              "cloud",
+              "lan"
+            ],
+            "title": "Audience",
+            "type": "string"
+          }
+        },
+        "title": "EnrollmentCreate",
+        "type": "object"
+      },
       "EnrollmentCreated": {
         "properties": {
           "command": {
@@ -2245,8 +2260,33 @@
         "title": "MachineIdentity",
         "type": "object"
       },
+      "MachinePatch": {
+        "properties": {
+          "audience": {
+            "enum": [
+              "cloud",
+              "lan"
+            ],
+            "title": "Audience",
+            "type": "string"
+          }
+        },
+        "required": [
+          "audience"
+        ],
+        "title": "MachinePatch",
+        "type": "object"
+      },
       "MachineSummary": {
         "properties": {
+          "audience": {
+            "enum": [
+              "cloud",
+              "lan"
+            ],
+            "title": "Audience",
+            "type": "string"
+          },
           "enrolled_at": {
             "format": "date-time",
             "title": "Enrolled At",
@@ -2302,7 +2342,8 @@
           "hostname",
           "enrolled_at",
           "last_seen_at",
-          "revoked_at"
+          "revoked_at",
+          "audience"
         ],
         "title": "MachineSummary",
         "type": "object"
@@ -4666,6 +4707,23 @@
       "post": {
         "description": "A single-use invitation for one machine, and the command that uses it.\n\nThe token is an argument to `sh`, not part of the URL, so it does not end\nup in proxy access logs.",
         "operationId": "create_enrollment_api_enrollments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EnrollmentCreate"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "content": {
@@ -4676,6 +4734,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Create Enrollment",
@@ -5720,6 +5788,59 @@
           }
         },
         "summary": "List Machines",
+        "tags": [
+          "machines"
+        ]
+      }
+    },
+    "/api/machines/{machine_id}": {
+      "patch": {
+        "description": "Change which ledger audience a machine's sessions read. Only the panel\nuser can: a machine cannot widen its own.",
+        "operationId": "update_machine_api_machines__machine_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachinePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Machine",
         "tags": [
           "machines"
         ]

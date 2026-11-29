@@ -186,10 +186,11 @@ def post_event(client: TestClient, **overrides: Any) -> dict[str, Any]:
     return event
 
 
-def enroll_machine(client: TestClient, name: str = "mac-mini") -> str:
+def enroll_machine(client: TestClient, name: str = "mac-mini", audience: str = "cloud") -> str:
     """Enroll a machine through the panel (``client`` must be logged in);
-    returns its ``bm_`` token."""
-    token = client.post("/api/enrollments").json()["token"]
+    returns its ``bm_`` token. ``audience`` is the ledger audience it is
+    enrolled for: ``lan`` for a machine that runs a model on your own network."""
+    token = client.post("/api/enrollments", json={"audience": audience}).json()["token"]
     response = client.post("/enroll", json={"token": token, "machine": name, "tool": "claude-code"})
     assert response.status_code == 200, response.text
     machine_token: str = response.json()["token"]

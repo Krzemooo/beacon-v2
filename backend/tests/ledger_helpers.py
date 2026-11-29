@@ -13,7 +13,7 @@ from beacon.ledger import append
 from beacon.ledger.schema import EntryIn, new_ulid
 from beacon.models import Project
 from tests.board_helpers import add_session, run_db
-from tests.conftest import PASSWORD, enroll_machine, post_event
+from tests.conftest import PASSWORD, enroll_machine, make_event, post_event
 
 _counter = itertools.count(1)
 
@@ -88,11 +88,13 @@ def logout(client: TestClient) -> None:
     client.cookies.clear()
 
 
-def world(client: TestClient, *, slug: str = "demo", remote: str = REMOTE) -> str:
+def world(
+    client: TestClient, *, slug: str = "demo", remote: str = REMOTE, audience: str = "cloud"
+) -> str:
     """Log in, enroll `mac-mini`, create the project with one repository,
     report session `s-1` from it, log out. Returns the machine token."""
     login(client)
-    token = enroll_machine(client)
+    token = enroll_machine(client, audience=audience)
     assert client.post("/api/projects", json={"slug": slug, "name": slug}).status_code == 201
     response = client.post(f"/api/projects/{slug}/repos", json={"remote_url": remote})
     assert response.status_code == 200
@@ -110,3 +112,16 @@ def body(**fields: Any) -> dict[str, Any]:
     fields.setdefault("type", "finding")
     fields.setdefault("summary", f"finding number {next(_counter)}")
     return fields
+
+
+def lan_machine(client: TestClient, *, remote: str = REMOTE) -> str:
+    """A second machine, `lan-box`, enrolled for the lan audience (it runs a
+    model on your own network), with session `s-local` in the project.
+    Returns its token. Leaves the client logged out."""
+    login(client)
+    token = enroll_machine(client, "lan-box", audience="lan")
+    logout(client)
+    event = make_event(machine="lan-box", session_id="s-local", tool="local-llm", git_remote=remote)
+    response = client.post("/events", json=event, headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 204, response.text
+    return token

@@ -498,6 +498,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/machines/{machine_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Machine
+         * @description Change which ledger audience a machine's sessions read. Only the panel
+         *     user can: a machine cannot widen its own.
+         */
+        patch: operations["update_machine_api_machines__machine_id__patch"];
+        trace?: never;
+    };
     "/api/machines/{machine_id}/revoke": {
         parameters: {
             query?: never;
@@ -1478,6 +1499,15 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** EnrollmentCreate */
+        EnrollmentCreate: {
+            /**
+             * Audience
+             * @default cloud
+             * @enum {string}
+             */
+            audience: "cloud" | "lan";
+        };
         /** EnrollmentCreated */
         EnrollmentCreated: {
             /** Command */
@@ -1833,8 +1863,21 @@ export interface components {
             /** Machine Id */
             machine_id: string;
         };
+        /** MachinePatch */
+        MachinePatch: {
+            /**
+             * Audience
+             * @enum {string}
+             */
+            audience: "cloud" | "lan";
+        };
         /** MachineSummary */
         MachineSummary: {
+            /**
+             * Audience
+             * @enum {string}
+             */
+            audience: "cloud" | "lan";
             /**
              * Enrolled At
              * Format: date-time
@@ -2788,7 +2831,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EnrollmentCreate"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             201: {
@@ -2797,6 +2844,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EnrollmentCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3339,6 +3395,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MachineSummary"][];
+                };
+            };
+        };
+    };
+    update_machine_api_machines__machine_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachinePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

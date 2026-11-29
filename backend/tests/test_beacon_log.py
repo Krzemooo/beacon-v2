@@ -155,7 +155,7 @@ def test_the_wrapper_contract(
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
 ) -> None:
-    app = AppClient(client, world(client))
+    app = AppClient(client, world(client, audience="lan"))  # this machine runs the local model
     client.post(
         "/api/ledger/entries",
         json={

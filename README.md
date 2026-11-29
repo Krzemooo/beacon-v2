@@ -85,7 +85,6 @@ looks like a secret is refused before it is stored.
 | `BEACON_LEDGER_DIGEST_ENABLED` | `false` | Put the digest in the `SessionStart` hook answer (machines that opted into hook output). |
 | `BEACON_LEDGER_NUDGE_ENABLED` | `false` | Remind a session once, at `Stop`, that it can log what it found... |
 | `BEACON_LEDGER_NUDGE_MIN_EVENTS` | `20` | ...after this many events with no entry. |
-| `BEACON_LEDGER_LAN_TOOLS` | `local-llm` | Tools whose sessions may read `lan-only` and `private` entries; every other reader sees `shared` only. |
 | `BEACON_LEDGER_APPEND_PER_MIN` | `30` | Appends a minute per session before `429`. |
 | `BEACON_LEDGER_STATUS_TTL_DAYS` | `7` | Status entries older than this leave the digest. |
 | `BEACON_LEDGER_EPHEMERAL_RETENTION_DAYS` | `30` | Status entries are deleted after this. |

@@ -52,11 +52,12 @@ from beacon.auth.principals import (
     session_principal,
 )
 from beacon.config import Settings
+from beacon.domain.audience import Audience
 from beacon.errors import Forbidden, Invalid, NotFound
 from beacon.hookout.contributors import ledger as ledger_hook
 from beacon.ledger import append, digest, partitions, queries, review
 from beacon.ledger.queries import Entry
-from beacon.ledger.schema import Audience, EntryIn, EntryType
+from beacon.ledger.schema import EntryIn, EntryType
 from beacon.models import AgentSession, LedgerCurrent, LedgerQuarantine, Project
 
 router = APIRouter(tags=["ledger"])
@@ -118,27 +119,15 @@ def require_human(principal: Principal) -> None:
         raise Forbidden("only the panel user can do this")
 
 
-async def session_tool(db: AsyncSession, principal: Principal) -> str | None:
-    if principal.session_id is None:
-        return None
-    return await db.scalar(
-        select(AgentSession.tool).where(AgentSession.session_id == principal.session_id)
-    )
-
-
-async def audience_for(
-    db: AsyncSession, principal: Principal, settings: Settings, requested: Audience | None
-) -> Audience | None:
-    """What this caller may read. The server derives it; a client may only
-    narrow it. ``None`` is the panel's "everything"."""
+def audience_for(principal: Principal, requested: Audience | None) -> Audience | None:
+    """What this caller may read. The server derives it, from the audience the
+    operator gave the caller's machine; a client may only narrow it. ``None``
+    is the panel's "everything"."""
     if principal.kind == "human":
         return requested
-    tool = await session_tool(db, principal)
-    allowed: Audience = "lan" if tool in settings.ledger_lan_tool_set else "cloud"
+    allowed = principal.audience
     if requested == "lan" and allowed == "cloud":
-        raise Forbidden(
-            f"sessions of {tool!r} read the cloud audience only (BEACON_LEDGER_LAN_TOOLS)"
-        )
+        raise Forbidden("this machine is enrolled for the cloud audience only (see the panel)")
     return requested or allowed
 
 
@@ -352,7 +341,7 @@ async def _tail(
     order: Literal["asc", "desc"],
 ) -> list[EntryOut]:
     project = await scoped_project(db, principal, slug)
-    seen_by = await audience_for(db, principal, settings, audience)
+    seen_by = audience_for(principal, audience)
     entries = await queries.tail(
         db,
         project.project_id,
@@ -444,7 +433,7 @@ async def get_entry(
 ) -> EntryOut:
     """One entry with its full body."""
     project = await scoped_project(db, principal, slug)
-    seen_by = await audience_for(db, principal, settings, None)
+    seen_by = audience_for(principal, None)
     entry = await queries.get_entry(
         db,
         project.project_id,
@@ -469,7 +458,7 @@ async def current(
     """The compacted view: per subject, the latest, the accepted and the
     pending entry."""
     project = await scoped_project(db, principal, slug)
-    seen_by = await audience_for(db, principal, settings, audience)
+    seen_by = audience_for(principal, audience)
     items = await queries.current(
         db, project.project_id, audience=seen_by, include_hidden=principal.kind == "human"
     )
@@ -500,7 +489,7 @@ async def search_entries(
     principal: Principal,
 ) -> list[EntryOut]:
     project = await scoped_project(db, principal, slug)
-    seen_by = await audience_for(db, principal, settings, None)
+    seen_by = audience_for(principal, None)
     entries = await queries.search(
         db,
         project.project_id,
@@ -534,8 +523,8 @@ async def read_digest(
         budget = budget_chars or digest.CLI_DEFAULT_BUDGET
     else:
         row = await db.get_one(AgentSession, principal.session_id)
-        seen_by = await audience_for(db, principal, settings, audience) or "cloud"
-        budget = budget_chars or digest.default_budget(row.tool, settings.ledger_lan_tool_set)
+        seen_by = audience_for(principal, audience) or "cloud"
+        budget = budget_chars or digest.default_budget(row.tool, seen_by)
         readers = ledger_hook.consumers(row.session_id, row.machine, row.tool)
         git_head = row.git_head
     now = utcnow()
