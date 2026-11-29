@@ -196,7 +196,8 @@ def test_an_event_id_cannot_replay_another_sessions_answer(user_client: TestClie
 
     other_machine = make_event(machine="other", event_id=first["event_id"], session_id="session-a")
     response = user_client.post("/events", json=other_machine, headers=auth_for(other_machine))
-    assert response.status_code in (403, 409)
+    # The owner check runs before the duplicate check, so this is always a 403.
+    assert response.status_code == 403
 
 
 def test_a_project_added_during_ingest_is_still_applied(

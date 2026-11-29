@@ -28,7 +28,7 @@ every other project's partition.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
@@ -125,8 +125,6 @@ class Entry:
     expires_at: datetime | None = None
     retracted: bool = False
     quarantined: bool = False
-    # The compacted view's KB reference, filled by `current()` only.
-    extra: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def from_row(cls, row: Mapping[Any, Any]) -> "Entry":

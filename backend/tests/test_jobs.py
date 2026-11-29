@@ -471,6 +471,29 @@ def test_the_worker_refuses_an_old_schema(settings: Settings) -> None:
         run_migrations(settings.database_url, "head")
 
 
+def test_an_unreachable_database_is_not_reported_as_an_old_schema(settings: Settings) -> None:
+    # "schema not at head (database None)" would send an operator to run
+    # migrations when the real problem is that the database cannot be reached.
+    unreachable = settings.model_copy(
+        update={"database_url": "postgresql+asyncpg://beacon:beacon@127.0.0.1:1/beacon"}
+    )
+
+    async def check(factory: async_sessionmaker[AsyncSession]) -> None:
+        async with factory() as db:
+            await check_schema(db, settings)
+
+    with pytest.raises(Exception) as info:  # noqa: PT011 (the type is the driver's)
+        asyncio.run(_with_sessions(unreachable, check))
+    assert not isinstance(info.value, SchemaNotAtHead)
+
+
+async def _with_sessions(
+    settings: Settings, work: Callable[[async_sessionmaker[AsyncSession]], Awaitable[Any]]
+) -> Any:
+    async with sessions(settings) as factory:
+        return await work(factory)
+
+
 def test_healthcheck_reads_the_heartbeat_file(settings: Settings, tmp_path: Path) -> None:
     configured = settings.model_copy(update={"worker_heartbeat_file": tmp_path / "hb"})
     assert healthcheck(configured) == 1
