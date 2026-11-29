@@ -56,6 +56,30 @@ async def _typed(h: Harness, count: int, seconds: float = 5) -> list[str]:
             await asyncio.sleep(0.05)
 
 
+async def _launched(h: Harness, seconds: float = 5) -> None:
+    """Until the fake claude in the pane has started (it reads input then)."""
+    async with asyncio.timeout(seconds):
+        while not any(c.get("interactive") for c in h.calls()):  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+
+
+def _pane(socket_name: str, name: str) -> str:
+    assert TMUX is not None
+    done = subprocess.run(
+        [TMUX, "-L", socket_name, "capture-pane", "-p", "-t", f"={name}:"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return done.stdout
+
+
+async def _showing(socket_name: str, name: str, text: str, seconds: float = 5) -> None:
+    async with asyncio.timeout(seconds):
+        while text not in await asyncio.to_thread(_pane, socket_name, name):  # noqa: ASYNC110
+            await asyncio.sleep(0.05)
+
+
 def _sessions(socket_name: str) -> list[str]:
     assert TMUX is not None
     done = subprocess.run(
@@ -120,7 +144,7 @@ def test_stop_sends_exit_and_reports_the_end(
     async def scenario() -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
         async with harness(tmp_path, fake_claude, socket_name) as h:
             started = ok(await h.do("start_session", mode="interactive", cwd=str(h.root)))
-            await asyncio.sleep(0.5)
+            await _launched(h)
             stopped = ok(await h.do("stop_session", session_id=started["session_id"], grace_s=5))
             exits = await h.wait_exit()
             return stopped, exits, [c["typed"] for c in h.calls() if "typed" in c]
@@ -135,20 +159,21 @@ def test_stop_sends_exit_and_reports_the_end(
 def test_a_session_that_ends_on_its_own_is_reported(
     tmp_path: Path, fake_claude: Path, socket_name: str
 ) -> None:
-    async def scenario() -> tuple[list[dict[str, Any]], str]:
+    async def scenario() -> tuple[list[dict[str, Any]], str, list[str]]:
         async with harness(tmp_path, fake_claude, socket_name) as h:
             started = ok(await h.do("start_session", mode="interactive", cwd=str(h.root)))
             sid = started["session_id"]
-            await asyncio.sleep(0.5)
+            await _launched(h)
             ok(await h.do("send_input", session_id=sid, text="/exit"))
             exits = await h.wait_exit()
             after = error(await h.do("send_input", session_id=sid, text="hello?"))
-            return exits, after
+            return exits, after, [c["typed"] for c in h.calls() if "typed" in c]
 
-    exits, after = run(scenario())
+    exits, after, typed = run(scenario())
     assert len(exits) == 1
-    # The registry knows it ended; sending again is refused, nothing is typed.
-    assert after in ("not_found", "busy", "unsupported", "not_managed", "internal")
+    # The registry knows it ended: sending again is refused, nothing is typed.
+    assert after == "not_found"
+    assert typed == ["/exit"]
 
 
 def test_a_killed_tmux_session_is_not_found(
@@ -196,3 +221,68 @@ def test_a_directory_with_a_hash_in_its_name_is_taken_literally(
     odd, h = run(scenario())
     launch = next(c for c in h.calls() if c.get("interactive"))
     assert Path(launch["cwd"]).resolve() == odd.resolve()
+
+
+def test_input_is_never_typed_into_an_open_dialog(
+    tmp_path: Path, fake_claude: Path, socket_name: str
+) -> None:
+    """Its Enter would answer the dialog; the dialog is the user's."""
+
+    async def scenario() -> tuple[str, list[dict[str, Any]]]:
+        async with harness(tmp_path, fake_claude, socket_name) as h:
+            started = ok(
+                await h.do("start_session", mode="interactive", cwd=str(h.root), prompt="ASK")
+            )
+            await _showing(socket_name, started["tmux_session"], "1. Yes")
+            refused = error(
+                await h.do("send_input", session_id=started["session_id"], text="hello")
+            )
+            ok(await h.do("stop_session", session_id=started["session_id"], grace_s=5))
+            return refused, h.calls()
+
+    refused, calls = run(scenario())
+    assert refused == "busy"
+    assert [c["typed"] for c in calls if "typed" in c] == ["ASK", "/exit"]
+    assert not any("answered" in c for c in calls)  # nothing answered the dialog
+    assert any(c.get("declined") for c in calls)  # the stop's Escape declined it
+
+
+def test_the_first_prompt_is_not_typed_into_a_dialog(
+    tmp_path: Path, fake_claude: Path, socket_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_DIALOG", "1")
+
+    async def scenario() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        async with harness(tmp_path, fake_claude, socket_name) as h:
+            started = ok(
+                await h.do("start_session", mode="interactive", cwd=str(h.root), prompt="go")
+            )
+            return started, h.calls()
+
+    started, calls = run(scenario())
+    assert started["prompt_sent"] is False
+    assert not any("typed" in c or "answered" in c for c in calls)
+
+
+def test_a_tmux_session_that_only_has_the_name_is_not_typed_into(
+    tmp_path: Path, fake_claude: Path, socket_name: str
+) -> None:
+    assert TMUX is not None
+
+    async def scenario() -> tuple[str, str]:
+        async with harness(tmp_path, fake_claude, socket_name) as h:
+            started = ok(await h.do("start_session", mode="interactive", cwd=str(h.root)))
+            name = started["tmux_session"]
+            await _launched(h)
+            for command in (["kill-session", "-t", f"={name}"], ["new-session", "-d", "-s", name]):
+                subprocess.run(  # noqa: ASYNC221 (quick, bounded test-side commands)
+                    [TMUX, "-L", socket_name, *command], capture_output=True, timeout=10
+                )
+            refused = error(
+                await h.do("send_input", session_id=started["session_id"], text="echo typed")
+            )
+            return refused, await asyncio.to_thread(_pane, socket_name, name)
+
+    refused, pane = run(scenario())
+    assert refused == "not_found"
+    assert "echo typed" not in pane

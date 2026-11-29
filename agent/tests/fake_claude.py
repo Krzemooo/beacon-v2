@@ -38,17 +38,19 @@ def headless(argv: list) -> int:
     session = option(argv, "--session-id") or option(argv, "--resume")
     prompt = sys.stdin.read()
     record({"argv": argv, "cwd": os.getcwd(), "prompt": prompt})
-    emit({"type": "system", "subtype": "init", "session_id": session})
 
     def on_term(signum, frame):  # noqa: ANN001
         emit({"type": "result", "is_error": True, "result": "terminated", "session_id": session})
         sys.exit(143)
 
+    # Handlers first: once "init" is written, a test may signal the run.
     signal.signal(signal.SIGTERM, on_term)
     if os.environ.get("FAKE_CLAUDE_IGNORE_INT") == "1":
         signal.signal(signal.SIGINT, signal.SIG_IGN)
     if sys.platform == "win32" and hasattr(signal, "SIGBREAK"):
         signal.signal(signal.SIGBREAK, lambda s, f: sys.exit(130))
+    emit({"type": "system", "subtype": "init", "session_id": session})
+
     try:
         if prompt.startswith("SLEEP "):
             deadline = time.monotonic() + float(prompt.split()[1])
@@ -71,14 +73,32 @@ def headless(argv: list) -> int:
     return 1 if failed else 0
 
 
+DIALOG = "Do you want to proceed?\n\u276f 1. Yes\n  2. No"
+
+
 def interactive(argv: list) -> int:
     record({"argv": argv, "cwd": os.getcwd(), "interactive": True})
-    print("fake claude ready >", flush=True)
+    # A dialog like Claude Code's: FAKE_CLAUDE_DIALOG=1 opens one at start,
+    # typing ASK opens one later. Its next line answers it; one starting
+    # with Escape declines it.
+    dialog = os.environ.get("FAKE_CLAUDE_DIALOG") == "1"
+    print(DIALOG if dialog else "fake claude ready >", flush=True)
     for line in sys.stdin:
-        text = line.rstrip("\n")
-        # Bracketed paste markers, if the terminal added them, and a lone
-        # Escape (a real claude closes a dialog or clears with it).
-        text = text.replace("\x1b[200~", "").replace("\x1b[201~", "").replace("\x1b", "")
+        text = line.rstrip("\n").replace("\x1b[200~", "").replace("\x1b[201~", "")
+        if dialog:
+            dialog = False
+            # Clear the screen as a full-screen program redraws it.
+            print("\x1b[2J\x1b[Hfake claude ready >", flush=True)
+            if not text.startswith("\x1b"):
+                record({"answered": text})
+                continue
+            record({"declined": True})
+        text = text.replace("\x1b", "")
+        if text == "ASK":
+            record({"typed": text})
+            dialog = True
+            print(DIALOG, flush=True)
+            continue
         record({"typed": text})
         print(f"got: {text}", flush=True)
         if text.strip() == "/exit":

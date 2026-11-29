@@ -4,7 +4,9 @@ Linux), so a human can ``tmux attach -t beacon-<id>`` and take over.
 * start: ``tmux new-session -d -s beacon-<first 8 of id> -c <cwd> --
   <claude> --session-id <id> --permission-mode M``. Several arguments
   after ``--`` are executed directly by tmux, without a shell.
-* input: the text goes into a tmux paste buffer **on stdin**
+* input: refused (``busy``) while Claude Code shows a dialog, since the
+  Enter would answer it; refused for a session that has ended or whose tmux
+  session is not the one this agent started. The text goes into a tmux paste buffer **on stdin**
   (``load-buffer -``), then ``paste-buffer -p`` (bracketed paste, so a
   newline inside the text does not submit early) and, to submit,
   ``send-keys Enter``. Nothing is ever typed through ``send-keys`` text,
@@ -41,6 +43,15 @@ log = logging.getLogger(__name__)
 TMUX_TIMEOUT_S = 5.0
 WATCH_EVERY_S = 2.0
 TMUX_VERSION = re.compile(r"(\d+)\.(\d+)")
+# Claude Code's dialogs (permission and trust prompts) list numbered choices
+# with "1. Yes" first, and the Enter that submits typed text would answer
+# them. Its input box never shows such a line.
+DIALOG = re.compile(r"^\s*(?:[❯>]\s*)?1\.\s+Yes\b")
+# How many lines at the bottom of the pane are searched for one.
+DIALOG_LINES = 15
+# A tmux user option on the session: which Beacon session it runs, so a
+# different tmux session that later got the same name is never typed into.
+OWNER_OPTION = "@beacon_session"
 
 
 def session_name(session_id: str) -> str:
@@ -108,6 +119,20 @@ class Tmux:
         code, _ = await self.tmux("has-session", "-t", f"={name}")
         return code == 0
 
+    async def dialog_open(self, name: str) -> bool:
+        """Is Claude Code showing a dialog? True too when the pane cannot be
+        read: nothing is typed blind."""
+        code, out = await self.tmux("capture-pane", "-p", "-t", f"={name}:")
+        if code != 0:
+            return True
+        lines = [line for line in out.splitlines() if line.strip()][-DIALOG_LINES:]
+        return any(DIALOG.match(line) for line in lines)
+
+    async def owns(self, name: str, session_id: str) -> bool:
+        """Is tmux session ``name`` alive and the one started for ``session_id``?"""
+        code, out = await self.tmux("show-options", "-v", "-t", f"={name}:", OWNER_OPTION)
+        return code == 0 and out.strip() == session_id
+
     async def paste(self, name: str, text: str, *, submit: bool) -> None:
         buffer = f"{name}-in"
         code, out = await self.tmux("load-buffer", "-b", buffer, "-", stdin=text)
@@ -152,6 +177,7 @@ class Tmux:
             )  # fmt: skip
             if code != 0:
                 raise ActionFailed("spawn_failed", f"tmux new-session failed: {out.strip()[:200]}")
+            await self.tmux("set-option", "-t", f"={name}:", OWNER_OPTION, session_id)
             managed = Managed(
                 session_id=session_id,
                 mode="interactive",
@@ -164,22 +190,37 @@ class Tmux:
             )
             self.registry.add(managed)
         self._ensure_watcher()
+        result: dict[str, Any] = {
+            "session_id": session_id,
+            "mode": "interactive",
+            "tmux_session": name,
+        }
         if params.prompt is not None:
             await self._wait_ready(name)
-            await self.paste(name, params.prompt, submit=True)
-        return {"session_id": session_id, "mode": "interactive", "tmux_session": name}
+            # A dialog at start (trusting the folder, say) is the user's to
+            # answer: the prompt is not typed into it.
+            result["prompt_sent"] = not await self.dialog_open(name)
+            if result["prompt_sent"]:
+                await self.paste(name, params.prompt, submit=True)
+        return result
 
     async def send(self, managed: Managed, params: SendInput) -> dict[str, Any]:
         name = managed.tmux_target or session_name(managed.session_id)
-        if not await self.alive(name):
+        if managed.state == "exited":
+            raise ActionFailed("not_found", f"session {managed.session_id} has ended")
+        if not await self.owns(name, managed.session_id):
             await self._report(managed)
             raise ActionFailed("not_found", f"tmux session {name} is gone")
+        if await self.dialog_open(name):
+            raise ActionFailed(
+                "busy", "the session is showing a dialog; answer it in the terminal first"
+            )
         await self.paste(name, params.text, submit=params.submit)
         return {"session_id": managed.session_id, "mode": "interactive", "submitted": params.submit}
 
     async def stop(self, managed: Managed, params: StopSession) -> dict[str, Any]:
         name = managed.tmux_target or session_name(managed.session_id)
-        if not await self.alive(name):
+        if managed.state == "exited" or not await self.owns(name, managed.session_id):
             await self._report(managed)
             return {"session_id": managed.session_id, "already_exited": True}
         # Escape first: if Claude Code is showing a permission dialog, the
