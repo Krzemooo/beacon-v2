@@ -233,7 +233,12 @@ async def append_as(
     return await _append(db, project_id, content, provenance, now=now or now_utc())
 
 
-async def _lock_counter(db: AsyncSession, project_id: str) -> int:
+async def lock_counter(db: AsyncSession, project_id: str) -> int:
+    """Take the project's counter lock until the transaction ends; returns the next seq.
+
+    Everything that must be decided "one at a time per project" (allocating a
+    seq, giving a proposal its single verdict) starts here.
+    """
     lock = select(LedgerCounter.next_seq).where(LedgerCounter.project_id == project_id)
     next_seq = await db.scalar(lock.with_for_update())
     if next_seq is None:
@@ -269,7 +274,7 @@ async def _append(
     status_ttl_days: int = 7,
     rate_limit: int | None = None,
 ) -> Appended:
-    seq = await _lock_counter(db, project_id)
+    seq = await lock_counter(db, project_id)
 
     # now=EPOCH: an expired status entry still owns its id.
     existing = await queries.get_entry(db, project_id, content["id"], now=EPOCH)
