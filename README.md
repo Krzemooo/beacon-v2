@@ -45,10 +45,11 @@ on that machine (needs `curl` and `python3`). See [`reporter/README.md`](reporte
 Machines wired to Beacon v1 with the shared `BEACON_INGEST_SECRET` report here unchanged once their
 `BEACON_URL` points at this server. Each event carries one line of text (the command, the file
 path, the notification; see [what each hook says](reporter/README.md#what-each-hook-says)). Beacon
-redacts credential-shaped text in it, and in transcript turns, before storing it: the board, the live
-stream, the AI chat and the digests see `[withheld: possible secret]` in its place. Events stored
-before that (by an older Beacon, or before a scanner rule existed) are redacted by a job you run by
-hand, as often as you like: `docker compose exec worker beacon-worker enqueue redact_stored_events`.
+redacts credential-shaped text in it, in transcript turns and in the tmux capture before storing
+it: the board, the live stream, the AI chat and the digests see `[withheld: possible secret]` in
+its place. Events stored before that (by an older Beacon, or before a scanner rule existed) are
+redacted by a job you run by hand, as often as you like:
+`docker compose exec worker beacon-worker enqueue redact_stored_events`.
 It works through sessions and events in batches of 200 rows (append `'{"batch_size": 500}'` to
 change that, at most 1000), rewrites only rows whose text changes, and writes one audit row per
 batch with its counts.

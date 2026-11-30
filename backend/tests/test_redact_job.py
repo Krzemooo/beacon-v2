@@ -181,6 +181,49 @@ def test_the_audit_never_holds_the_text(settings: Settings) -> None:
     assert "c3c3" not in stored
 
 
+def test_the_job_redacts_a_stored_tmux_capture(settings: Settings) -> None:
+    _seed(settings)
+    credential = {"target": "main:0.0", "capture": f"$ gh auth login --with-token {GITHUB_TOKEN}"}
+    benign = {"target": "main:0.1", "capture": "$ uv run pytest -q\n12 passed"}
+
+    async def add_captures(db: AsyncSession) -> None:
+        at = now()
+        for event_id, tmux in (("e4", credential), ("e5", benign)):
+            db.add(
+                Event(
+                    event_id=event_id,
+                    session_id="s3",
+                    machine="mac-mini",
+                    tool="claude-code",
+                    status=SessionStatus.WAITING,
+                    message="Claude is waiting for your input",
+                    event_at=at,
+                    received_at=at,
+                    tmux=tmux,
+                )
+            )
+
+    run_db(settings, add_captures)
+    before = _versions(settings)
+
+    _run(settings, {})
+
+    captures = fetch(
+        settings, "SELECT event_id, tmux FROM events WHERE tmux IS NOT NULL ORDER BY 1"
+    )
+    assert [tuple(row) for row in captures] == [
+        ("e4", {"target": "main:0.0", "capture": f"$ gh auth login --with-token {WITHHELD}"}),
+        ("e5", benign),
+    ]
+    after = _versions(settings)
+    assert after["e5"] == before["e5"]
+    assert _audit(settings)[-1] == (
+        "system",
+        redact_job.AUDIT_ACTION,
+        "events: scanned 5, changed 3",
+    )
+
+
 @pytest.mark.parametrize(
     "payload",
     [{"table": "audit"}, {"batch_size": 0}, {"batch_size": 1001}, {"surprise": 1}],

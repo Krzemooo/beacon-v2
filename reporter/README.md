@@ -71,9 +71,9 @@ Every event carries one line of text for the board (`message`):
 | `StopFailure` | the error type |
 
 Beacon redacts credential-shaped text (tokens, keys, passwords, `Authorization` headers) in these
-lines and in transcript turns before it stores them; the board shows `[withheld: possible secret]`
-in its place. The line still travels to the server as it is: do not put secrets on a command line
-you run under Claude Code if the Beacon server is not yours.
+lines, in transcript turns and in the tmux capture before it stores them; the board shows
+`[withheld: possible secret]` in its place. The line still travels to the server as it is: do not
+put secrets on a command line you run under Claude Code if the Beacon server is not yours.
 
 ## Git context and the cache
 

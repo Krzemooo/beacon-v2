@@ -9,10 +9,11 @@ from typing import Any
 
 from beacon import secret_scan
 
-# The longest stored message and transcript turn: a longer message is cut, a
-# longer turn is refused by the ingest.
+# The longest stored message, transcript turn and tmux capture: a longer
+# message or capture is cut, a longer turn is refused by the ingest.
 MESSAGE_LIMIT = 2000
 TURN_LIMIT = 4000
+CAPTURE_LIMIT = 4000
 
 
 def redact_text(text: str, limit: int) -> str:
@@ -36,3 +37,11 @@ def redact_turns(turns: list[Any]) -> list[Any]:
         else turn
         for turn in turns
     ]
+
+
+def redact_capture(tmux: dict[str, Any]) -> dict[str, Any]:
+    """A stored tmux capture (``{"target": ..., "capture": ...}``) with the
+    captured text redacted. A capture without such text is left as it is."""
+    if not isinstance(tmux.get("capture"), str):
+        return tmux
+    return {**tmux, "capture": redact_text(tmux["capture"], CAPTURE_LIMIT)}

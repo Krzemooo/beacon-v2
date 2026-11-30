@@ -10,10 +10,11 @@ as you like:
 Each job handles one batch of rows in primary-key order and enqueues the next
 batch with a cursor: no transaction holds more than one batch, and a run that
 stops (a failed attempt, a restart) goes on from its last finished batch.
-Sessions (``last_message``) come first, then events (``message`` and the
-transcript turns). Only rows whose text the scanner changes are written, so a
-second run writes nothing. Each batch adds one audit row with its counts in
-``target``; the text itself is never logged or audited.
+Sessions (``last_message``) come first, then events (``message``, the
+transcript turns and the tmux capture). Only rows whose text the scanner
+changes are written, so a second run writes nothing. Each batch adds one
+audit row with its counts in ``target``; the text itself is never logged or
+audited.
 """
 
 from typing import Any, Literal
@@ -24,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
 from beacon.auth.principals import SYSTEM
-from beacon.ingest.redaction import MESSAGE_LIMIT, redact_text, redact_turns
+from beacon.ingest.redaction import MESSAGE_LIMIT, redact_capture, redact_text, redact_turns
 from beacon.models import AgentSession, Event
 from beacon.worker import jobs
 from beacon.worker.registry import handler
@@ -119,7 +120,7 @@ async def _redact_sessions(db: AsyncSession, cursor: Cursor) -> tuple[list[str],
 async def _redact_events(db: AsyncSession, cursor: Cursor) -> tuple[list[str], int]:
     """(the event ids scanned, how many rows were rewritten)."""
     query = (
-        select(Event.event_id, Event.message, Event.transcript)
+        select(Event.event_id, Event.message, Event.transcript, Event.tmux)
         .order_by(Event.event_id)
         .limit(cursor.batch_size)
     )
@@ -138,6 +139,10 @@ async def _redact_events(db: AsyncSession, cursor: Cursor) -> tuple[list[str], i
             transcript = redact_turns(row.transcript)
             if transcript != row.transcript:
                 values["transcript"] = transcript
+        if isinstance(row.tmux, dict):
+            tmux = redact_capture(row.tmux)
+            if tmux != row.tmux:
+                values["tmux"] = tmux
         if values:
             # Events are never updated by anything else, so no guard is needed.
             await db.execute(update(Event).where(Event.event_id == row.event_id).values(values))

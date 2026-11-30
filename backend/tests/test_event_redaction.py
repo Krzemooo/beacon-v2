@@ -258,10 +258,39 @@ def test_a_text_that_cannot_be_scanned_is_withheld_and_the_event_kept(
         hook_event_name="Stop",
         message="Bash: anything at all",
         transcript=[{"role": "user", "text": "anything"}],
+        tmux={"target": "main:0.0", "capture": "$ ls"},
     )
 
     assert _stored(settings, event) == (WITHHELD, WITHHELD)
     [row] = fetch(
-        settings, "SELECT transcript FROM events WHERE event_id = :id", id=event["event_id"]
+        settings,
+        "SELECT transcript, tmux FROM events WHERE event_id = :id",
+        id=event["event_id"],
     )
     assert row.transcript == [{"role": "user", "text": WITHHELD}]
+    assert row.tmux == {"target": "main:0.0", "capture": WITHHELD}
+
+
+@pytest.mark.parametrize(
+    ("capture", "expected"),
+    [
+        (
+            f"$ ls\nsrc  tests\n$ gh auth login --with-token {GITHUB_TOKEN}\n$ ",
+            f"$ ls\nsrc  tests\n$ gh auth login --with-token {WITHHELD}\n$ ",
+        ),
+        ("$ uv run pytest -q\n12 passed\n$ ", "$ uv run pytest -q\n12 passed\n$ "),
+    ],
+    ids=["credential-line", "benign"],
+)
+def test_a_tmux_capture_is_stored_redacted(
+    user_client: TestClient, settings: Settings, capture: str, expected: str
+) -> None:
+    event = _post(
+        user_client,
+        hook_event_name="Notification",
+        message="Claude is waiting for your input",
+        tmux={"target": "main:0.0", "capture": capture},
+    )
+
+    [row] = fetch(settings, "SELECT tmux FROM events WHERE event_id = :id", id=event["event_id"])
+    assert row.tmux == {"target": "main:0.0", "capture": expected}

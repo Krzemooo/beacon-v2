@@ -11,9 +11,9 @@ that can carry an answer, and some contributor had something to say: then
 ``beacon/hookout/compose.py``. v1 reporters never send that header, so they
 always get 204.
 
-Credential-shaped text in the event's message and transcript is replaced by
-the secret scanner's marker before anything is stored or announced (see
-``_redacted``); the event itself is always kept.
+Credential-shaped text in the event's message, transcript and tmux capture is
+replaced by the secret scanner's marker before anything is stored or announced
+(see ``_redacted``); the event itself is always kept.
 """
 
 import json
@@ -37,7 +37,7 @@ from beacon.domain.sessions import announce
 from beacon.domain.status import SessionStatus, status_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
-from beacon.ingest.redaction import MESSAGE_LIMIT, TURN_LIMIT, redact_text
+from beacon.ingest.redaction import CAPTURE_LIMIT, MESSAGE_LIMIT, TURN_LIMIT, redact_text
 from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
 
 log = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ Message = Annotated[str | None, _truncate(MESSAGE_LIMIT)]
 
 class TmuxCapture(BaseModel):
     target: str = Field(max_length=200)
-    capture: Annotated[str, _truncate(4000)]
+    capture: Annotated[str, _truncate(CAPTURE_LIMIT)]
 
 
 class TranscriptTurn(BaseModel):
@@ -140,12 +140,13 @@ def _answer(body: str | None) -> Response:
 
 
 def _redacted(event: IngestEvent) -> IngestEvent:
-    """``event`` with credential-shaped text in its message and transcript
-    replaced by the scanner's marker.
+    """``event`` with credential-shaped text in its message, transcript and
+    tmux capture replaced by the scanner's marker.
 
     Every input is bounded (a message of 2000 characters, at most 40 turns
-    of 4000) and the scanner is linear, so this costs a bounded amount of
-    work per event. It never raises: a hook event is kept, never refused.
+    of 4000, a capture of 4000) and the scanner is linear, so this costs a
+    bounded amount of work per event. It never raises: a hook event is kept,
+    never refused.
     """
     message = redact_text(event.message, MESSAGE_LIMIT) if event.message is not None else None
     transcript = (
@@ -156,7 +157,12 @@ def _redacted(event: IngestEvent) -> IngestEvent:
         if event.transcript is not None
         else None
     )
-    return event.model_copy(update={"message": message, "transcript": transcript})
+    tmux = (
+        event.tmux.model_copy(update={"capture": redact_text(event.tmux.capture, CAPTURE_LIMIT)})
+        if event.tmux is not None
+        else None
+    )
+    return event.model_copy(update={"message": message, "transcript": transcript, "tmux": tmux})
 
 
 @router.post(
