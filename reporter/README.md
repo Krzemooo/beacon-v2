@@ -57,6 +57,22 @@ Revoke the machine in the panel as well.
 | `BEACON_PERMISSIONS=1` | let Beacon auto-allow a permission prompt for a tool the current task was granted (off by default) |
 | `BEACON_TLS_ALLOW_LEGACY_CA=1` | accept a private CA without `keyUsage` |
 
+## What each hook says
+
+Every event carries one line of text for the board (`message`):
+
+| Hook | Message |
+|---|---|
+| `PreToolUse`, `PostToolUse`, `PermissionRequest` | `Tool: detail`, cut at 200 characters. The detail is the first of these tool inputs that is set: `command` (Bash), `file_path`, `notebook_path`, `pattern` (Grep, Glob), `query` (WebSearch), `description` (Task). Just the tool name when there is none. `PostToolUse` repeats the `PreToolUse` line so the board still shows what the tool did after it finished; what the tool returned is never sent. |
+| `PostToolUseFailure` | `Tool: <the tool's response>`, cut at 200 characters |
+| `Notification` | the notification text, up to 2000 characters |
+| `UserPromptSubmit` | the prompt, 200 characters |
+| `Stop` | the last assistant message, 200 characters |
+| `StopFailure` | the error type |
+
+The command or path is sent as it is: do not put secrets on a command line you run under Claude
+Code if the Beacon server is not yours.
+
 ## Git context and the cache
 
 Every event carries the working directory's `origin` remote, and `SessionStart`,
