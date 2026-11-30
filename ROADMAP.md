@@ -176,9 +176,10 @@ system can support.
 
 ## Design only
 
-A redesign of the panel exists as a static mock-up
-([README, Where the design is heading](README.md#where-the-design-is-heading)). None of it is
-implemented; the shipped panel is the plainer one in the README's screenshots.
+A redesign of the panel exists as a static mock-up of four pages: Sessions, Tasks, Chat and
+Review ([README, Where the design is heading](README.md#where-the-design-is-heading)). None of it
+is implemented. The README's tour shows the mock-up for those four pages and real captures of
+the shipped, plainer panel for four other pages.
 
 - **Dark only**, flat, with a sidebar and a top bar.
 - **Gold is an accent, never a status.** A status is always an icon plus a word; a session's
