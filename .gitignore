@@ -13,9 +13,6 @@ dist/
 compose.override.yaml
 *.tsbuildinfo
 
-# Local AI tool state
-.claude/worktrees/
-.claude/settings.local.json
-
-# Audit reports belong in the KB (the repository is public)
-.ai/audits/
+# Local AI tooling (development only, not part of the repository)
+.ai/
+.claude/
