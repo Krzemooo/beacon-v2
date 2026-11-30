@@ -19,6 +19,7 @@ function machine(overrides: Partial<MachineSummary> = {}): MachineSummary {
     last_seen_at: null,
     revoked_at: null,
     audience: "cloud",
+    agent: { enabled: false, available: true, state: "not_installed" },
     ...overrides,
   };
 }

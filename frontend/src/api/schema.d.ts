@@ -519,6 +519,49 @@ export interface paths {
         patch: operations["update_machine_api_machines__machine_id__patch"];
         trace?: never;
     };
+    "/api/machines/{machine_id}/agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Agent Enabled
+         * @description Let (or stop letting) Beacon start and stop sessions on this machine.
+         *
+         *     Human only, audited. Idempotent: setting the current value changes and
+         *     records nothing.
+         */
+        patch: operations["set_agent_enabled_api_machines__machine_id__agent_patch"];
+        trace?: never;
+    };
+    "/api/machines/{machine_id}/agent/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Actions
+         * @description The machine's most recent agent actions, newest first.
+         */
+        get: operations["list_agent_actions_api_machines__machine_id__agent_actions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machines/{machine_id}/revoke": {
         parameters: {
             query?: never;
@@ -1260,6 +1303,91 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /**
+         * AgentActionOut
+         * @description One row of the Machines page's action list. ``result`` can hold
+         *     session output (the agent's report): show it as text, never as markup.
+         */
+        AgentActionOut: {
+            /** Action Id */
+            action_id: string;
+            /** Actor Id */
+            actor_id: string;
+            /** Actor Kind */
+            actor_kind: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Code */
+            error_code: string | null;
+            /** Error Message */
+            error_message: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Kind */
+            kind: string;
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Result */
+            result: {
+                [key: string]: unknown;
+            } | null;
+            /** Sent At */
+            sent_at: string | null;
+            /** Session Id */
+            session_id: string | null;
+            /** State */
+            state: string;
+        };
+        /**
+         * AgentStatus
+         * @description The Machines page's Agent column for one machine.
+         */
+        AgentStatus: {
+            /** Agent Version */
+            agent_version?: string | null;
+            /** Available */
+            available: boolean;
+            /** Capabilities */
+            capabilities?: {
+                [key: string]: unknown;
+            } | null;
+            /** Close Code */
+            close_code?: number | null;
+            /** Connected At */
+            connected_at?: string | null;
+            /** Disconnected At */
+            disconnected_at?: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Last Heartbeat At */
+            last_heartbeat_at?: string | null;
+            /** Managed Sessions */
+            managed_sessions?: number | null;
+            /** Platform */
+            platform?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "not_installed" | "connected" | "offline";
+        };
+        /** AgentToggle */
+        AgentToggle: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** AiStatus */
         AiStatus: {
             /** Configured */
@@ -1873,6 +2001,7 @@ export interface components {
         };
         /** MachineSummary */
         MachineSummary: {
+            agent: components["schemas"]["AgentStatus"];
             /**
              * Audience
              * @enum {string}
@@ -2202,6 +2331,8 @@ export interface components {
             session_id: string;
             /** Stale */
             stale: boolean;
+            /** Started By Beacon */
+            started_by_beacon: boolean;
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
@@ -2252,6 +2383,8 @@ export interface components {
             session_id: string;
             /** Stale */
             stale: boolean;
+            /** Started By Beacon */
+            started_by_beacon: boolean;
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
@@ -3421,6 +3554,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MachineSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_enabled_api_machines__machine_id__agent_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentToggle"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MachineSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_actions_api_machines__machine_id__agent_actions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                machine_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentActionOut"][];
                 };
             };
             /** @description Validation Error */

@@ -38,6 +38,10 @@ x-beacon-env: &beacon-env
   BEACON_AI_EMBED_QUERY_PREFIX: ${BEACON_AI_EMBED_QUERY_PREFIX:-}
   BEACON_AI_PROPOSAL_TTL_SECONDS: ${BEACON_AI_PROPOSAL_TTL_SECONDS:-86400}
   BEACON_AI_LEDGER_AUDIENCE: ${BEACON_AI_LEDGER_AUDIENCE:-cloud}
+  # The machine agent; off unless BEACON_AGENT_ENABLED=true (docs/agent.md).
+  BEACON_AGENT_ENABLED: ${BEACON_AGENT_ENABLED:-false}
+  BEACON_AGENT_ACTION_TTL_SECONDS: ${BEACON_AGENT_ACTION_TTL_SECONDS:-60}
+  BEACON_AGENT_LIST_TTL_SECONDS: ${BEACON_AGENT_LIST_TTL_SECONDS:-15}
   # Day boundaries of the KB's daily log pages follow this time zone.
   TZ: ${TZ:-UTC}
   # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.

@@ -37,6 +37,8 @@ from beacon.hub import Hub, Message
 log = logging.getLogger(__name__)
 
 CHANNEL = "beacon_events"
+# Wakes the app process that holds a machine agent's socket (PLAN-004 §2.5).
+AGENT_DISPATCH_CHANNEL = "beacon_agent_dispatch"
 # Postgres requires a NOTIFY payload strictly shorter than 8000 bytes, so the
 # largest one that can travel inline is 7999.
 MAX_PAYLOAD_BYTES = 7999
@@ -164,6 +166,11 @@ class Listener:
         if full is not None:
             self.hub.publish(full)
 
+    def on_reconnected(self) -> None:
+        """Called after every successful reconnect (not the first connect).
+        Anything sent while we were away is lost, so tell panels to reload."""
+        self.hub.publish({"type": "resync"})
+
     async def _hold(self, connection: asyncpg.Connection) -> None:
         """Return when the connection is gone: either asyncpg says it was
         terminated, or a periodic ``SELECT 1`` fails."""
@@ -201,8 +208,7 @@ class Listener:
                 # delivered, so nothing was missed), while any failure after
                 # a successful listen still sends one on the next success.
                 if not first:
-                    # Anything sent while we were away is lost; tell panels.
-                    self.hub.publish({"type": "resync"})
+                    self.on_reconnected()
                 first = False
                 await self._hold(connection)
                 log.warning("LISTEN connection lost; reconnecting")

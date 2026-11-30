@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import projects
+from beacon.agents.linking import started_by_beacon
 from beacon.api.deps import CurrentUser, Db, SettingsDep
 from beacon.api.schemas import EventSummary, SessionDetail, SessionSummary
 from beacon.clock import utcnow
@@ -29,8 +30,13 @@ async def _session_message(db: AsyncSession, session_id: str, settings: Settings
     row = await db.get(AgentSession, session_id)
     if row is None:
         return None
-    summary = SessionSummary.build(row, utcnow(), settings.stale_after)
+    summary = await _summary(db, row, settings)
     return {"type": "session", "session": summary.model_dump(mode="json")}
+
+
+async def _summary(db: AsyncSession, row: AgentSession, settings: Settings) -> SessionSummary:
+    linked = await started_by_beacon(db, [row.session_id])
+    return SessionSummary.build(row, utcnow(), settings.stale_after, started_by_beacon=bool(linked))
 
 
 LIST_LIMIT = 500
@@ -47,9 +53,15 @@ async def list_sessions(
         # mistaken for "a project with no sessions".
         found = await projects.get_by_slug(db, project)
         query = query.where(AgentSession.project_id == found.project_id)
-    rows = await db.scalars(query.limit(LIST_LIMIT))
+    rows = list(await db.scalars(query.limit(LIST_LIMIT)))
+    linked = await started_by_beacon(db, [row.session_id for row in rows])
     now = utcnow()
-    return [SessionSummary.build(row, now, settings.stale_after) for row in rows]
+    return [
+        SessionSummary.build(
+            row, now, settings.stale_after, started_by_beacon=row.session_id in linked
+        )
+        for row in rows
+    ]
 
 
 @router.get("/{session_id}", response_model=SessionDetail)
@@ -63,7 +75,7 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
         .order_by(Event.received_at.desc())
         .limit(RECENT_EVENTS)
     )
-    summary = SessionSummary.build(row, utcnow(), settings.stale_after)
+    summary = await _summary(db, row, settings)
     # `**summary.model_dump()` unpacks the summary's fields as keyword
     # arguments, so the detail is "the summary plus recent_events".
     return SessionDetail(
@@ -86,4 +98,4 @@ async def acknowledge(
     user saw. Idempotent."""
     row = await acknowledge_session(db, session_id, body.seen_event_received_at, settings)
     await db.commit()
-    return SessionSummary.build(row, utcnow(), settings.stale_after)
+    return await _summary(db, row, settings)

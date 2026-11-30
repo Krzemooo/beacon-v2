@@ -32,6 +32,8 @@ dependencies = [
 beacon-hash-password = "beacon.auth.passwords:main"
 # The background worker (a second compose service from the same image).
 beacon-worker = "beacon.worker.main:main"
+# Send one action to a machine's agent by hand (an operator's check).
+beacon-agent-dispatch = "beacon.agents.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
