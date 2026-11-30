@@ -197,3 +197,19 @@ def test_redact_is_idempotent() -> None:
     once = secret_scan.redact(f"export DB_PASSWORD=hunter2hunter2 {TOKEN}")
     assert secret_scan.redact(once) == once
     assert secret_scan.scan([once], OUTBOUND_RULES) is None
+
+
+def test_redact_or_withhold_redacts_like_redact() -> None:
+    text = f"export DB_PASSWORD=hunter2hunter2 {TOKEN}"
+    assert secret_scan.redact_or_withhold(text) == secret_scan.redact(text)
+
+
+def test_redact_or_withhold_withholds_the_whole_text_when_scanning_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(text: str, rules: object = None) -> str:
+        raise RuntimeError("scanner failure")
+
+    monkeypatch.setattr(secret_scan, "redact", broken)
+
+    assert secret_scan.redact_or_withhold("any text at all") == WITHHELD

@@ -59,6 +59,9 @@ session produced is attacker-controlled text** (it may have read a malicious web
   escaping the root (`kb/paths.py` is the reference); never `open()` a client-supplied path directly.
 - **Deserialization:** `yaml.safe_load` only; no `pickle`, `eval`, `exec`, `subprocess(shell=True)`,
   `os.system`; if a subprocess is unavoidable: argument list, absolute binary, minimal env, timeout.
+- **Hook text:** the ingest stores an event's message and transcript turns only after
+  `ingest/redaction.py`, which never refuses an event; a new free-text field from reporters goes
+  through it too.
 - **Errors:** return generic messages to clients; log details server-side; stack traces never in
   responses; auth failures do not reveal whether an account/machine exists.
 - **Logging/audit:** security-relevant actions (login, enroll, token use, grant change, action

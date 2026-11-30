@@ -11,7 +11,9 @@ Code: `backend/src/beacon/board/`, `backend/src/beacon/domain/tasks.py`, `api/ta
 ## Two status axes
 
 A **session's** status (`idle`, `working`, `waiting`, ...) is derived from its hooks: what the
-agent process is doing right now. Beacon never chooses it.
+agent process is doing right now. Beacon never chooses it. Each hook's one line of text (the
+session's last message on the board) is stored with credential-shaped text already replaced by
+`[withheld: possible secret]`.
 
 A **task's** status is chosen: how the work is going.
 

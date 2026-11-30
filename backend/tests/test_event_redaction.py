@@ -1,0 +1,267 @@
+"""Credential-shaped text in hook events is redacted before it is stored.
+
+A hook event is telemetry: it is never refused for what its text says. Each
+test posts a real event and reads both places the text lands: the session's
+``last_message`` and the event row.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from beacon import secret_scan
+from beacon.config import Settings
+from beacon.secret_scan import WITHHELD
+from tests.board_helpers import fetch
+from tests.conftest import auth_for, make_event
+
+# Synthetic values built from repeated characters: nothing here is a real credential.
+GITHUB_TOKEN = "ghp_" + "a1" * 20
+BEARER = "Bearer " + "b2" * 15
+CLOUD_KEY = "AKIA" + "Z" * 16
+API_KEY = "sk-" + "x" * 30
+PEM_HEADER = "-----BEGIN OPENSSH PRIVATE KEY-----"
+
+
+def _post(client: TestClient, **overrides: Any) -> dict[str, Any]:
+    event = make_event(**overrides)
+    response = client.post("/events", json=event, headers=auth_for(event))
+    assert response.status_code == 204, response.text
+    assert response.content == b""
+    return event
+
+
+def _stored(settings: Settings, event: dict[str, Any]) -> tuple[str | None, str | None]:
+    """(``sessions.last_message``, ``events.message``) for ``event``."""
+    [session] = fetch(
+        settings, "SELECT last_message FROM sessions WHERE session_id = :id", id=event["session_id"]
+    )
+    [stored] = fetch(
+        settings, "SELECT message FROM events WHERE event_id = :id", id=event["event_id"]
+    )
+    return session.last_message, stored.message
+
+
+@pytest.mark.parametrize(
+    ("hook", "message", "expected"),
+    [
+        (
+            "PreToolUse",
+            f"Bash: gh auth login --with-token {GITHUB_TOKEN}",
+            f"Bash: gh auth login --with-token {WITHHELD}",
+        ),
+        (
+            "PreToolUse",
+            f'Bash: curl -H "Authorization: {BEARER}" https://api.example.com/v1',
+            f'Bash: curl -H "Authorization: {WITHHELD}" https://api.example.com/v1',
+        ),
+        (
+            "PreToolUse",
+            f"Bash: AWS_ACCESS_KEY_ID={CLOUD_KEY} aws s3 ls",
+            f"Bash: AWS_ACCESS_KEY_ID={WITHHELD} aws s3 ls",
+        ),
+        (
+            "PreToolUse",
+            "Bash: mysql -u app --password=hunter2hunter2 shop",
+            f"Bash: mysql -u app --{WITHHELD} shop",
+        ),
+        (
+            "PostToolUse",
+            f"Bash: export GITHUB_TOKEN={'c3' * 10} && gh pr list",
+            f"Bash: export GITHUB_{WITHHELD} && gh pr list",
+        ),
+        (
+            "PostToolUseFailure",
+            "Bash: fatal: could not read from https://deploy:hunter2hunter2@git.example.com/r.git",
+            f"Bash: fatal: could not read from {WITHHELD}git.example.com/r.git",
+        ),
+        # A private key cannot be cut out span by span: the whole text goes.
+        (
+            "PreToolUse",
+            f"Bash: printf '{PEM_HEADER}\\nb3BlbnNzaC1rZXktdjEAAAAA' > id_test",
+            WITHHELD,
+        ),
+        (
+            "Notification",
+            "Claude needs your input: set password: hunter2hunter2 to continue",
+            f"Claude needs your input: set {WITHHELD} to continue",
+        ),
+        (
+            "Stop",
+            f"Done. I called the API with {API_KEY} and it answered.",
+            f"Done. I called the API with {WITHHELD} and it answered.",
+        ),
+        (
+            "UserPromptSubmit",
+            f"push with {GITHUB_TOKEN} please",
+            f"push with {WITHHELD} please",
+        ),
+    ],
+    ids=[
+        "token-argument",
+        "authorization-header",
+        "cloud-key",
+        "password-flag",
+        "export-token",
+        "url-credentials",
+        "private-key",
+        "notification",
+        "stop",
+        "prompt",
+    ],
+)
+def test_a_credential_in_the_message_is_redacted_before_it_is_stored(
+    user_client: TestClient, settings: Settings, hook: str, message: str, expected: str
+) -> None:
+    event = _post(user_client, hook_event_name=hook, message=message)
+
+    assert _stored(settings, event) == (expected, expected)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Bash: uv run pytest -q tests/test_events.py",
+        "Edit: /home/dev/beacon/src/żółw.py  ",
+        "Bash: export API_TOKEN=${TOKEN} && make deploy",
+        'Bash: curl -H "Authorization: Bearer $TOKEN" https://api.example.com',
+        "Bash: gh auth login --with-token <your token>",
+        "Notification: paste token: <your token> into the prompt",
+    ],
+    ids=["benign", "non-ascii", "env-reference", "shell-variable", "angle-placeholder", "prose"],
+)
+def test_text_without_a_credential_is_stored_byte_for_byte(
+    user_client: TestClient, settings: Settings, message: str
+) -> None:
+    event = _post(user_client, hook_event_name="PreToolUse", message=message)
+
+    assert _stored(settings, event) == (message, message)
+
+
+def test_an_event_without_a_message_stays_without_one(
+    user_client: TestClient, settings: Settings
+) -> None:
+    event = _post(user_client, hook_event_name="StopFailure", message=None)
+
+    assert _stored(settings, event) == (None, None)
+
+
+def test_a_credential_in_a_transcript_turn_is_redacted(
+    user_client: TestClient, settings: Settings
+) -> None:
+    transcript = [
+        {"role": "user", "text": f"use {GITHUB_TOKEN} for the release"},
+        {"role": "assistant", "text": "Released."},
+    ]
+
+    event = _post(user_client, hook_event_name="Stop", transcript=transcript)
+
+    [row] = fetch(
+        settings, "SELECT transcript FROM events WHERE event_id = :id", id=event["event_id"]
+    )
+    assert row.transcript == [
+        {"role": "user", "text": f"use {WITHHELD} for the release"},
+        {"role": "assistant", "text": "Released."},
+    ]
+
+
+def test_an_oversize_message_is_redacted_and_truncated(
+    user_client: TestClient, settings: Settings
+) -> None:
+    message = f"Bash: deploy --token={'d4' * 10} " + "x" * 10_000
+
+    event = _post(user_client, hook_event_name="Notification", message=message)
+
+    expected = (f"Bash: deploy --{WITHHELD} " + "x" * 10_000)[:2000]
+    assert _stored(settings, event) == (expected, expected)
+
+
+def test_redaction_never_makes_a_message_longer_than_the_limit(
+    user_client: TestClient, settings: Settings
+) -> None:
+    # Each short secret becomes the longer marker.
+    message = " ".join(["password=hunter2"] * 200)[:2000]
+
+    event = _post(user_client, hook_event_name="Notification", message=message)
+
+    last_message, stored = _stored(settings, event)
+    assert last_message == stored
+    assert stored is not None
+    assert len(stored) == 2000
+    assert "hunter2" not in stored
+
+
+def test_a_retried_post_with_a_credential_is_still_stored_once(
+    user_client: TestClient, settings: Settings
+) -> None:
+    event = make_event(hook_event_name="PreToolUse", message=f"Bash: echo {GITHUB_TOKEN}")
+
+    statuses = [
+        user_client.post("/events", json=event, headers=auth_for(event)).status_code
+        for _ in range(2)
+    ]
+
+    assert statuses == [204, 204]
+    rows = fetch(settings, "SELECT message FROM events WHERE event_id = :id", id=event["event_id"])
+    assert [row.message for row in rows] == [f"Bash: echo {WITHHELD}"]
+
+
+def test_an_older_event_with_a_credential_does_not_replace_the_newer_message(
+    user_client: TestClient, settings: Settings
+) -> None:
+    now = datetime.now(UTC)
+    _post(user_client, hook_event_name="Stop", message="All done.", timestamp=now.isoformat())
+    late = _post(
+        user_client,
+        hook_event_name="PreToolUse",
+        message=f"Bash: echo {GITHUB_TOKEN}",
+        timestamp=(now - timedelta(seconds=5)).isoformat(),
+    )
+
+    assert _stored(settings, late) == ("All done.", f"Bash: echo {WITHHELD}")
+
+
+def test_the_live_stream_carries_only_the_redacted_message(user_client: TestClient) -> None:
+    hub = user_client.app.state.hub  # type: ignore[attr-defined]
+    with hub.subscribe() as queue:
+        _post(user_client, hook_event_name="PreToolUse", message=f"Bash: echo {GITHUB_TOKEN}")
+        # Nobody awaits the queue here, so reading it synchronously is safe.
+        message = queue.get_nowait()
+
+    assert message["session"]["last_message"] == f"Bash: echo {WITHHELD}"
+    assert GITHUB_TOKEN not in str(message)
+
+
+def test_the_panel_reads_only_the_redacted_message(user_client: TestClient) -> None:
+    _post(user_client, hook_event_name="PreToolUse", message=f"Bash: echo {GITHUB_TOKEN}")
+
+    response = user_client.get("/api/sessions/session-1")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["last_message"] == f"Bash: echo {WITHHELD}"
+    assert [e["message"] for e in body["recent_events"]] == [f"Bash: echo {WITHHELD}"]
+
+
+def test_a_text_that_cannot_be_scanned_is_withheld_and_the_event_kept(
+    user_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(text: str, rules: Any = None) -> str:
+        raise RuntimeError("scanner failure")
+
+    monkeypatch.setattr(secret_scan, "redact", broken)
+
+    event = _post(
+        user_client,
+        hook_event_name="Stop",
+        message="Bash: anything at all",
+        transcript=[{"role": "user", "text": "anything"}],
+    )
+
+    assert _stored(settings, event) == (WITHHELD, WITHHELD)
+    [row] = fetch(
+        settings, "SELECT transcript FROM events WHERE event_id = :id", id=event["event_id"]
+    )
+    assert row.transcript == [{"role": "user", "text": WITHHELD}]

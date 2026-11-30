@@ -10,6 +10,10 @@ that can carry an answer, and some contributor had something to say: then
 ``200`` with ``{"hook_output": {...}, "granted_tool"?: "..."}``. See
 ``beacon/hookout/compose.py``. v1 reporters never send that header, so they
 always get 204.
+
+Credential-shaped text in the event's message and transcript is replaced by
+the secret scanner's marker before anything is stored or announced (see
+``_redacted``); the event itself is always kept.
 """
 
 import json
@@ -33,6 +37,7 @@ from beacon.domain.sessions import announce
 from beacon.domain.status import SessionStatus, status_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
+from beacon.ingest.redaction import MESSAGE_LIMIT, TURN_LIMIT, redact_text
 from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
 
 log = logging.getLogger(__name__)
@@ -45,7 +50,7 @@ def _truncate(limit: int) -> AfterValidator:
     return AfterValidator(lambda text: text[:limit] if text is not None else None)
 
 
-Message = Annotated[str | None, _truncate(2000)]
+Message = Annotated[str | None, _truncate(MESSAGE_LIMIT)]
 
 
 class TmuxCapture(BaseModel):
@@ -55,7 +60,7 @@ class TmuxCapture(BaseModel):
 
 class TranscriptTurn(BaseModel):
     role: str = Field(max_length=32)
-    text: str = Field(max_length=4000)
+    text: str = Field(max_length=TURN_LIMIT)
 
 
 # A machine's clock may be wrong. An event dated further ahead than this is
@@ -134,6 +139,26 @@ def _answer(body: str | None) -> Response:
     return Response(content=body, media_type="application/json")
 
 
+def _redacted(event: IngestEvent) -> IngestEvent:
+    """``event`` with credential-shaped text in its message and transcript
+    replaced by the scanner's marker.
+
+    Every input is bounded (a message of 2000 characters, at most 40 turns
+    of 4000) and the scanner is linear, so this costs a bounded amount of
+    work per event. It never raises: a hook event is kept, never refused.
+    """
+    message = redact_text(event.message, MESSAGE_LIMIT) if event.message is not None else None
+    transcript = (
+        [
+            turn.model_copy(update={"text": redact_text(turn.text, TURN_LIMIT)})
+            for turn in event.transcript
+        ]
+        if event.transcript is not None
+        else None
+    )
+    return event.model_copy(update={"message": message, "transcript": transcript})
+
+
 @router.post(
     "/events",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -159,6 +184,10 @@ async def ingest_event(
     if owner is not None and owner != event.machine:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "session belongs to another machine")
 
+    # Only after authentication, so an anonymous POST cannot make the server
+    # scan anything. From here on ``event`` holds only redacted text: nothing
+    # below can store or announce what the hook sent as it was.
+    event = _redacted(event)
     received_at = utcnow()
     new_status = status_for(event.hook_event_name, event.status)
     git_remote = normalize_remote(event.git_remote)
