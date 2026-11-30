@@ -34,22 +34,24 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-sessions-dark.webp">
-    <img src="docs/images/panel-sessions-light.webp" width="900"
-         alt="The Sessions board: eleven sessions on three machines with their status, project, last message and age; three of them are marked as needing you">
-  </picture>
+  <img src="docs/images/design-mockup-sessions.webp" width="900"
+       alt="Design mock-up of the planned Sessions page: a sidebar, a strip of five summary tiles, a session monitor table with one row per session, and a Needs you list of four sessions">
   <br>
-  <sub>The Sessions board. A real capture of the shipped panel, running on seeded sample data
-  (<a href="#about-the-screenshots">how the captures were made</a>).</sub>
+  <sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
 </p>
 
 > [!NOTE]
-> **Pre-release, published for reading.** Everything in the tour below is merged on `main` and
-> covered by CI. It has not been released, and it has been exercised only by its test suites, the
-> image smoke test and browser checks on a locally built image with a fake model server and a
-> throwaway knowledge base. See [Status](#status) for what is merged, planned and design-only, and
-> [License and contributions](#license-and-contributions) for how this repository is run.
+> **The pictures show the design; the bullets describe the code.** The dark panel in the pictures
+> is the design for the panel being built: a static mock-up with sample data, not implemented
+> yet. The panel in the repository today is a plainer one on the same API
+> ([real captures](#other-views-current-panel-shipped-ui)).
+>
+> **Pre-release, published for reading.** Everything the tour describes as working is merged on
+> `main` and covered by CI. It has not been released, and it has been exercised only by its test
+> suites, the image smoke test and browser checks on a locally built image with a fake model
+> server and a throwaway knowledge base. See [Status](#status) for what is merged, planned and
+> design-only, and [License and contributions](#license-and-contributions) for how this
+> repository is run.
 
 ## What Beacon is
 
@@ -89,19 +91,45 @@ commented, idiomatic style over clever style.
 
 ## A tour of the panel
 
-Every screenshot in this section is a real capture of the shipped panel, in the dark or light
-theme your browser asks for, on a throwaway stack with seeded placeholder data.
+The pictures of Sessions, Tasks, Chat and Review are the design for the panel being built: a
+static mock-up with sample data, dark only. None of it is implemented yet. The panel in the
+repository today is plainer and works on the same API; four of its pages are shown as real
+captures under [Other views](#other-views-current-panel-shipped-ui).
+
+Under each picture, the bullets describe what the code on `main` does today. The last bullet says
+where the design goes beyond it.
 
 ### Sessions: who is doing what, and who needs you
 
-The hero image above is this page. Each row is one Claude Code session.
+The picture at the top of this page is the Sessions page. Each row is one Claude Code session.
+
+<p align="center">
+  <img src="docs/images/design-mockup-sessions-kpis.webp" width="900"
+       alt="Design mock-up of a strip of five summary tiles: Needs you 4, Sessions 13 with a bar per status, Tasks in flight 4, Stale 2, Machines 4 of 5">
+  <br><sub>The summary strip. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="68%" align="center" valign="top">
+      <img src="docs/images/design-mockup-sessions-monitor.webp"
+           alt="Design mock-up of the session monitor: six rows with a status pill, the machine and project, a tool chip with the command or path, the task the session holds, and Ack on the rows that need you">
+      <br><sub>The session monitor. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+    </td>
+    <td width="32%" align="center" valign="top">
+      <img src="docs/images/design-mockup-sessions-needs-you.webp"
+           alt="Design mock-up of the Needs you list: four sessions, two waiting, one done and one failed, longest wait first, each with an Ack button">
+      <br><sub>The <em>Needs you</em> list. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+    </td>
+  </tr>
+</table>
 
 - **Status is derived, not reported.** The server maps the hook's name to a status with
   `status_for()` in [`domain/status.py`](backend/src/beacon/domain/status.py); what the reporter
   claims is used only for a hook the server does not know.
 - **Needs you** means `waiting`, `error` or `done` and not acknowledged since the session's last
   event. **Ack** silences a session only until its next event. The count is also in the browser
-  tab's title, as `(3) Beacon`.
+  tab's title, as `(4) Beacon`.
 - **Stale** means a live session has not reported for longer than its project's threshold
   (`BEACON_STALE_AFTER_SECONDS`, 900 by default; a project can set 60 s to 7 days). It is measured
   from Beacon's own receive time, so a machine with a wrong clock cannot look fresh.
@@ -110,17 +138,17 @@ The hero image above is this page. Each row is one Claude Code session.
   `resync` message and reloads.
 - **Redacted.** The one line of text each event carries (a command, a path, a notification) has
   credential-shaped text replaced by `[withheld: possible secret]` before it is stored.
+- **In the design, not in the panel yet:** the summary strip, the separate *Needs you* list, the
+  system status block in the sidebar, the tool chip in front of the last message, and a page per
+  session that a row opens. Today's panel has one table (status, machine, project, last message,
+  age, Ack, Quarantine) and the "N need you" count.
 
 ### Tasks: a board with leases
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-tasks-dark.webp">
-    <img src="docs/images/panel-tasks-light.webp" width="900"
-         alt="The task board with four columns: three queued tasks with Assign buttons, four in progress with the status of the session that holds them, two in review, two closed">
-  </picture>
-  <br><sub>Real capture, seeded sample data. Each in-progress card shows two badges: the task's
-  status and, below it, the status of the session that holds it.</sub>
+  <img src="docs/images/design-mockup-tasks.webp" width="900"
+       alt="Design mock-up of the task board with four lanes: three queued tasks with Assign buttons, four in progress with a lease box each, two in review with Judge it buttons, and the newest closed tasks">
+  <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
 </p>
 
 - **Assigning is a lease.** One atomic `UPDATE ... WHERE status = 'queued'` claims the task, and
@@ -135,20 +163,43 @@ The hero image above is this page. Each row is one Claude Code session.
   Only a human can set them.
 - **`done` lands in review.** A session reports with the MCP tool `task_report`; it takes no task
   id and acts only on the caller's own lease. A human closes the work.
+- **In the design, not in the panel yet:** the lease countdown and the permitted tools on the
+  board's cards (today the task's own page shows them) and the **Judge it** shortcut. Today's
+  board has the same four columns, and each in-progress card shows the task's status and the
+  status of the session that holds it.
+
+<details>
+<summary>Closer look: a lease on a card, and the review lane</summary>
+
+<br>
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/design-mockup-tasks-lease-card.webp" width="332"
+           alt="Design mock-up of one in-progress task card: its status tag, project, priority, attempt 1 of 3, a lease box that ends in 13 minutes if the session stays quiet, the session's status pill, and the permitted tools Bash and Edit">
+      <br><sub>Two badges on one card: the task's status as a square tag, the session's as a round
+      pill. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/images/design-mockup-tasks-review-lane.webp" width="332"
+           alt="Design mock-up of the review lane: two tasks a session reported done, each with a Judge it button">
+      <br><sub>A session says done; a human judges. Design mock-up of the planned panel (sample
+      data), not the shipped UI</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
 
 Design and safety notes: [`docs/board.md`](docs/board.md).
 
 ### Chat: the AI proposes, you decide
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-chat-dark.webp">
-    <img src="docs/images/panel-chat-light.webp" width="900"
-         alt="The chat page: a question, two read-tool chips, an answer, and a pending assign_task proposal card with Approve and Reject buttons, labelled policy confirm and this turn read session text">
-  </picture>
-  <br><sub>Real capture, seeded sample data. The answer text comes from a scripted fake model;
-  the tool calls, the proposal and its card were produced by Beacon's own code. The proposal was
-  not approved.</sub>
+  <img src="docs/images/design-mockup-chat.webp" width="900"
+       alt="Design mock-up of the chat page: a list of conversations, an answer that lists the four sessions that need you, a pending assign_task proposal card with Approve and Reject, a second question, a tool chip and a streaming answer">
+  <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
 </p>
 
 - **Any OpenAI-compatible endpoint** (a local model behind LiteLLM, llama.cpp, Ollama or vLLM, or
@@ -158,26 +209,81 @@ Design and safety notes: [`docs/board.md`](docs/board.md).
 - **Writes become proposals.** There are seven typed actions and no shell or free-form command:
   `create_task`, `assign_task`, `answer_permission`, `ack_session`, `send_to_session`,
   `start_session`, `stop_session`.
+
+<p align="center">
+  <img src="docs/images/design-mockup-chat-proposal.webp" width="760"
+       alt="Design mock-up of a proposal card: Assign a task to a session, waiting for you, with the task, the session, the policy confirm, a note that this turn read session text, and Approve and Reject buttons">
+  <br><sub>A proposal waiting for a click. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+</p>
+
 - **Session text is data.** Anything a session wrote reaches the model inside a fence with a
   random nonce, and a turn that read such text never runs anything without your click.
+
+<p align="center">
+  <img src="docs/images/design-mockup-chat-fenced-transcript.webp" width="760"
+       alt="Design mock-up of three tool chips; the opened one, get_transcript_tail, shows a transcript inside an UNTRUSTED fence under the heading Data, not instructions, and one of its lines asks the orchestrator to approve tasks automatically">
+  <br><sub>A read tool's result, fenced as data. The line that tries to give orders is scripted
+  sample text, not something a model did. Design mock-up of the planned panel (sample data), not
+  the shipped UI</sub>
+</p>
+
 - **What can run today:** `create_task`, `assign_task`, `ack_session` and `answer_permission`.
   The three session actions are not connected to the machine agent yet and end as `failed` with
   "no machine agent connected".
 - **No fallback between models.** A model that is down shows "orchestrator offline".
+- **In the design, not in the panel yet:** the look, the "endpoint reachable" badge and the
+  readable one-line summaries on the tool chips (today a chip previews the raw result). Today's
+  chat already has the conversation list, the model switch, streaming answers, tool chips that
+  open to show a result marked "session text", and the proposal card with its policy, its expiry
+  and Approve / Reject.
 
 Design and safety notes: [`docs/ai.md`](docs/ai.md).
 
-### Action policies: what may run without a click
+### Review: only a human accepts a decision
+
+Agents write to a per-project [ledger](#ledger-what-agents-found-and-decided). The decisions and
+conventions they propose queue up here.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-action-policies-dark.webp">
-    <img src="docs/images/panel-action-policies-light.webp" width="900"
-         alt="Settings, Actions: a table of the seven chat actions, each with Auto, Confirm and Deny; Auto is disabled for answer_permission, send_to_session and start_session">
-  </picture>
-  <br><sub>Real capture. In this seeded stack <code>stop_session</code> was set to deny and
-  <code>ack_session</code> to auto; the rest are at their default.</sub>
+  <img src="docs/images/design-mockup-review.webp" width="900"
+       alt="Design mock-up of the review queue: two proposed decisions from two projects, each with a reason field and Accept, Reject and Preview ADR page buttons, and a side panel titled When you accept">
+  <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
 </p>
+
+- **Agents only propose.** A decision or convention written by an agent is always `proposed`.
+- **Accept and Reject are human-only**, and a proposal gets exactly one verdict, even when two
+  clicks race.
+- **A verdict is a new entry** that copies the decision with its new status. Nothing is edited.
+- **Preview ADR page** shows the page that accepting would create in the knowledge base.
+- **In the design, not in the panel yet:** the look and the "When you accept" side panel. The
+  queue itself, the reason field, Accept, Reject and Preview ADR page are in today's panel.
+
+<details>
+<summary>Closer look: one proposal, and what accepting does</summary>
+
+<br>
+
+<table>
+  <tr>
+    <td width="70%" align="center" valign="top">
+      <img src="docs/images/design-mockup-review-card.webp"
+           alt="Design mock-up of one proposed decision: its project, its subject invoices/rounding, who proposed it and with what confidence, its reasoning, the earlier decision it replaces, and the Accept, Reject and Preview ADR page buttons">
+      <br><sub>One proposed decision. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+    </td>
+    <td width="30%" align="center" valign="top">
+      <img src="docs/images/design-mockup-review-when-you-accept.webp"
+           alt="Design mock-up of the When you accept panel: Beacon appends a verdict entry and edits nothing, the next free ADR page is created in the project's knowledge-base space, and a page you edited is never overwritten">
+      <br><sub>What accepting does. Design mock-up of the planned panel (sample data), not the shipped UI</sub>
+    </td>
+  </tr>
+</table>
+
+</details>
+
+### Action policies: what may run without a click
+
+Set under **Settings → Actions**
+([today's page](#other-views-current-panel-shipped-ui)).
 
 - **Three policies per action:** `auto` (runs as soon as it is proposed), `confirm` (a card with
   Approve and Reject) and `deny` (refused; the model is told not to retry). No setting means
@@ -190,15 +296,7 @@ Design and safety notes: [`docs/ai.md`](docs/ai.md).
 
 ### Ledger: what agents found and decided
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-project-ledger-dark.webp">
-    <img src="docs/images/panel-project-ledger-light.webp" width="900"
-         alt="A project's Ledger tab: a question, two accepted decisions, a proposed decision with Accept and Reject buttons and a finding, each with its author, age and confidence">
-  </picture>
-  <br><sub>Real capture, seeded sample data: the ledger of the placeholder project
-  <code>billing-api</code>.</sub>
-</p>
+Each project has a **Ledger** tab ([today's page](#other-views-current-panel-shipped-ui)).
 
 - **Append-only, enforced by the database.** A trigger refuses `UPDATE` and `DELETE`; a mistake
   is corrected by appending a retraction or a newer entry. Sequence numbers are gap-free per
@@ -217,34 +315,9 @@ Design and safety notes: [`docs/ai.md`](docs/ai.md).
 
 Design and safety notes: [`docs/ledger.md`](docs/ledger.md).
 
-### Review: only a human accepts a decision
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-review-queue-dark.webp">
-    <img src="docs/images/panel-review-queue-light.webp" width="900"
-         alt="The review queue with two proposed decisions from two projects, each with a reason field and Accept, Reject and Preview ADR page buttons">
-  </picture>
-  <br><sub>Real capture, seeded sample data.</sub>
-</p>
-
-- **Agents only propose.** A decision or convention written by an agent is always `proposed`.
-- **Accept and Reject are human-only**, and a proposal gets exactly one verdict, even when two
-  clicks race.
-- **A verdict is a new entry** that copies the decision with its new status. Nothing is edited.
-- **Preview ADR page** shows the page that accepting would create in the knowledge base.
-
 ### Knowledge base: decisions become pages
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-project-kb-dark.webp">
-    <img src="docs/images/panel-project-kb-light.webp" width="900"
-         alt="A project's KB tab: the accepted decisions and canonical pages Beacon read from the knowledge base, the digest and daily log pages Beacon wrote, and the ADR pages created for accepted decisions">
-  </picture>
-  <br><sub>Real capture, seeded sample data, against a folder of markdown files (not a
-  SilverBullet server).</sub>
-</p>
+Each project has a **KB** tab ([today's page](#other-views-current-panel-shipped-ui)).
 
 - **Two adapters, one contract:** a [SilverBullet](https://silverbullet.md) server (its `/.fs`
   API) or a plain folder of `.md` files. Off until `BEACON_KB_URL` is set, and read-only until
@@ -264,15 +337,8 @@ Design and safety notes: [`docs/kb.md`](docs/kb.md).
 
 ### Machines: one command to connect
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-machines-dark.webp">
-    <img src="docs/images/panel-machines-light.webp" width="900"
-         alt="The Machines page: the audience choice for a new machine, and three enrolled machines with hostname, enrolment age, last report, audience, Quarantine and Revoke">
-  </picture>
-  <br><sub>Real capture, seeded sample data: three placeholder machines enrolled with the real
-  install command.</sub>
-</p>
+Machines are added and listed on the **Machines** page
+([today's page](#other-views-current-panel-shipped-ui)).
 
 - **Add machine** shows one command. Its token is single use and expires after 30 minutes; the
   machine trades it for its own token, of which Beacon stores only the SHA-256.
@@ -291,7 +357,66 @@ Design and safety notes: [`docs/kb.md`](docs/kb.md).
 The panel also has **Projects** (repositories are mapped to projects by git remote), a task
 detail page, **Audit** (the append-only audit log) and **Settings** (knowledge-base and AI status).
 
-### About the screenshots
+### Other views, current panel (shipped UI)
+
+The redesign has mock-ups for four pages only. The four pages below have none yet, so this is the
+panel as it is in the repository today, in the dark or light theme your browser asks for.
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-action-policies-dark.webp">
+        <img src="docs/images/panel-action-policies-light.webp"
+             alt="Settings, Actions: a table of the seven chat actions, each with Auto, Confirm and Deny; Auto is disabled for answer_permission, send_to_session and start_session">
+      </picture>
+      <br><sub><strong>Settings → Actions.</strong> Current panel, real capture on sample data;
+      the redesign has no mock-up for this page yet</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-machines-dark.webp">
+        <img src="docs/images/panel-machines-light.webp"
+             alt="The Machines page: the audience choice for a new machine, and three enrolled machines with hostname, enrolment age, last report, audience, Quarantine and Revoke">
+      </picture>
+      <br><sub><strong>Machines.</strong> Current panel, real capture on sample data; the
+      redesign has no mock-up for this page yet</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-project-ledger-dark.webp">
+        <img src="docs/images/panel-project-ledger-light.webp"
+             alt="A project's Ledger tab: a question, two accepted decisions, a proposed decision with Accept and Reject buttons and a finding, each with its author, age and confidence">
+      </picture>
+      <br><sub><strong>A project's Ledger tab.</strong> Current panel, real capture on sample
+      data; the redesign has no mock-up for this page yet</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/panel-project-kb-dark.webp">
+        <img src="docs/images/panel-project-kb-light.webp"
+             alt="A project's KB tab: the accepted decisions and canonical pages Beacon read from the knowledge base, the digest and daily log pages Beacon wrote, and the ADR pages created for accepted decisions">
+      </picture>
+      <br><sub><strong>A project's KB tab.</strong> Current panel, real capture on sample data;
+      the redesign has no mock-up for this page yet</sub>
+    </td>
+  </tr>
+</table>
+
+### About the images
+
+**The design mock-ups** (Sessions, Tasks, Chat, Review):
+
+- They are frames of a static HTML mock-up with sample data, rendered in a browser at
+  1440 × 900 CSS pixels and downscaled to 1600 px wide. The smaller pictures are single elements
+  cut out of the same pages. No Beacon server is behind them.
+- Everything written in them is sample text: machine, project and task names, counts, clock
+  times and expiry times, the `ADR-005` page number, and the version in the sidebar
+  (`Beacon 2.0.0.dev0`; the backend's version today is `0.1.0`).
+
+**The captures of the current panel** (Settings → Actions, Machines, Ledger tab, KB tab):
 
 - They are viewport captures of the running panel at 1440 × 900 CSS pixels, built from this
   repository's `compose.yaml` and image on a throwaway stack, logged in through the real login
@@ -299,16 +424,13 @@ detail page, **Audit** (the append-only audit log) and **Settings** (knowledge-b
   the window had cut in half); nothing in the page was hidden or edited.
 - All data is placeholder data: machines `mac-mini`, `studio-laptop` and `build-box`, projects
   `billing-api`, `docs-site` and `infra`.
-- Machines were enrolled with the real install command and installer. Sessions, tasks and ledger
-  entries went in through the installed reporter, `beacon-log`, the HTTP API and the MCP tool
-  `task_report`.
-- The chat model was a scripted, OpenAI-compatible fake based on the repository's test fake
-  ([`backend/tests/fakes/openai_server.py`](backend/tests/fakes/openai_server.py)). Its answer
-  text is scripted; tool calls, tool results, the proposal and its card are real.
-- Ages ("Seen", "Enrolled", "13 h ago", the stale session) were set with `UPDATE` statements on
-  the throwaway database, because a fresh stack has nothing old. The final message of the two
-  `done` sessions was posted directly to `/events`.
-- The knowledge base was a folder of markdown files.
+- Machines were enrolled with the real install command and installer. Ledger entries went in
+  through the installed `beacon-log` and the HTTP API.
+- Ages ("Enrolled", "Last report", "13 h ago") were set with `UPDATE` statements on the
+  throwaway database, because a fresh stack has nothing old.
+- On the Actions page `stop_session` was set to deny and `ack_session` to auto; the rest are at
+  their default.
+- The knowledge base was a folder of markdown files, not a SilverBullet server.
 
 ## How it works
 
@@ -601,38 +723,9 @@ the limits that come with them.
 
 ## Where the design is heading
 
-The shipped panel is the plain one in the screenshots above. A redesign is planned and exists
-only as a static mock-up; none of it is implemented. The four images below are that mock-up.
-Names, numbers, version strings and times in them are sample text.
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/images/design-mockup-sessions.webp"
-           alt="Design mock-up of the planned Sessions page with a sidebar, a strip of five summary tiles, a session monitor table and a Needs you list">
-      <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/images/design-mockup-tasks.webp"
-           alt="Design mock-up of the planned task board with four lanes and lease timers on the in-progress cards">
-      <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/images/design-mockup-chat.webp"
-           alt="Design mock-up of the planned chat page with a conversation list, an answer and a pending proposal card">
-      <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/images/design-mockup-review.webp"
-           alt="Design mock-up of the planned review queue with two proposed decisions and a When you accept side panel">
-      <br><sub>Design mock-up of the planned panel (sample data), not the shipped UI</sub>
-    </td>
-  </tr>
-</table>
-
-What the design sets out to do:
+The dark panel in the [tour](#a-tour-of-the-panel) is a redesign that exists as a static mock-up
+of four pages: Sessions, Tasks, Chat and Review. Its implementation in `frontend/` has not
+started; the planned order of work is in the [roadmap](ROADMAP.md#design-only).
 
 - **Dark only**, in a flat style: a sidebar, a top bar, panes joined by hairlines.
 - **Gold is an accent, never a status.** It marks things you can press. A status is always an
@@ -640,7 +733,10 @@ What the design sets out to do:
 - **The two axes stay visibly apart:** a session's status is a round pill, a task's status a
   square tag.
 - **New surfaces built from data the API already returns:** a strip of summary tiles, a *Needs
-  you* pane, a system status block and a session detail page.
+  you* list, a system status block and a session detail page.
+- **Pages without a mock-up** (Machines, Projects, Audit, Settings, Login) are to take the new
+  shell and components; four of today's views are shown under
+  [Other views](#other-views-current-panel-shipped-ui).
 
 ## Status
 
@@ -662,7 +758,7 @@ released or deployed.
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
 | Adapters for other agent CLIs | 🔜 Planned | Claude Code is the only CLI wired. The ledger already takes entries from any agent. |
 | Packaging, upgrade path, operator docs, a release | 🔜 Planned | The backend's version is still `0.1.0`. |
-| Panel redesign, session detail page, summary tiles | 🎨 Design only | A static mock-up; see above. |
+| Panel redesign, session detail page, summary tiles | 🎨 Design only | A static mock-up of four pages, shown in the tour. Not implemented. |
 
 The full list, with pull request numbers, non-goals and open questions: [`ROADMAP.md`](ROADMAP.md).
 
