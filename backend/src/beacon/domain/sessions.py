@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from beacon import projects
 from beacon.agents.linking import started_by_beacon
 from beacon.api.schemas import SessionSummary
 from beacon.config import Settings
@@ -16,8 +17,9 @@ from beacon.realtime.bus import notify
 async def announce(db: AsyncSession, row: AgentSession, settings: Settings) -> None:
     """Tell open panels about this session once the transaction commits."""
     linked = await started_by_beacon(db, [row.session_id])
+    stale_after = await projects.stale_after_for(db, row.project_id, settings.stale_after)
     summary = SessionSummary.build(
-        row, datetime.now(UTC), settings.stale_after, started_by_beacon=bool(linked)
+        row, datetime.now(UTC), stale_after, started_by_beacon=bool(linked)
     )
     await notify(db, "session", {"session": summary.model_dump(mode="json")}, ref=row.session_id)
 

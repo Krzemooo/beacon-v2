@@ -56,6 +56,16 @@ machine's sessions (`X-Beacon-Session` header or a `session_id` tool argument); 
 `Origin` header (browsers) are refused. `BEACON_MCP_ENABLED=false` turns it off, and `/mcp` is then a
 plain 404. How to add it to Claude Code: [`reporter/README.md`](reporter/README.md#beacons-mcp-server).
 
+A live session that has not reported for `BEACON_STALE_AFTER_SECONDS` (900) is shown as **stale**.
+That is the server default; a project can set its own threshold, between 60 s and 7 days (604800 s),
+for example a longer one for sessions that run long silent builds. `null` goes back to the default,
+which `/api/health` shows as `stale_after_seconds`:
+
+```bash
+curl -X PATCH http://localhost:8000/api/projects/<slug> -b <cookie-jar> \
+  -H 'Content-Type: application/json' -d '{"stale_after_seconds": 3600}'
+```
+
 ### The task board
 
 **Tasks** in the panel queues work and leases each task to one running session. Out of the box

@@ -28,6 +28,7 @@ from beacon.realtime.bus import (
     notify,
     rehydrators,
 )
+from tests.ai_helpers import execute
 from tests.conftest import post_event
 
 
@@ -286,5 +287,27 @@ def test_a_rolled_back_assignment_announces_nothing(
             await db.commit()
         # The marker is the first frame: the rolled-back change sent none.
         assert await b.next() == {"type": "ping", "n": "marker"}
+
+    run(settings, scenario)
+
+
+def test_changing_the_threshold_announces_the_projects_sessions(
+    user_client: TestClient, settings: Settings
+) -> None:
+    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
+    _assign(user_client, "github.com/example/demo")
+    # Quiet for ten minutes: live under the 15-minute default.
+    execute(
+        settings,
+        "UPDATE sessions SET last_event_received_at = now() - interval '10 minutes'",
+    )
+
+    async def scenario(b: Bench) -> None:
+        await asyncio.to_thread(
+            user_client.patch, "/api/projects/demo", json={"stale_after_seconds": 60}
+        )
+        frame = await b.next()
+        assert frame["type"] == "session"
+        assert (frame["session"]["session_id"], frame["session"]["stale"]) == ("s-a", True)
 
     run(settings, scenario)

@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import secret_scan
 from beacon.config import Settings
-from beacon.domain.status import SessionStatus
+from beacon.domain.status import SessionStatus, effective_stale_after
 from beacon.kb import frontmatter, paths, sanitize
 from beacon.kb import panel_url as kb_panel_url
 from beacon.ledger import queries
@@ -251,12 +251,14 @@ async def build(
         )
         if e.recorded_at >= since
     ]
+    # Live by the board's rule: the project's own threshold, else the default.
+    stale_after = effective_stale_after(project.stale_after_seconds, settings.stale_after)
     active = await db.scalars(
         select(AgentSession)
         .where(
             AgentSession.project_id == pid,
             AgentSession.status != SessionStatus.DONE,
-            AgentSession.last_event_received_at >= now - settings.stale_after,
+            AgentSession.last_event_received_at >= now - stale_after,
         )
         .order_by(AgentSession.machine, AgentSession.tool, AgentSession.session_id)
     )

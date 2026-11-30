@@ -1,7 +1,10 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
 
 from beacon.config import Settings
 from beacon.main import create_app
+from tests.board_helpers import add_project, add_session
 from tests.conftest import post_event
 
 ACK_BODY = {"seen_event_received_at": "2026-01-01T00:00:00Z"}
@@ -98,3 +101,42 @@ def test_the_list_can_be_filtered_by_project(user_client: TestClient) -> None:
 
 def test_filtering_by_an_unknown_project_is_404(user_client: TestClient) -> None:
     assert user_client.get("/api/sessions", params={"project": "nope"}).status_code == 404
+
+
+def _three_quiet_sessions(settings: Settings) -> None:
+    """Three sessions, each silent for 20 minutes: one in a project that
+    calls a minute of silence stale, one in a project that allows an hour,
+    and one in no project (the server default, 15 minutes)."""
+    add_project(settings, "p-fast", "fast", stale_after_seconds=60)
+    add_project(settings, "p-slow", "slow", stale_after_seconds=3600)
+    quiet = timedelta(minutes=20)
+    add_session(settings, "in-fast", project_id="p-fast", seen_ago=quiet)
+    add_session(settings, "in-slow", project_id="p-slow", seen_ago=quiet)
+    add_session(settings, "no-project", seen_ago=quiet)
+
+
+def test_the_list_uses_each_projects_own_threshold(
+    user_client: TestClient, settings: Settings
+) -> None:
+    _three_quiet_sessions(settings)
+
+    listed = user_client.get("/api/sessions").json()
+
+    assert {s["session_id"]: s["stale"] for s in listed} == {
+        "in-fast": True,
+        "in-slow": False,
+        "no-project": True,
+    }
+
+
+def test_one_session_uses_its_projects_threshold(
+    user_client: TestClient, settings: Settings
+) -> None:
+    _three_quiet_sessions(settings)
+
+    stale = {
+        session_id: user_client.get(f"/api/sessions/{session_id}").json()["stale"]
+        for session_id in ("in-fast", "in-slow", "no-project")
+    }
+
+    assert stale == {"in-fast": True, "in-slow": False, "no-project": True}
