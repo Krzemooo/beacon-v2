@@ -15,8 +15,8 @@ a hosted one). Without a model configured, everything except the chat still work
 > **Status: pre-release (v2.0 in development).** On `main`: aggregation (machines report Claude
 > Code hook events; the panel shows every session live, with staleness, alerts and acknowledgement,
 > behind a password, and adds a machine with one command), the task board, the agent ledger, the
-> knowledge-base link and the AI chat with actions. In review: the machine agent. Not built yet:
-> notifications and adapters, and packaged deployment. See [`docs/roadmap.md`](docs/roadmap.md).
+> knowledge-base link, the AI chat with actions and the machine agent (off by default). Not built
+> yet: notifications and adapters, and packaged deployment. See [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Run it
 
