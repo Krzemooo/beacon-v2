@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "type": "action",
+  "id": "0b8f6d5e-6c1a-4f53-9f0e-1a2b3c4d5e16",
+  "ts": "2026-11-28T12:00:00Z",
+  "data": {
+    "action_id": "4d5e6f7a-8b9c-4d0e-8f1a-2b3c4d5e6f7a",
+    "kind": "run_command",
+    "expires_at": "2026-11-28T12:01:00Z",
+    "params": {
+      "command": "id"
+    }
+  }
+}

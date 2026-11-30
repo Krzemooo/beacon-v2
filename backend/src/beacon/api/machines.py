@@ -8,15 +8,20 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, machines
+from beacon.agents import dispatch, presence
+from beacon.agents.presence import AgentStatus
+from beacon.agents.protocol import CLOSE_REVOKED
+from beacon.agents.wake import request_close
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
 from beacon.ids import new_id
-from beacon.models import Enrollment, Machine
+from beacon.models import AgentConnection, Enrollment, Machine
 
 # Panel routes (cookie) and machine routes (token or nothing) are separate
 # routers so the login requirement cannot be forgotten on one panel route.
@@ -64,9 +69,13 @@ class MachineSummary(BaseModel):
     last_seen_at: datetime | None
     revoked_at: datetime | None
     audience: Audience
+    # The machine agent (PLAN-009): opt-in, presence, what it can do.
+    agent: AgentStatus
 
 
-def _summary(row: Machine) -> MachineSummary:
+def _summary(
+    row: Machine, conn: AgentConnection | None, settings: Settings, now: datetime
+) -> MachineSummary:
     return MachineSummary(
         machine_id=row.machine_id,
         name=row.name,
@@ -75,7 +84,13 @@ def _summary(row: Machine) -> MachineSummary:
         last_seen_at=row.last_seen_at,
         revoked_at=row.revoked_at,
         audience=row.audience,
+        agent=AgentStatus.build(row, conn, now, settings.agent_enabled),
     )
+
+
+async def machine_summary(db: AsyncSession, row: Machine, settings: Settings) -> MachineSummary:
+    conns = await presence.connections(db, [row.machine_id])
+    return _summary(row, conns.get(row.machine_id), settings, utcnow())
 
 
 @panel.post("/enrollments", response_model=EnrollmentCreated, status_code=201)
@@ -118,16 +133,22 @@ async def create_enrollment(
 
 
 @panel.get("/machines", response_model=list[MachineSummary])
-async def list_machines(db: Db) -> list[MachineSummary]:
+async def list_machines(db: Db, settings: SettingsDep) -> list[MachineSummary]:
     """Live machines first, then revoked ones; newest enrollment first."""
-    rows = await db.scalars(
-        select(Machine).order_by(Machine.revoked_at.is_not(None), Machine.enrolled_at.desc())
+    rows = list(
+        await db.scalars(
+            select(Machine).order_by(Machine.revoked_at.is_not(None), Machine.enrolled_at.desc())
+        )
     )
-    return [_summary(row) for row in rows]
+    conns = await presence.connections(db, [row.machine_id for row in rows])
+    now = utcnow()
+    return [_summary(row, conns.get(row.machine_id), settings, now) for row in rows]
 
 
 @panel.post("/machines/{machine_id}/revoke", response_model=MachineSummary)
-async def revoke_machine(machine_id: str, db: Db, actor: HumanPrincipal) -> MachineSummary:
+async def revoke_machine(
+    machine_id: str, db: Db, settings: SettingsDep, actor: HumanPrincipal
+) -> MachineSummary:
     """Stop accepting this machine's token. Idempotent; the first revocation
     time is kept."""
     row = await db.get(Machine, machine_id)
@@ -136,8 +157,12 @@ async def revoke_machine(machine_id: str, db: Db, actor: HumanPrincipal) -> Mach
     if row.revoked_at is None:
         row.revoked_at = utcnow()
         audit.record(db, actor, "machine.revoke", target=machine_id, payload={"name": row.name})
+        # Nothing queued for it is sent any more, and its agent socket, if
+        # any, closes when this commits (4401).
+        await dispatch.refuse_open_for_machine(db, machine_id, row.revoked_at)
+        await request_close(db, machine_id, CLOSE_REVOKED)
         await db.commit()
-    return _summary(row)
+    return await machine_summary(db, row, settings)
 
 
 class MachinePatch(BaseModel):
@@ -146,7 +171,7 @@ class MachinePatch(BaseModel):
 
 @panel.patch("/machines/{machine_id}", response_model=MachineSummary)
 async def update_machine(
-    machine_id: str, body: MachinePatch, db: Db, actor: HumanPrincipal
+    machine_id: str, body: MachinePatch, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> MachineSummary:
     """Change which ledger audience a machine's sessions read. Only the panel
     user can: a machine cannot widen its own."""
@@ -163,7 +188,7 @@ async def update_machine(
             payload={"name": row.name, "audience": body.audience},
         )
         await db.commit()
-    return _summary(row)
+    return await machine_summary(db, row, settings)
 
 
 class EnrollRequest(BaseModel):
@@ -202,6 +227,8 @@ async def enroll(body: EnrollRequest, db: Db) -> EnrollResponse:
         )
         for old_id in retired:
             audit.record(db, actor, "machine.revoke", target=old_id, payload={"name": machine.name})
+            await dispatch.refuse_open_for_machine(db, old_id, machine.enrolled_at)
+            await request_close(db, old_id, CLOSE_REVOKED)
         audit.record(
             db,
             actor,

@@ -15,7 +15,7 @@ a hosted one). Without a model configured, everything except the chat still work
 > **Status: pre-release (v2.0 in development).** On `main`: aggregation (machines report Claude
 > Code hook events; the panel shows every session live, with staleness, alerts and acknowledgement,
 > behind a password, and adds a machine with one command), the task board, the agent ledger, the
-> knowledge-base link and the AI chat with actions. Not built yet: the machine agent,
+> knowledge-base link and the AI chat with actions. In review: the machine agent. Not built yet:
 > notifications and adapters, and packaged deployment. See [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Run it
@@ -169,12 +169,33 @@ To try the chat without a model, run the fake server the tests use (from `backen
 `BEACON_AI_BASE_URL=http://localhost:9999/v1`, `BEACON_AI_MODEL=fake`. Design and safety notes:
 [`docs/ai.md`](docs/ai.md).
 
+### Optional: machine agent
+
+`beacon-agent` ([`agent/`](agent/README.md)) runs on a connected machine, opens one outbound
+WebSocket to Beacon and, when Beacon asks, lists, starts, feeds and stops Claude Code sessions there
+(headless with `claude -p`, or interactive in tmux). It is off three times over: Beacon's
+`BEACON_AGENT_ENABLED`, each machine's own agent switch (`PATCH /api/machines/{id}/agent`, panel
+login only, audited) and the agent's `allowed_roots` on the machine must all allow it. The agent
+checks every action again on the machine (allowed directories, the tool rules its own
+`allowed_tools` lists, a concurrency limit, three permission modes, only sessions it started, never
+typing into an open Claude Code dialog) and runs nothing through a shell. In this release actions are sent
+by the operator with `docker compose exec app beacon-agent-dispatch <machine> <kind> '<json>'`;
+the panel and the chat are not wired to it yet. Design, protocol and safety notes:
+[`docs/agent.md`](docs/agent.md).
+
+| Setting (`.env`) | Default | What it does |
+|---|---|---|
+| `BEACON_AGENT_ENABLED` | `false` | Accept machine agents at all. Off: every agent is refused and nothing is dispatched. |
+| `BEACON_AGENT_ACTION_TTL_SECONDS` | `60` | How long a start, send or stop may wait to be delivered and acknowledged; it is never run later. |
+| `BEACON_AGENT_LIST_TTL_SECONDS` | `15` | The same for `list_sessions`. |
+
 ## Develop
 
 | Part | Stack | Directory |
 |---|---|---|
 | Backend | Python 3.12, FastAPI, SQLAlchemy 2 (async), Alembic, Postgres + pgvector | `backend/` |
 | Panel | React, TypeScript, Vite, Vitest | `frontend/` |
+| Machine agent | Python 3.11+, `websockets` only | `agent/` |
 
 Tooling: [uv](https://docs.astral.sh/uv/) for Python, npm for the panel, Docker for the database
 and the test containers.
@@ -204,7 +225,10 @@ Checks (the same ones CI runs):
 
 ```bash
 cd backend  && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest
-cd frontend && npm run typecheck && npm test && npm run build
+cd backend  && uv run ruff check ../reporter && uv run ruff format --check ../reporter
+cd agent    && uv sync --python 3.11 && uv run ruff check . && uv run ruff format --check . \
+            && uv run mypy && uv run pytest
+cd frontend && npm run lint && npm run typecheck && npm test && npm run build
 docker/smoke-test.sh        # the real image, in its own throwaway compose project
 ```
 
@@ -227,7 +251,7 @@ backend/
     db.py          async engine, session factory, declarative base, health ping
     models.py      ORM tables
     plugins.py     the modules that register contributors, jobs and tools
-    domain/        plain-Python rules: hook -> status, stale, alerting, git remotes
+    domain/        plain-Python rules: hook -> status, stale, alerting, git remotes, agent vocabulary
     auth/principals.py  who a request is from (human, machine, session)
     audit.py       the append-only audit log
     projects.py    projects, their repositories, lifecycle listeners
@@ -238,12 +262,14 @@ backend/
     ingest/        HMAC ingest tokens (compatible with the v1 reporter)
     auth/          password hashing, login cookie, login throttle
     machines.py    enrollment and per-machine tokens
+    agents/        the machine agent's gateway (/api/agent/ws), presence, dispatch, CLI
     hub.py         in-process fan-out for live updates
     spa.py         serves the built panel with a client-side-routing fallback
     api/           HTTP routes
   migrations/      Alembic
   tests/
 reporter/          the hook script machines run (stdlib only, Python 3.9+)
+agent/             beacon-agent, the machine agent (its own Python project), protocol fixtures
 frontend/          React panel
 docker/            container entrypoint, image smoke test
 compose.yaml       app, worker and Postgres

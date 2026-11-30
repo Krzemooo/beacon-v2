@@ -72,6 +72,7 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     acked_at: null,
     stale: false,
     alerting: false,
+    started_by_beacon: false,
     ...overrides,
   };
 }

@@ -180,6 +180,17 @@ class Settings(BaseSettings):
     # in which case "lan" also lets it read lan-only and private entries.
     ai_ledger_audience: Audience = DEFAULT_AUDIENCE
 
+    # --- machine agent (docs/agent.md) -----------------------------------------
+    # The master switch for beacon-agent connections. Off: /api/agent/ws
+    # refuses every agent and nothing can be dispatched, whatever the
+    # per-machine toggles say. Each machine must also be enabled in the panel.
+    agent_enabled: bool = False
+    # How long a write action (start, send, stop) may wait to be delivered
+    # and acknowledged before it expires; it is never run later than this.
+    agent_action_ttl_seconds: int = Field(default=60, ge=10, le=600)
+    # The same for list_sessions (a read, useless when late).
+    agent_list_ttl_seconds: int = Field(default=15, ge=5, le=600)
+
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = 2.0

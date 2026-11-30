@@ -209,3 +209,21 @@ def test_entries_that_came_back_from_the_kb_are_relabelled(settings: Settings) -
         ]
     finally:
         run_migrations(settings.database_url, "head")
+
+
+def test_machines_enrolled_before_the_agent_column_are_not_enabled(settings: Settings) -> None:
+    """The upgrade must not let Beacon act on a machine nobody opted in."""
+    run_migrations(settings.database_url, "0015", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO machines (machine_id, name, token_hash, enrolled_at) "
+            "VALUES ('m1', 'old-box', 'h', now())",
+        )
+
+        run_migrations(settings.database_url, "head")
+
+        rows = fetch(settings, "SELECT agent_enabled FROM machines")
+        assert [r.agent_enabled for r in rows] == [False]
+    finally:
+        run_migrations(settings.database_url, "head")

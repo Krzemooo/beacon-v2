@@ -7,8 +7,11 @@ refusal unless the route is on the explicit list of public ones. Adding to
 that list is a decision a reviewer should look at.
 """
 
+import pytest
+from fastapi.routing import APIWebSocketRoute
 from fastapi.testclient import TestClient
 from starlette.routing import Route
+from starlette.testclient import WebSocketDenialResponse
 
 from beacon.config import Settings
 from beacon.main import create_app
@@ -55,11 +58,23 @@ def _calls(app: object) -> list[tuple[str, str]]:
         # test_the_route_table_is_not_empty fails loudly if an upgrade changes it.
         if hasattr(route, "effective_route_contexts"):
             for ctx in route.effective_route_contexts():
+                if isinstance(ctx.original_route, APIWebSocketRoute):
+                    continue  # no HTTP method; walked by _websocket_paths
                 methods = set(getattr(ctx.original_route, "methods", None) or {"GET"})
                 calls += [(m, _filled(ctx.path)) for m in sorted(methods - {"HEAD", "OPTIONS"})]
         elif isinstance(route, Route):  # e.g. the /mcp ASGI app: any method
             calls.append(("POST", route.path))
     return calls
+
+
+def _websocket_paths(app: object) -> list[str]:
+    return [
+        ctx.starlette_route.path
+        for route in app.routes  # type: ignore[attr-defined]
+        if hasattr(route, "effective_route_contexts")
+        for ctx in route.effective_route_contexts()
+        if isinstance(ctx.original_route, APIWebSocketRoute)
+    ]
 
 
 def test_the_walk_finds_every_route_openapi_documents(settings: Settings) -> None:
@@ -88,6 +103,19 @@ def test_every_non_public_route_refuses_anonymous_callers(settings: Settings) ->
             if response.status_code not in REFUSALS:
                 open_routes.append(f"{method} {path} -> {response.status_code}")
     assert not open_routes, "routes that answered an anonymous caller:\n" + "\n".join(open_routes)
+
+
+def test_every_websocket_route_refuses_anonymous_callers(settings: Settings) -> None:
+    # The agent gateway is the one WebSocket route; it must refuse the
+    # upgrade itself (an HTTP 401), even with the agent switched on.
+    app = create_app(settings.model_copy(update={"agent_enabled": True}))
+    paths = _websocket_paths(app)
+    assert paths == ["/api/agent/ws"]
+    with TestClient(app) as client:
+        for path in paths:
+            with pytest.raises(WebSocketDenialResponse) as refused, client.websocket_connect(path):
+                pass
+            assert refused.value.status_code == 401
 
 
 def test_every_backend_route_outside_api_is_kept_from_the_panel_fallback(
@@ -157,3 +185,55 @@ def test_the_shared_ingest_secret_reaches_only_ingest(settings: Settings) -> Non
             if response.status_code not in REFUSALS:
                 reached.append(f"{method} {path} -> {response.status_code}")
     assert not reached, "routes that answered the v1 secret:\n" + "\n".join(reached)
+
+
+def _ws_refusal(client: TestClient, headers: dict[str, str | bytes]) -> int:
+    with (
+        pytest.raises(WebSocketDenialResponse) as refused,
+        client.websocket_connect("/api/agent/ws", headers=headers),
+    ):
+        pass
+    return refused.value.status_code
+
+
+def test_the_agent_socket_refuses_every_wrong_credential(settings: Settings) -> None:
+    """Each credential that is not an enabled machine's own token, and a
+    valid one while a switch is off, is refused before the upgrade."""
+    from tests.conftest import auth_for, enroll_machine
+    from tests.ledger_helpers import login
+
+    on = settings.model_copy(update={"agent_enabled": True})
+    with TestClient(create_app(on)) as client:
+        login(client)
+        disabled_token = enroll_machine(client, "disabled-box")
+        token = enroll_machine(client, "enabled-box")
+        revoked_token = enroll_machine(client, "revoked-box")
+        machines = {m["name"]: m["machine_id"] for m in client.get("/api/machines").json()}
+        for name in ("enabled-box", "revoked-box"):
+            client.patch(f"/api/machines/{machines[name]}/agent", json={"enabled": True})
+        client.post(f"/api/machines/{machines['revoked-box']}/revoke")
+        cookie_only = _ws_refusal(client, {})
+        client.cookies.clear()
+        statuses = {
+            "unknown token": _ws_refusal(client, {"Authorization": "Bearer bm_unknown"}),
+            "revoked machine": _ws_refusal(client, {"Authorization": f"Bearer {revoked_token}"}),
+            "v1 shared-secret token": _ws_refusal(client, dict(auth_for(make_event()))),
+            "hostile bytes": _ws_refusal(client, {"Authorization": b"Bearer bm_\xff\xfe\x7f"}),
+            "not a bearer": _ws_refusal(client, {"Authorization": f"Basic {token}"}),
+            "machine switch off": _ws_refusal(
+                client, {"Authorization": f"Bearer {disabled_token}"}
+            ),
+        }
+    with TestClient(create_app(settings)) as client:  # BEACON_AGENT_ENABLED off
+        statuses["server switch off"] = _ws_refusal(client, {"Authorization": f"Bearer {token}"})
+
+    assert cookie_only == 401
+    assert statuses == {
+        "unknown token": 401,
+        "revoked machine": 401,
+        "v1 shared-secret token": 401,
+        "hostile bytes": 401,
+        "not a bearer": 401,
+        "machine switch off": 403,
+        "server switch off": 403,
+    }

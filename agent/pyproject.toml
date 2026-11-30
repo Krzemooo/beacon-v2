@@ -1,0 +1,46 @@
+[project]
+name = "beacon-agent"
+version = "2.0.0"
+description = "Beacon machine agent: starts, feeds and stops Claude Code sessions on this machine for Beacon"
+license = "MIT"
+# 3.11: tomllib, asyncio.TaskGroup and asyncio.timeout are in the standard
+# library from 3.11 on. A Mac with only the system 3.9 uses uv or Homebrew.
+requires-python = ">=3.11"
+# Exactly one dependency, pure Python, pinned to the version the Beacon
+# image ships: the installer installs it offline from Beacon's own copy.
+dependencies = ["websockets==17.4"]
+
+[project.scripts]
+beacon-agent = "beacon_agent.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-timeout>=2.4.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "SIM"]
+
+[tool.mypy]
+strict = true
+packages = ["beacon_agent"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# --strict-markers: a misspelled marker is an error, not a silently ignored label.
+addopts = "-ra --strict-markers"
+# pytest-timeout: a hung test (a tmux or socket wait) fails after this many
+# seconds instead of holding CI until the job's own timeout.
+timeout = 120
