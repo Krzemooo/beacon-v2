@@ -121,6 +121,8 @@ def test_no_interactive_capability_on_windows(
         make_config(tmp_path, claude_path=str(fake_claude), tmux_path=sys.executable)
     )
     monkeypatch.setattr(guards, "IS_WINDOWS", False)  # the fake is not an .exe on POSIX
+    # The fake claude is spawned for real: POSIX rejects Windows creationflags.
+    monkeypatch.setattr(procs, "creationflags", lambda *, breakaway: 0)
     asyncio.run(executor.detect())
     assert executor.capabilities()["interactive"] is False
 
