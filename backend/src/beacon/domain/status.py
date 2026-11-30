@@ -13,8 +13,11 @@ going", ``domain/tasks.py``) is a separate axis and must never be merged into
 this one: the panel shows the two as separate badges.
 """
 
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Final
 
 
 class SessionStatus(StrEnum):
@@ -72,6 +75,38 @@ def is_stale(
     if status is SessionStatus.DONE:
         return False
     return now - last_event_received_at > stale_after
+
+
+# A project may set its own staleness threshold within these bounds; the
+# project API validates them and a CHECK constraint on projects repeats them.
+MIN_STALE_AFTER_SECONDS: Final = 60
+MAX_STALE_AFTER_SECONDS: Final = 7 * 24 * 60 * 60  # a week
+
+
+def effective_stale_after(project_seconds: int | None, default: timedelta) -> timedelta:
+    """The threshold for a project: its own setting, or the server default
+    when it has none (``None``)."""
+    if project_seconds is None:
+        return default
+    return timedelta(seconds=project_seconds)
+
+
+@dataclass(frozen=True, slots=True)
+class StaleThresholds:
+    """The thresholds for a batch of sessions, loaded once for the batch.
+
+    ``overrides`` maps a project id to its own setting in seconds; a project
+    that is not in it, and a session without a project, use ``default``.
+    """
+
+    default: timedelta
+    # default_factory: a fresh empty dict per instance, never one shared dict.
+    overrides: Mapping[str, int] = field(default_factory=dict)
+
+    def for_project(self, project_id: str | None) -> timedelta:
+        if project_id is None:
+            return self.default
+        return effective_stale_after(self.overrides.get(project_id), self.default)
 
 
 def is_alerting(

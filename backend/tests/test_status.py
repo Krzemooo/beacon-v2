@@ -2,7 +2,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from beacon.domain.status import SessionStatus, is_alerting, is_stale, status_for
+from beacon.domain.status import (
+    SessionStatus,
+    StaleThresholds,
+    effective_stale_after,
+    is_alerting,
+    is_stale,
+    status_for,
+)
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 FIFTEEN_MINUTES = timedelta(minutes=15)
@@ -59,3 +66,20 @@ def test_ack_silences_until_the_next_event() -> None:
     assert is_alerting(
         SessionStatus.WAITING, event_at + timedelta(seconds=2), acked_at=NOW + timedelta(seconds=1)
     )
+
+
+def test_a_project_setting_overrides_the_server_default() -> None:
+    assert effective_stale_after(300, FIFTEEN_MINUTES) == timedelta(seconds=300)
+
+
+def test_a_project_without_a_setting_uses_the_server_default() -> None:
+    assert effective_stale_after(None, FIFTEEN_MINUTES) == FIFTEEN_MINUTES
+
+
+def test_thresholds_per_project_fall_back_to_the_default() -> None:
+    thresholds = StaleThresholds(default=FIFTEEN_MINUTES, overrides={"fast": 60})
+
+    assert thresholds.for_project("fast") == timedelta(seconds=60)
+    # A project that has no setting, and a session that has no project.
+    assert thresholds.for_project("other") == FIFTEEN_MINUTES
+    assert thresholds.for_project(None) == FIFTEEN_MINUTES

@@ -22,6 +22,9 @@ class HealthResponse(BaseModel):
     # database is unreachable). Informational only: a stopped worker does
     # not make the app unhealthy, so Docker never restarts the app for it.
     worker_seen_at: datetime | None
+    # The server-wide staleness threshold (BEACON_STALE_AFTER_SECONDS), used
+    # by every project that does not set its own.
+    stale_after_seconds: int
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -43,6 +46,7 @@ async def health(request: Request, response: Response) -> HealthResponse:
         database="ok" if db_ok else "unreachable",
         version=version("beacon"),
         worker_seen_at=worker_seen_at,
+        stale_after_seconds=settings.stale_after_seconds,
     )
 
 

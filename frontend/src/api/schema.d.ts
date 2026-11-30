@@ -1847,6 +1847,8 @@ export interface components {
              * @enum {string}
              */
             database: "ok" | "unreachable";
+            /** Stale After Seconds */
+            stale_after_seconds: number;
             /**
              * Status
              * @enum {string}
@@ -2137,17 +2139,22 @@ export interface components {
             session_count: number;
             /** Slug */
             slug: string;
+            /** Stale After Seconds */
+            stale_after_seconds: number | null;
         };
         /**
          * ProjectPatch
          * @description Only the fields present in the body change. ``"kb_path": null``
-         *     clears the path; leaving ``kb_path`` out keeps it.
+         *     clears the path; leaving ``kb_path`` out keeps it. The same goes for
+         *     ``stale_after_seconds``: ``null`` goes back to the server default.
          */
         ProjectPatch: {
             /** Kb Path */
             kb_path?: string | null;
             /** Name */
             name?: string | null;
+            /** Stale After Seconds */
+            stale_after_seconds?: number | null;
         };
         /** ProposalOut */
         ProposalOut: {

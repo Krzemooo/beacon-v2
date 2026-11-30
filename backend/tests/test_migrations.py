@@ -227,3 +227,24 @@ def test_machines_enrolled_before_the_agent_column_are_not_enabled(settings: Set
         assert [r.agent_enabled for r in rows] == [False]
     finally:
         run_migrations(settings.database_url, "head")
+
+
+def test_projects_created_before_the_threshold_column_use_the_default(
+    settings: Settings,
+) -> None:
+    """Upgrading changes nothing for existing projects: NULL means the
+    server default."""
+    run_migrations(settings.database_url, "0016", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO projects (project_id, slug, name, created_at) "
+            "VALUES ('p1', 'demo', 'Demo', now())",
+        )
+
+        run_migrations(settings.database_url, "head")
+
+        rows = fetch(settings, "SELECT stale_after_seconds FROM projects")
+        assert [r.stale_after_seconds for r in rows] == [None]
+    finally:
+        run_migrations(settings.database_url, "head")
