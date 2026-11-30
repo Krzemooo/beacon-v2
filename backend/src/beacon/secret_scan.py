@@ -12,6 +12,10 @@ Two rule sets, one scanner:
   is too common in prose to refuse on entry but must not leave. Rules improve
   over time and old rows predate them, so outbound text is scanned again.
   ``redact`` removes only the matched spans, ``scan`` says whether to refuse.
+* Hook events (a command line, a notification) are kept, never refused: a
+  hook event is telemetry. Their text is stored only after
+  ``redact_or_withhold`` with the outbound rules, because a command line
+  holds ``TOKEN=...`` assignments as often as prose does.
 
 The rules are deliberately broad (a false positive costs one re-phrased line).
 
@@ -22,9 +26,12 @@ either bounded or a single character class. Keep it that way when adding a
 rule.
 """
 
+import logging
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+
+log = logging.getLogger(__name__)
 
 # What ``redact`` leaves in place of a secret.
 WITHHELD = "[withheld: possible secret]"
@@ -179,3 +186,18 @@ def redact(text: str, rules: Sequence[Rule] = OUTBOUND_RULES) -> str:
         position = end
     parts.append(text[position:])
     return "".join(parts)
+
+
+def redact_or_withhold(text: str, rules: Sequence[Rule] = OUTBOUND_RULES) -> str:
+    """``redact`` for text that is stored whatever happens (a hook event).
+
+    Telemetry must never be refused, and a text that could not be scanned
+    must never be kept as it came: if scanning fails for any reason, the
+    whole text is replaced by ``WITHHELD``.
+    """
+    try:
+        return redact(text, rules)
+    except Exception:
+        # The traceback, never the text: the text is what may hold a secret.
+        log.exception("secret scan failed; the text was withheld")
+        return WITHHELD

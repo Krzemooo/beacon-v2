@@ -43,7 +43,16 @@ machine can report.
 To connect a machine, open **Machines → Add machine** in the panel and run the command it shows
 on that machine (needs `curl` and `python3`). See [`reporter/README.md`](reporter/README.md).
 Machines wired to Beacon v1 with the shared `BEACON_INGEST_SECRET` report here unchanged once their
-`BEACON_URL` points at this server.
+`BEACON_URL` points at this server. Each event carries one line of text (the command, the file
+path, the notification; see [what each hook says](reporter/README.md#what-each-hook-says)). Beacon
+redacts credential-shaped text in it, in transcript turns and in the tmux capture before storing
+it: the board, the live stream, the AI chat and the digests see `[withheld: possible secret]` in
+its place. Events stored before that (by an older Beacon, or before a scanner rule existed) are
+redacted by a job you run by hand, as often as you like:
+`docker compose exec worker beacon-worker enqueue redact_stored_events`.
+It works through sessions and events in batches of 200 rows (append `'{"batch_size": 500}'` to
+change that, at most 1000), rewrites only rows whose text changes, and writes one audit row per
+batch with its counts.
 
 Behind a reverse proxy, set `BEACON_PUBLIC_URL` to the address the panel is opened at. Machines use
 it in the install command, and the panel's POSTs are accepted only from that origin or from the
@@ -269,7 +278,7 @@ backend/
     hookout/       what Beacon answers a hook: composer, renderers, contributors
     worker/        the background worker: jobs queue, registry, built-in jobs
     mcp/           the /mcp endpoint: auth wrapper, tool registry, tools
-    ingest/        HMAC ingest tokens (compatible with the v1 reporter)
+    ingest/        HMAC ingest tokens (compatible with the v1 reporter), hook text redaction
     auth/          password hashing, login cookie, login throttle
     machines.py    enrollment and per-machine tokens
     agents/        the machine agent's gateway (/api/agent/ws), presence, dispatch, CLI
