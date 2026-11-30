@@ -38,16 +38,16 @@ def test_render_and_load_round_trip(tmp_path: Path) -> None:
 
 def test_quotes_and_backslashes_survive(tmp_path: Path) -> None:
     odd = 'C:\\Users\\a "b"'
-    path = write(tmp_path, tmux_socket="", allowed_roots=["/x"], ca_file=None, extra_key=odd)
+    root = str(tmp_path / "x")  # absolute on every OS ("/x" is not on Windows)
+    path = write(tmp_path, tmux_socket="", allowed_roots=[root], ca_file=None, extra_key=odd)
     assert config.load(path, env={}).extra == {"extra_key": odd}
 
 
 def test_env_overrides(tmp_path: Path) -> None:
     path = write(tmp_path)
-    loaded = config.load(
-        path, env={"BEACON_CA_FILE": "/etc/ca.pem", "BEACON_TLS_ALLOW_LEGACY_CA": "1"}
-    )
-    assert loaded.ca_file == Path("/etc/ca.pem")
+    ca = tmp_path / "ca.pem"
+    loaded = config.load(path, env={"BEACON_CA_FILE": str(ca), "BEACON_TLS_ALLOW_LEGACY_CA": "1"})
+    assert loaded.ca_file == ca
     assert loaded.tls_allow_legacy_ca
 
 

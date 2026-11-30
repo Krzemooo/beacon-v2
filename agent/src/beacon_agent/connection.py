@@ -214,6 +214,11 @@ class Agent:
                 open_timeout=15,
             ) as ws:
                 self.ws = ws
+                if self._stop.is_set():
+                    # stop() ran while this connection was still opening, so it
+                    # closed the previous socket. Nobody will close this one:
+                    # the reader below only looks at the flag after a frame.
+                    return Outcome.STOPPED, welcomed
                 heartbeat_s = await self._handshake(ws)
                 welcomed = True
                 self._set_status("connected", f"to {self.config.beacon_url}")
