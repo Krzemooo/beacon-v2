@@ -2013,6 +2013,10 @@
             "title": "Database",
             "type": "string"
           },
+          "stale_after_seconds": {
+            "title": "Stale After Seconds",
+            "type": "integer"
+          },
           "status": {
             "enum": [
               "ok",
@@ -2042,7 +2046,8 @@
           "status",
           "database",
           "version",
-          "worker_seen_at"
+          "worker_seen_at",
+          "stale_after_seconds"
         ],
         "title": "HealthResponse",
         "type": "object"
@@ -3011,6 +3016,17 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "stale_after_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale After Seconds"
           }
         },
         "required": [
@@ -3020,6 +3036,7 @@
           "kb_path",
           "created_at",
           "archived_at",
+          "stale_after_seconds",
           "repos",
           "session_count"
         ],
@@ -3027,7 +3044,7 @@
         "type": "object"
       },
       "ProjectPatch": {
-        "description": "Only the fields present in the body change. ``\"kb_path\": null``\nclears the path; leaving ``kb_path`` out keeps it.",
+        "description": "Only the fields present in the body change. ``\"kb_path\": null``\nclears the path; leaving ``kb_path`` out keeps it. The same goes for\n``stale_after_seconds``: ``null`` goes back to the server default.",
         "properties": {
           "kb_path": {
             "anyOf": [
@@ -3053,6 +3070,19 @@
               }
             ],
             "title": "Name"
+          },
+          "stale_after_seconds": {
+            "anyOf": [
+              {
+                "maximum": 604800.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale After Seconds"
           }
         },
         "title": "ProjectPatch",

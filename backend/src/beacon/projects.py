@@ -20,7 +20,8 @@ back.
 
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
+from datetime import timedelta
 from typing import Literal
 
 from sqlalchemy import func, select, update
@@ -30,7 +31,13 @@ from beacon import audit
 from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.domain.remotes import normalize_remote
-from beacon.errors import Conflict, Invalid, NotFound
+from beacon.domain.status import (
+    MAX_STALE_AFTER_SECONDS,
+    MIN_STALE_AFTER_SECONDS,
+    SessionStatus,
+    StaleThresholds,
+)
+from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
 from beacon.models import AgentSession, Project, ProjectRepo
 from beacon.realtime.bus import notify, notify_ref
 
@@ -70,14 +77,15 @@ async def _fire(event: Lifecycle, db: AsyncSession, project: Project) -> None:
         await listener(db, project)
 
 
-# Up to this many reassigned sessions get their own `session` frame; more than
+# Up to this many changed sessions get their own `session` frame; more than
 # that and one `resync` (panels reload) is cheaper than a burst of
 # notifications, each of which makes the listener re-read a row.
 FRAME_LIMIT = 50
 
 
-async def _announce_reassigned(db: AsyncSession, session_ids: list[str]) -> None:
-    """Tell open panels that these sessions changed project, on commit."""
+async def _announce_sessions(db: AsyncSession, session_ids: list[str]) -> None:
+    """Tell open panels that these sessions changed (their project, or how
+    their staleness is judged), on commit."""
     if len(session_ids) > FRAME_LIMIT:
         await notify(db, "resync", {})
         return
@@ -145,6 +153,49 @@ async def update_project(
     return project
 
 
+async def set_stale_after(
+    db: AsyncSession, actor: Principal, slug: str, seconds: int | None
+) -> Project:
+    """Set how long the project's sessions may stay quiet before they are
+    stale; ``None`` goes back to the server default.
+
+    Separate from ``update_project`` because ``None`` is a real value here
+    (not "leave it"), and because the change re-judges every live session of
+    the project, so open panels hear about each of them.
+
+    Raises:
+        Unprocessable: ``seconds`` is outside one minute to one week.
+    """
+    if seconds is not None and not MIN_STALE_AFTER_SECONDS <= seconds <= MAX_STALE_AFTER_SECONDS:
+        raise Unprocessable(
+            f"stale_after_seconds must be between {MIN_STALE_AFTER_SECONDS} "
+            f"and {MAX_STALE_AFTER_SECONDS}"
+        )
+    project = await get_by_slug(db, slug)
+    if seconds == project.stale_after_seconds:
+        return project
+    project.stale_after_seconds = seconds
+    audit.record(
+        db,
+        actor,
+        "project.update",
+        target=project.project_id,
+        payload={"stale_after_seconds": seconds},
+    )
+    # One more than the limit is enough to know a resync is due.
+    live = await db.scalars(
+        select(AgentSession.session_id)
+        .where(
+            AgentSession.project_id == project.project_id,
+            AgentSession.status != SessionStatus.DONE,
+        )
+        .order_by(AgentSession.session_id)
+        .limit(FRAME_LIMIT + 1)
+    )
+    await _announce_sessions(db, list(live))
+    return project
+
+
 async def archive_project(db: AsyncSession, actor: Principal, slug: str) -> Project:
     project = await get_by_slug(db, slug)
     if project.archived_at is None:
@@ -206,7 +257,7 @@ async def add_repo(db: AsyncSession, actor: Principal, slug: str, remote_url: st
         .values(project_id=project.project_id)
         .returning(AgentSession.session_id)
     )
-    await _announce_reassigned(db, list(changed))
+    await _announce_sessions(db, list(changed))
     if owner is not None:
         return remote  # already here: nothing to audit
     audit.record(
@@ -228,7 +279,7 @@ async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url:
         .values(project_id=None)
         .returning(AgentSession.session_id)
     )
-    await _announce_reassigned(db, list(changed))
+    await _announce_sessions(db, list(changed))
     audit.record(
         db, actor, "project.repo_remove", target=project.project_id, payload={"remote": remote}
     )
@@ -264,3 +315,29 @@ async def session_counts(db: AsyncSession) -> dict[str, int]:
     # The WHERE excludes NULL, but the column's type says `str | None`; the
     # `if` tells mypy what the query already guarantees.
     return {project_id: count for project_id, count in rows if project_id is not None}
+
+
+async def stale_thresholds(
+    db: AsyncSession, project_ids: Iterable[str | None], default: timedelta
+) -> StaleThresholds:
+    """The staleness thresholds of a batch of sessions' projects, in one
+    query however many sessions (none when no session has a project).
+    ``default`` is the server's, ``Settings.stale_after``."""
+    wanted = {project_id for project_id in project_ids if project_id is not None}
+    if not wanted:
+        return StaleThresholds(default)
+    rows = await db.execute(
+        select(Project.project_id, Project.stale_after_seconds).where(
+            Project.project_id.in_(wanted), Project.stale_after_seconds.is_not(None)
+        )
+    )
+    overrides = {project_id: seconds for project_id, seconds in rows if seconds is not None}
+    return StaleThresholds(default, overrides)
+
+
+async def stale_after_for(
+    db: AsyncSession, project_id: str | None, default: timedelta
+) -> timedelta:
+    """The staleness threshold of one session's project."""
+    thresholds = await stale_thresholds(db, [project_id], default)
+    return thresholds.for_project(project_id)

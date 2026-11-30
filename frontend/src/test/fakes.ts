@@ -150,6 +150,7 @@ export function project(overrides: Partial<Project> = {}): Project {
     kb_path: null,
     created_at: "2026-11-21T12:00:00Z",
     archived_at: null,
+    stale_after_seconds: null,
     repos: [],
     session_count: 0,
     ...overrides,

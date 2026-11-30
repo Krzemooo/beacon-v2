@@ -56,6 +56,16 @@ machine's sessions (`X-Beacon-Session` header or a `session_id` tool argument); 
 `Origin` header (browsers) are refused. `BEACON_MCP_ENABLED=false` turns it off, and `/mcp` is then a
 plain 404. How to add it to Claude Code: [`reporter/README.md`](reporter/README.md#beacons-mcp-server).
 
+A live session that has not reported for `BEACON_STALE_AFTER_SECONDS` (900) is shown as **stale**.
+That is the server default; a project can set its own threshold, between 60 s and 7 days (604800 s),
+for example a longer one for sessions that run long silent builds. `null` goes back to the default,
+which `/api/health` shows as `stale_after_seconds`:
+
+```bash
+curl -X PATCH http://localhost:8000/api/projects/<slug> -b <cookie-jar> \
+  -H 'Content-Type: application/json' -d '{"stale_after_seconds": 3600}'
+```
+
 ### The task board
 
 **Tasks** in the panel queues work and leases each task to one running session. Out of the box
@@ -68,8 +78,8 @@ off by default, each matched by a switch on the machine (`~/.beacon/env`), turn 
 | `BEACON_PERMISSIONS_ENABLED=true` | `BEACON_PERMISSIONS=1` | While a session holds a task, its permission prompts for the task's *permitted tools* (exact names) are allowed for a short time: 30 min from the assignment (`BEACON_TOOL_GRANT_TTL_SECONDS`), or up to 10 min when you click **Allow** (`BEACON_PERMISSION_ANSWER_TTL_SECONDS`). |
 
 A session reports back with the MCP tool `task_report` (`done` lands in **review** for you to
-judge). The worker takes a task back from a session that ended or stayed quiet for
-`BEACON_STALE_AFTER_SECONDS` (checked every `BEACON_LEASE_SWEEP_INTERVAL_SECONDS`), and a brief
+judge). The worker takes a task back from a session that ended or stayed quiet for its project's
+staleness threshold (see above; checked every `BEACON_LEASE_SWEEP_INTERVAL_SECONDS`), and a brief
 nobody picked up within `BEACON_DIRECTIVE_TTL_SECONDS` is refunded. Design and safety notes:
 [`docs/board.md`](docs/board.md).
 

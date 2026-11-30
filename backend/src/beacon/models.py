@@ -40,7 +40,7 @@ from beacon.domain.actions import (
 )
 from beacon.domain.agents import PLATFORMS, AgentActionKind, AgentActionState
 from beacon.domain.audience import AUDIENCES, Audience
-from beacon.domain.status import SessionStatus
+from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS, SessionStatus
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 
 # Stored as short text ("idle", "working", ...) with a CHECK constraint, not
@@ -213,9 +213,17 @@ class Project(Base):
     kb_path: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(Timestamp)
     archived_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    # How long this project's sessions may stay quiet before they count as
+    # stale (and their task leases run out). NULL: the server default,
+    # BEACON_STALE_AFTER_SECONDS.
+    stale_after_seconds: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{0,62}$'", name="slug_format"),
+        CheckConstraint(
+            f"stale_after_seconds BETWEEN {MIN_STALE_AFTER_SECONDS} AND {MAX_STALE_AFTER_SECONDS}",
+            name="stale_after_range",
+        ),
         # Two projects never share a KB space. Partial: any number of
         # projects may have no kb_path (NULL), which a plain unique
         # constraint would allow too, but this states the intent.
@@ -397,8 +405,9 @@ class Assignment(Base):
     is what "live" means.
 
     There is no stored lease expiry: it is computed as
-    ``greatest(claimed_at, session.last_event_received_at) + stale_after``,
-    so a session that keeps reporting keeps its lease.
+    ``greatest(claimed_at, session.last_event_received_at) + stale_after``
+    (the session's project's threshold, else the server default), so a
+    session that keeps reporting keeps its lease.
     """
 
     __tablename__ = "assignments"

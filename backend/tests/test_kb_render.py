@@ -17,7 +17,7 @@ from beacon.kb.render_digest import ActiveSession, AdrLink, DigestPage, Line
 from beacon.kb.render_log import LogLine, LogPage
 from beacon.ledger import append, review
 from beacon.models import KbWrite, Project
-from tests.board_helpers import run_db
+from tests.board_helpers import add_session, now, run_db
 from tests.fakes.fake_kb import FakeKb
 from tests.kb_helpers import seeded_kb
 from tests.ledger_helpers import add, agent, make_project
@@ -293,3 +293,26 @@ def test_accepted_adrs_in_the_kb_are_linked(settings: Settings, fake: FakeKb, de
     assert "- [[projects/demo/30-Decisions/ADR-001-use-postgres|ADR-001: Use Postgres]]" in page
     # Proposed in the KB: not an accepted decision.
     assert "ADR-003" not in page
+
+
+@pytest.mark.parametrize(
+    ("stale_after_seconds", "listed"),
+    [(None, True), (300, False)],
+    ids=["server-default", "project-threshold"],
+)
+def test_the_digest_lists_sessions_live_by_the_projects_threshold(
+    settings: Settings, demo: str, stale_after_seconds: int | None, listed: bool
+) -> None:
+    # Quiet for ten minutes: live under the 15-minute default, stale for a
+    # project that allows five.
+    add_session(settings, project_id=demo, seen_ago=timedelta(minutes=10))
+
+    async def go(db: AsyncSession) -> DigestPage:
+        project = await db.get_one(Project, demo)
+        project.stale_after_seconds = stale_after_seconds
+        page, _ = await render_digest.build(db, project, now=now(), settings=settings)
+        return page
+
+    page = run_db(settings, go)
+
+    assert bool(page.sessions) is listed
