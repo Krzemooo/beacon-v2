@@ -34,7 +34,7 @@ and `worker` (`beacon-worker`, refuses to run against an older schema).
 | `security.py`, `secret_scan.py`, `logs.py`, `plugins.py`, `partitions.py` | Origin check + security-header middleware, the one secret scanner, the one logging setup, the list of modules that register jobs/tools/contributors on import, the partition tables Alembic must leave alone | composition |
 | `api/` | One router per resource; thin: parse → call service → commit → response model. `deps.py` has `Db`, `SettingsDep`, `require_human` | HTTP |
 | `auth/` | Password hashing, signed cookie, login throttle, principals (human / machine / MCP) | security |
-| `ingest/` | HMAC ingest tokens (`hmac_tokens.py`); hook text redacted before it is stored (`redaction.py`) | security |
+| `ingest/` | HMAC ingest tokens (`hmac_tokens.py`); hook text redacted before it is stored (`redaction.py`) and the manual job that redacts rows stored earlier (`redact_job.py`) | security |
 | `domain/` | Pure rules: session status, task state machine, action vocabulary, remotes, the machine agent's vocabulary (`agents.py`: action kinds, states, error codes). No I/O, no framework | domain |
 | `projects.py`, `machines.py`, `audit.py` | Services: take a session, never commit; write audit row + notify in the caller's transaction | service |
 | `board/` | Tasks and leases (`service.py`), tool grants (`grants.py`), lease sweep, directives; its hook-response contributors are in `board/hookout.py` | service |
