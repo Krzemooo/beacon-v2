@@ -12,7 +12,7 @@ from beacon.config import Settings
 from beacon.db import create_engine
 from beacon.main import create_app
 from tests.board_helpers import fetch
-from tests.conftest import auth_for, make_event, post_event
+from tests.conftest import auth_for, live_stream, make_event, post_event
 
 
 def _session(client: TestClient, session_id: str = "session-1") -> dict:
@@ -112,12 +112,9 @@ def test_without_an_ingest_secret_nothing_is_accepted(settings: Settings) -> Non
 
 
 def test_ingest_publishes_the_session_to_open_panels(user_client: TestClient) -> None:
-    hub = user_client.app.state.hub  # type: ignore[attr-defined]
-    with hub.subscribe() as queue:
+    with live_stream(user_client) as next_message:
         post_event(user_client, hook_event_name="Notification")
-        # Nobody awaits the queue here, so reading it synchronously is safe
-        # even though the app put the message in from its own thread.
-        message = queue.get_nowait()
+        message = next_message()
 
     assert message["type"] == "session"
     assert message["session"]["status"] == "waiting"
