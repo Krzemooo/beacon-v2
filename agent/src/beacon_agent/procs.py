@@ -140,7 +140,10 @@ def _windows_pid_alive(pid: int) -> bool:
     # events, so it cannot be used as a probe; ask the kernel instead.
     import ctypes
 
-    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    # A literal platform test, so mypy checks this body only on Windows.
+    if sys.platform != "win32":
+        raise RuntimeError("Windows only")
+    kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
     if not handle:
         return False
@@ -156,8 +159,10 @@ def _windows_pid_alive(pid: int) -> bool:
 def interrupt(pid: int) -> None:
     """The polite stop: SIGINT to the group (POSIX), CTRL_BREAK (Windows)."""
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        if IS_WINDOWS:
-            os.kill(pid, signal.CTRL_BREAK_EVENT)  # type: ignore[attr-defined,unused-ignore]
+        # Literal ``sys.platform`` tests (not IS_WINDOWS): mypy narrows on
+        # these, so each OS type-checks only the calls it really has.
+        if sys.platform == "win32":
+            os.kill(pid, signal.CTRL_BREAK_EVENT)
         else:
             os.killpg(pid, signal.SIGINT)
 
@@ -166,7 +171,7 @@ def terminate(pid: int) -> None:
     """SIGTERM to the group (Claude Code runs its SessionEnd hook on it);
     TerminateProcess on Windows."""
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        if IS_WINDOWS:
+        if sys.platform == "win32":
             _windows_terminate(pid)
         else:
             os.killpg(pid, signal.SIGTERM)
@@ -174,7 +179,7 @@ def terminate(pid: int) -> None:
 
 def kill(pid: int) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        if IS_WINDOWS:
+        if sys.platform == "win32":
             _windows_terminate(pid)
         else:
             os.killpg(pid, signal.SIGKILL)
@@ -183,7 +188,9 @@ def kill(pid: int) -> None:
 def _windows_terminate(pid: int) -> None:
     import ctypes
 
-    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    if sys.platform != "win32":
+        raise RuntimeError("Windows only")
+    kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
     if handle:
         try:
