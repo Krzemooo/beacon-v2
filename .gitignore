@@ -16,3 +16,12 @@ compose.override.yaml
 # Local AI tooling (development only, not part of the repository)
 .ai/
 .claude/
+
+# Local AI assistant instruction files
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+GEMINI.md
+.cursorrules
+.cursor/
+.windsurfrules
