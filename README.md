@@ -333,7 +333,7 @@ flowchart TD
     end
     PG[("Postgres 17<br/>+ pgvector")]
     WK["worker:<br/>lease sweep,<br/>KB jobs, expiries,<br/>embeddings"]
-    APP <--> PG
+    ING & MCP & GW & API & CHAT <--> PG
     PG <--> WK
   end
 
@@ -343,10 +343,10 @@ flowchart TD
 
   REP -- "event + token" --> ING
   ING -. "hook answer" .-> REP
-  CC -- "task_report,<br/>ledger tools" --> MCP
-  AG -- "outbound<br/>WebSocket" --> GW
-  API <-- "login,<br/>live updates" --> PANEL
-  CHAT <-- "chat<br/>completions" --> LLM
+  CC -- "task_report, ledger tools" --> MCP
+  AG -- "outbound WebSocket" --> GW
+  API <-- "login, live updates" --> PANEL
+  CHAT <-- "chat completions" --> LLM
   WK <-- "poll, write" --> KB
 ```
 
@@ -379,12 +379,12 @@ flowchart TD
 
   subgraph OUT["3 · Store, then announce"]
     direction LR
-    ST[("sessions upsert,<br/>events insert<br/>(idempotent)")] -- "pg_notify inside<br/>the transaction" --> HUB["Live stream:<br/>GET /api/stream"] --> P["Sessions board"]
+    ST[("sessions upsert,<br/>events insert<br/>(idempotent)")] -- "pg_notify inside the transaction" --> HUB["Live stream:<br/>GET /api/stream"] --> P["Sessions board"]
   end
 
   subgraph FL["4 · Flags, computed on every read"]
     direction LR
-    STALE["stale: is_stale()<br/>silent longer than<br/>the project's<br/>threshold,<br/>and not done"]
+    STALE["stale: is_stale()<br/>silent longer than<br/>the project<br/>threshold,<br/>and not done"]
     AL["needs you:<br/>is_alerting()<br/>waiting, error<br/>or done, and no Ack<br/>since the last event"] -- "Ack" --> Q["quiet until the<br/>next event"]
   end
 
@@ -450,32 +450,32 @@ stateDiagram-v2
 
 ```mermaid
 flowchart TD
-  U(["You ask in Chat"]) --> L["Chat loop:<br/>at most 8 rounds<br/>and 3 proposals<br/>per turn"]
-  L --> T{"Model calls<br/>a tool"}
+  userask(["You ask in Chat"]) --> chatloop["Chat loop:<br/>at most 8 rounds<br/>and 3 proposals<br/>per turn"]
+  chatloop --> toolcall{"Model calls<br/>a tool"}
 
-  T -- "read tool" --> RD["Runs at once"]
-  RD --> F["Session text<br/>comes back fenced;<br/>the turn is marked<br/>'read session text'"]
-  F --> L
+  toolcall -- "read tool" --> readtool["Runs at once"]
+  readtool --> fenced["Session text comes back fenced;<br/>the turn is marked as<br/>having read session text"]
+  fenced --> chatloop
 
-  T -- "write tool:<br/>1 of 7 typed actions" --> P["Proposal row,<br/>never a direct write"]
-  P --> G{"Policy for<br/>this action"}
-  G -- "deny" --> DN["denied"]
-  G -- "confirm<br/>(default)" --> C["Card in the chat:<br/>Approve / Reject"]
-  G -- "auto" --> Q{"Hard floor, or<br/>the turn read<br/>session text?"}
-  Q -- "yes" --> C
-  Q -- "no" --> EX
+  toolcall -- "write tool: 1 of 7 typed actions" --> proposal["Proposal row,<br/>never a direct write"]
+  proposal --> policy{"Policy for<br/>this action"}
+  policy -- "deny" --> denied["denied"]
+  policy -- "confirm, the default" --> card["Card in the chat:<br/>Approve / Reject"]
+  policy -- "auto" --> floor{"Hard floor, or<br/>the turn read<br/>session text?"}
+  floor -- "yes" --> card
+  floor -- "no" --> runner
 
-  C -- "Approve" --> EX["Executor runs<br/>the same board<br/>service as the<br/>panel's buttons"]
-  C -- "Reject" --> RJ["rejected"]
-  C -- "TTL passes" --> XP["expired"]
-  EX --> OK["executed"]
-  EX --> FA["failed"]
+  card -- "Approve" --> runner["Executor runs the same<br/>board service as the<br/>buttons in the panel"]
+  card -- "Reject" --> rejected["rejected"]
+  card -- "TTL passes" --> expired["expired"]
+  runner --> executed["executed"]
+  runner --> failed["failed"]
 
-  DN --> AU[("audit log")]
-  RJ --> AU
-  XP --> AU
-  OK --> AU
-  FA --> AU
+  denied --> audit["audit log"]
+  rejected --> audit
+  expired --> audit
+  executed --> audit
+  failed --> audit
 ```
 
 - **Reads versus writes.** Read tools (`list_sessions`, `get_session`, `get_transcript_tail`,
@@ -503,20 +503,20 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  S["Agent session<br/>(any vendor)"] -- "beacon-log append,<br/>or MCP ledger_append" --> SC{"secret_scan:<br/>looks like<br/>a secret?"}
-  SC -- "yes" --> NO["422 with the<br/>rule's name;<br/>nothing stored"]
+  S["Agent session<br/>(any vendor)"] -- "beacon-log append, or MCP ledger_append" --> SC{"secret_scan:<br/>looks like<br/>a secret?"}
+  SC -- "yes" --> NO["422 with the<br/>name of the rule;<br/>nothing stored"]
   SC -- "no" --> L[("Ledger:<br/>append-only,<br/>per project")]
 
-  L -- "agent decisions are<br/>always 'proposed'" --> RQ["Review queue"]
+  L -- "agent decisions are always proposed" --> RQ["Review queue"]
   RQ -- "human: Accept / Reject" --> V["Verdict is a<br/>new entry;<br/>nothing is edited"]
   V --> L
 
-  V -- "accepted, in a<br/>KB-linked project" --> ADR["kb.create_adr job<br/>creates the next<br/>ADR-NNN page"]
+  V -- "accepted, in a KB-linked project" --> ADR["kb.create_adr job<br/>creates the next<br/>ADR-NNN page"]
   ADR --> KB[("Knowledge base,<br/>kept by a human")]
-  L -- "kb.write: 80-Agents/<br/>digest and daily log" --> KB
-  KB -- "kb.poll: ADR superseded or<br/>rejected → entry, trust=kb" --> L
+  L -- "kb.write: 80-Agents/ digest and daily log" --> KB
+  KB -- "kb.poll: ADR superseded or rejected, entry with trust=kb" --> L
 
-  L -- "digest: budgeted,<br/>fenced as data" --> S
+  L -- "digest: budgeted, fenced as data" --> S
 ```
 
 - **Refused, not redacted.** A ledger entry that matches a secret rule is not stored and uses no
