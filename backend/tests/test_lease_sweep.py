@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +13,17 @@ from beacon.config import Settings
 from beacon.domain.status import SessionStatus
 from beacon.domain.tasks import TaskStatus
 from beacon.worker.registry import handlers, schedule
-from tests.board_helpers import add_session, assign, create, fetch, in_db, now, run_db, task_row
+from tests.board_helpers import (
+    add_project,
+    add_session,
+    assign,
+    create,
+    fetch,
+    in_db,
+    now,
+    run_db,
+    task_row,
+)
 
 STALE = timedelta(seconds=900)
 
@@ -151,3 +162,42 @@ def test_two_sweepers_in_parallel_release_once(settings: Settings) -> None:
     assert sum(len(r.released) for r in reports) == 5
     assert outcomes(settings) == ["lease_expired"] * 5
     assert len(fetch(settings, "SELECT 1 FROM audit WHERE action = 'task.sweep'")) == 5
+
+
+@pytest.mark.parametrize(
+    "stale_after_seconds",
+    [60, 3600],
+    ids=["shorter-than-default", "longer-than-default"],
+)
+def test_the_sweep_uses_the_projects_threshold(
+    settings: Settings, stale_after_seconds: int
+) -> None:
+    """The same threshold as the session's ``stale`` flag (the project's
+    own), so the sweep never takes a task from a session the board shows as
+    live, and does not wait for the server default either."""
+    add_project(settings, stale_after_seconds=stale_after_seconds)
+    add_session(settings, status=SessionStatus.IDLE, project_id="p1")
+    task_id = create(settings, project_id="p1")
+    assign(settings, task_id)
+    start = now()
+    threshold = timedelta(seconds=stale_after_seconds)
+
+    early = sweep(settings, start + threshold - timedelta(seconds=5))
+    due = sweep(settings, start + threshold + timedelta(seconds=5))
+
+    assert early.released == []
+    assert due.released == [(task_id, "lease_expired", "queued")]
+
+
+def test_a_project_without_a_threshold_uses_the_default(settings: Settings) -> None:
+    add_project(settings)
+    add_session(settings, status=SessionStatus.IDLE, project_id="p1")
+    task_id = create(settings, project_id="p1")
+    assign(settings, task_id)
+    start = now()
+
+    early = sweep(settings, start + STALE - timedelta(seconds=5))
+    due = sweep(settings, start + STALE + timedelta(seconds=5))
+
+    assert early.released == []
+    assert due.released == [(task_id, "lease_expired", "queued")]

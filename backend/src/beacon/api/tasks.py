@@ -22,9 +22,10 @@ from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
 from beacon.board import directives, grants, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
+from beacon.domain.status import effective_stale_after
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, NotFound
-from beacon.models import AgentSession, Assignment, Directive, Task, ToolGrant
+from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
 
@@ -100,21 +101,32 @@ class AssignRequest(BaseModel):
 
 
 async def assignment_outs(
-    db: AsyncSession, rows: Sequence[Assignment], stale_after: timedelta
+    db: AsyncSession, rows: Sequence[Assignment], default_stale_after: timedelta
 ) -> list[AssignmentOut]:
     """``rows`` as the API shows them, with the derived fields. Two queries
-    for any number of rows: the sessions' last event, and which live
-    leases still have a brief waiting to be delivered."""
+    for any number of rows: the sessions' last event with their project's
+    staleness threshold, and which live leases still have a brief waiting
+    to be delivered."""
     live = [row for row in rows if row.released_at is None]
-    seen: dict[str, datetime] = {}
+    # session_id -> (last event received, the lease's staleness threshold)
+    seen: dict[str, tuple[datetime, timedelta]] = {}
     pending: set[str] = set()
     if live:
+        # LEFT JOIN (outerjoin): a session without a project still counts,
+        # with NULL for the threshold, which means the server default.
         seen_rows = await db.execute(
-            select(AgentSession.session_id, AgentSession.last_event_received_at).where(
-                AgentSession.session_id.in_([row.session_id for row in live])
+            select(
+                AgentSession.session_id,
+                AgentSession.last_event_received_at,
+                Project.stale_after_seconds,
             )
+            .outerjoin(Project, Project.project_id == AgentSession.project_id)
+            .where(AgentSession.session_id.in_([row.session_id for row in live]))
         )
-        seen = {session_id: at for session_id, at in seen_rows}
+        seen = {
+            session_id: (at, effective_stale_after(seconds, default_stale_after))
+            for session_id, at, seconds in seen_rows
+        }
         pending_ids = await db.scalars(
             select(Directive.assignment_id).where(
                 Directive.assignment_id.in_([row.assignment_id for row in live]),
@@ -127,9 +139,10 @@ async def assignment_outs(
         pending = {a for a in pending_ids if a is not None}
     out = []
     for row in rows:
-        last = seen.get(row.session_id)
+        session = seen.get(row.session_id)
         expires = None
-        if row.released_at is None and last is not None:
+        if row.released_at is None and session is not None:
+            last, stale_after = session
             expires = service.lease_expires_at(row.claimed_at, last, stale_after)
         out.append(
             AssignmentOut(
@@ -168,7 +181,7 @@ def _summary_fields(task: Task, assignment: AssignmentOut | None) -> dict[str, o
     }
 
 
-async def task_detail(db: AsyncSession, task_id: str, stale_after: timedelta) -> TaskDetail:
+async def task_detail(db: AsyncSession, task_id: str, default_stale_after: timedelta) -> TaskDetail:
     # populate_existing: what the database holds now, not a copy cached
     # earlier in this request.
     task = await db.get(Task, task_id, populate_existing=True)
@@ -178,7 +191,7 @@ async def task_detail(db: AsyncSession, task_id: str, stale_after: timedelta) ->
     assignment = None
     active: list[GrantOut] = []
     if live is not None:
-        [assignment] = await assignment_outs(db, [live], stale_after)
+        [assignment] = await assignment_outs(db, [live], default_stale_after)
         active = [_grant_out(g) for g in await grants.active(db, live.assignment_id)]
     return TaskDetail(
         **_summary_fields(task, assignment),

@@ -493,3 +493,21 @@ def test_when_only_finished_tasks_exceed_the_cap_the_newest_are_kept(settings: S
         return [task.title for task in tasks]
 
     assert run_db(settings, go) == ["old 2", "old 1"]
+
+
+def test_assign_judges_staleness_by_the_projects_threshold(settings: Settings) -> None:
+    add_project(settings, "p-fast", "fast", stale_after_seconds=60)
+    add_project(settings, "p-slow", "slow", stale_after_seconds=3600)
+    # The server default (15 minutes) would get both wrong: five quiet
+    # minutes are too many for the first project, thirty are fine for the
+    # second.
+    add_session(settings, "s-fast", project_id="p-fast", seen_ago=timedelta(minutes=5))
+    add_session(settings, "s-slow", project_id="p-slow", seen_ago=timedelta(minutes=30))
+    fast = create(settings, project_id="p-fast")
+    slow = create(settings, project_id="p-slow")
+
+    with pytest.raises(Conflict, match="stale"):
+        assign(settings, fast, "s-fast")
+    assign(settings, slow, "s-slow")
+
+    assert task_row(settings, slow).status is TaskStatus.ASSIGNED

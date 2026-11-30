@@ -7,11 +7,14 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import projects
+from beacon import audit, projects
+from beacon.config import Settings
 from beacon.db import create_engine
 from beacon.models import Project
+from tests.board_helpers import add_project
 from tests.conftest import post_event
 
 TOKEN_URL = "https://user:tok_SECRET@github.com/Example/Demo.git"
@@ -213,3 +216,73 @@ def test_re_adding_a_repo_repairs_an_unassigned_session(
     again = user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
     assert again.status_code in (200, 201)
     assert _session(user_client)["project_id"] == project["project_id"]
+
+
+def test_a_project_starts_on_the_server_default_threshold(user_client: TestClient) -> None:
+    created = _create(user_client)
+
+    assert created["stale_after_seconds"] is None
+    assert user_client.get("/api/health").json()["stale_after_seconds"] == 900
+
+
+def test_the_threshold_is_set_kept_and_cleared(user_client: TestClient) -> None:
+    _create(user_client)
+
+    set_ = user_client.patch("/api/projects/demo", json={"stale_after_seconds": 300})
+    renamed = user_client.patch("/api/projects/demo", json={"name": "Renamed"})
+    listed = user_client.get("/api/projects").json()
+    cleared = user_client.patch("/api/projects/demo", json={"stale_after_seconds": None})
+
+    assert (set_.status_code, set_.json()["stale_after_seconds"]) == (200, 300)
+    # Leaving the field out keeps the value.
+    assert renamed.json()["stale_after_seconds"] == 300
+    assert [p["stale_after_seconds"] for p in listed] == [300]
+    assert (cleared.status_code, cleared.json()["stale_after_seconds"]) == (200, None)
+
+
+def test_threshold_changes_are_audited(user_client: TestClient) -> None:
+    _create(user_client)
+
+    user_client.patch("/api/projects/demo", json={"stale_after_seconds": 300})
+    user_client.patch("/api/projects/demo", json={"stale_after_seconds": 300})  # no change
+    user_client.patch("/api/projects/demo", json={"stale_after_seconds": None})
+
+    rows = user_client.get("/api/audit").json()
+    updates = [
+        (r["actor_kind"], r["payload_digest"]) for r in rows if r["action"] == "project.update"
+    ]
+    # Newest first; the log keeps a digest of what changed, not the value.
+    assert updates == [
+        ("human", audit.digest({"stale_after_seconds": None})),
+        ("human", audit.digest({"stale_after_seconds": 300})),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (60, 200),
+        (604_800, 200),
+        (59, 422),
+        (604_801, 422),
+        (0, 422),
+        (-900, 422),
+        (1.5, 422),
+        ("fast", 422),
+        ([900], 422),
+    ],
+    ids=["min", "max", "below-min", "above-max", "zero", "negative", "fraction", "text", "list"],
+)
+def test_the_threshold_is_bounded(user_client: TestClient, value: object, expected: int) -> None:
+    _create(user_client)
+
+    response = user_client.patch("/api/projects/demo", json={"stale_after_seconds": value})
+
+    assert response.status_code == expected
+    if expected == 422:
+        assert user_client.get("/api/projects/demo").json()["stale_after_seconds"] is None
+
+
+def test_the_database_refuses_an_out_of_range_threshold(settings: Settings) -> None:
+    with pytest.raises(IntegrityError, match="ck_projects_stale_after_range"):
+        add_project(settings, stale_after_seconds=59)

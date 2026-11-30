@@ -36,7 +36,8 @@ async def _session_message(db: AsyncSession, session_id: str, settings: Settings
 
 async def _summary(db: AsyncSession, row: AgentSession, settings: Settings) -> SessionSummary:
     linked = await started_by_beacon(db, [row.session_id])
-    return SessionSummary.build(row, utcnow(), settings.stale_after, started_by_beacon=bool(linked))
+    stale_after = await projects.stale_after_for(db, row.project_id, settings.stale_after)
+    return SessionSummary.build(row, utcnow(), stale_after, started_by_beacon=bool(linked))
 
 
 LIST_LIMIT = 500
@@ -55,10 +56,18 @@ async def list_sessions(
         query = query.where(AgentSession.project_id == found.project_id)
     rows = list(await db.scalars(query.limit(LIST_LIMIT)))
     linked = await started_by_beacon(db, [row.session_id for row in rows])
+    # Each session is judged by its own project's threshold, all loaded in
+    # one query (never one per row).
+    thresholds = await projects.stale_thresholds(
+        db, [row.project_id for row in rows], settings.stale_after
+    )
     now = utcnow()
     return [
         SessionSummary.build(
-            row, now, settings.stale_after, started_by_beacon=row.session_id in linked
+            row,
+            now,
+            thresholds.for_project(row.project_id),
+            started_by_beacon=row.session_id in linked,
         )
         for row in rows
     ]

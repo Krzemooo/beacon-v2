@@ -64,9 +64,23 @@ def add_session(
     run_db(settings, go)
 
 
-def add_project(settings: Settings, project_id: str = "p1", slug: str = "demo") -> None:
+def add_project(
+    settings: Settings,
+    project_id: str = "p1",
+    slug: str = "demo",
+    *,
+    stale_after_seconds: int | None = None,
+) -> None:
     async def go(db: AsyncSession) -> None:
-        db.add(Project(project_id=project_id, slug=slug, name=slug, created_at=now()))
+        db.add(
+            Project(
+                project_id=project_id,
+                slug=slug,
+                name=slug,
+                created_at=now(),
+                stale_after_seconds=stale_after_seconds,
+            )
+        )
 
     run_db(settings, go)
 

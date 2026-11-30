@@ -1,12 +1,14 @@
 """The task REST API (/api/tasks): auth, status codes and the shapes the panel reads."""
 
 import asyncio
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from beacon.config import Settings
+from tests.board_helpers import add_project, add_session, assign, create
 from tests.conftest import enroll_machine, post_event
 from tests.test_bus import Bench, run
 
@@ -162,3 +164,19 @@ def test_a_task_write_is_announced_as_a_task_frame(
         }
 
     run(settings, scenario)
+
+
+def test_the_lease_runs_out_on_the_projects_threshold(
+    user_client: TestClient, settings: Settings
+) -> None:
+    add_project(settings, stale_after_seconds=60)
+    add_session(settings, project_id="p1")
+    task_id = create(settings, project_id="p1")
+    assign(settings, task_id)
+
+    lease = user_client.get(f"/api/tasks/{task_id}").json()["assignment"]
+
+    # The session reported before the claim, so the claim is the start.
+    claimed = datetime.fromisoformat(lease["claimed_at"])
+    expires = datetime.fromisoformat(lease["lease_expires_at"])
+    assert expires - claimed == timedelta(seconds=60)

@@ -17,7 +17,7 @@ fail.
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -200,10 +200,13 @@ def ago(now: datetime, then: datetime) -> int:
 
 
 def session_facts(
-    row: AgentSession, ctx: ToolContext, events: tuple[EventFact, ...] = ()
+    row: AgentSession,
+    ctx: ToolContext,
+    stale_after: timedelta,
+    events: tuple[EventFact, ...] = (),
 ) -> SessionFacts:
-    """Fill the whitelist type from a row: named fields, nothing else."""
-    stale_after = ctx.settings.stale_after
+    """Fill the whitelist type from a row: named fields, nothing else.
+    ``stale_after`` is the threshold of the session's project."""
     return SessionFacts(
         session_id=row.session_id,
         machine=row.machine,
@@ -260,7 +263,12 @@ async def list_sessions(ctx: ToolContext, args: ListSessionsArgs) -> ToolOutput:
     if project_id is not None:
         query = query.where(AgentSession.project_id == project_id)
     rows = (await ctx.db.scalars(query.limit(500))).all()
-    items = [session_facts(row, ctx).as_dict() for row in rows]
+    thresholds = await projects.stale_thresholds(
+        ctx.db, [row.project_id for row in rows], ctx.settings.stale_after
+    )
+    items = [
+        session_facts(row, ctx, thresholds.for_project(row.project_id)).as_dict() for row in rows
+    ]
     result = page(items, cursor_offset(args.cursor))
     return untrusted(result, f"{len(result['items'])} of {len(items)} sessions")
 
@@ -308,7 +316,8 @@ async def session_with_events(ctx: ToolContext, row: AgentSession) -> SessionFac
         )
         for e in events
     )
-    return session_facts(row, ctx, facts)
+    stale_after = await projects.stale_after_for(ctx.db, row.project_id, ctx.settings.stale_after)
+    return session_facts(row, ctx, stale_after, facts)
 
 
 class TranscriptArgs(Args):

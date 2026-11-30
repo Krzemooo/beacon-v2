@@ -26,7 +26,7 @@ from sqlalchemy import case, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import audit
+from beacon import audit, projects
 from beacon.auth.principals import SYSTEM, Principal
 from beacon.board import directives, grants
 from beacon.clock import utcnow
@@ -141,7 +141,9 @@ def lease_expires_at(
 ) -> datetime:
     """When a live lease runs out. Not stored: every event the session sends
     pushes it further, so a session that keeps working keeps its task. It is
-    the board's own staleness rule, so "gone dark" has one definition."""
+    the board's own staleness rule, so "gone dark" has one definition:
+    ``stale_after`` is the session's project's threshold (else the server
+    default), the same one its ``stale`` flag uses."""
     return max(claimed_at, last_event_received_at) + stale_after
 
 
@@ -311,7 +313,8 @@ async def assign_task(
     now = utcnow()
     if session.status is SessionStatus.DONE:
         raise Conflict("that session has ended")
-    if is_stale(session.status, session.last_event_received_at, now, settings.stale_after):
+    stale_after = await projects.stale_after_for(db, session.project_id, settings.stale_after)
+    if is_stale(session.status, session.last_event_received_at, now, stale_after):
         raise Conflict("that session is stale (it has not reported recently)")
     if task.machine is not None and task.machine != session.machine:
         raise Conflict(

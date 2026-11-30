@@ -1,6 +1,7 @@
 """The chat's read tools against a real database."""
 
 import json
+from datetime import timedelta
 
 from beacon.ai import fence
 from beacon.ai.tools import read
@@ -145,3 +146,20 @@ def test_every_tool_has_a_schema_and_description(settings: Settings) -> None:
         schema = tool.schema()
         assert schema["function"]["description"]
         assert schema["function"]["parameters"]["type"] == "object"
+
+
+def test_the_chat_sees_staleness_by_each_projects_threshold(settings: Settings) -> None:
+    add_project(settings, "p-fast", "fast", stale_after_seconds=60)
+    add_project(settings, "p-slow", "slow", stale_after_seconds=3600)
+    quiet = timedelta(minutes=20)
+    add_session(settings, "in-fast", project_id="p-fast", seen_ago=quiet)
+    add_session(settings, "in-slow", project_id="p-slow", seen_ago=quiet)
+
+    listed = _inner(run_tool(settings, "list_sessions"))["items"]
+    one = _inner(run_tool(settings, "get_session", '{"session_id": "in-slow"}'))
+
+    assert {i["session_id"]: i["stale"] for i in listed} == {  # type: ignore[attr-defined]
+        "in-fast": True,
+        "in-slow": False,
+    }
+    assert one["stale"] is False

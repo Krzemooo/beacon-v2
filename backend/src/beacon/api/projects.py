@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal
 from beacon.api.kb import Kb
+from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS
 from beacon.kb import link
 from beacon.models import AgentSession, Project, ProjectRepo
 
@@ -32,10 +33,14 @@ class ProjectCreate(BaseModel):
 
 class ProjectPatch(BaseModel):
     """Only the fields present in the body change. ``"kb_path": null``
-    clears the path; leaving ``kb_path`` out keeps it."""
+    clears the path; leaving ``kb_path`` out keeps it. The same goes for
+    ``stale_after_seconds``: ``null`` goes back to the server default."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     kb_path: str | None = Field(default=None, max_length=200)
+    stale_after_seconds: int | None = Field(
+        default=None, ge=MIN_STALE_AFTER_SECONDS, le=MAX_STALE_AFTER_SECONDS
+    )
 
 
 class RepoAdd(BaseModel):
@@ -49,6 +54,9 @@ class ProjectOut(BaseModel):
     kb_path: str | None
     created_at: datetime
     archived_at: datetime | None
+    # This project's own staleness threshold; None means the server default
+    # (GET /api/health shows it).
+    stale_after_seconds: int | None
     repos: list[str]
     session_count: int
 
@@ -80,6 +88,7 @@ def _build(project: Project, repos: list[str], session_count: int) -> ProjectOut
         kb_path=project.kb_path,
         created_at=project.created_at,
         archived_at=project.archived_at,
+        stale_after_seconds=project.stale_after_seconds,
         repos=repos,
         session_count=session_count,
     )
@@ -138,6 +147,8 @@ async def update_project(
         kb_path=kb_path,
         clear_kb_path="kb_path" in body.model_fields_set and body.kb_path is None,
     )
+    if "stale_after_seconds" in body.model_fields_set:
+        project = await projects.set_stale_after(db, actor, slug, body.stale_after_seconds)
     await db.commit()
     return await _out(db, project)
 

@@ -44,6 +44,14 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
 - **Expiry is computed, never stored:** `greatest(claimed_at, session.last_event_received_at) +
   stale_after`. A session that keeps reporting keeps its task, and "gone dark" has one definition,
   the same as the sessions board's `stale`.
+- **`stale_after` is per project.** It is the session's project's `stale_after_seconds` (set with
+  `PATCH /api/projects/{slug}`, 60 s to 7 days), or the server default
+  `BEACON_STALE_AFTER_SECONDS` (900 s) when the project sets none or the session has no project.
+  The `stale` flag (sessions list, live updates, the AI's read tools, the KB digest), the refusal
+  to assign a stale session, the `lease_expires_at` the panel shows and the lease sweep all use
+  this one effective value, so the sweep never takes a task from a session the board shows as
+  live. Changing a project's value re-judges its sessions at once (open panels get each live
+  session again, or reload when there are many) and moves the expiry of its live leases with it.
 - **The lease sweep** is a worker job (`lease_sweep`, every 60 s), so it runs while the app is down.
   It releases leases of ended and quiet sessions, refunds the attempt when the brief never arrived,
   and requeues the task or fails it when the attempts are used up. It uses

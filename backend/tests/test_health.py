@@ -26,3 +26,12 @@ def test_health_is_503_when_database_is_unreachable() -> None:
 
     assert response.status_code == 503
     assert response.json()["database"] == "unreachable"
+
+
+def test_health_shows_the_server_default_staleness_threshold(settings: Settings) -> None:
+    """The panel shows it next to a project's own setting ("default 900 s")."""
+    custom = settings.model_copy(update={"stale_after_seconds": 1200})
+    with TestClient(create_app(custom)) as client:
+        response = client.get("/api/health")
+
+    assert response.json()["stale_after_seconds"] == 1200

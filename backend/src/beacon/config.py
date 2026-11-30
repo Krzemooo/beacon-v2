@@ -49,7 +49,9 @@ class Settings(BaseSettings):
     # with `.get_secret_value()`.
     ingest_secret: SecretStr | None = None
 
-    # A live session that has not reported for this long is shown as stale.
+    # A live session that has not reported for this long is shown as stale
+    # (and loses its task lease). The default: a project may set its own
+    # (projects.stale_after_seconds, through PATCH /api/projects/{slug}).
     stale_after_seconds: int = 900
 
     # --- panel login --------------------------------------------------------
@@ -95,7 +97,7 @@ class Settings(BaseSettings):
     # tool for the session's next requests).
     permission_answer_ttl_seconds: int = Field(default=600, ge=60, le=86_400)
     # How often the worker takes tasks back from sessions that went quiet
-    # (stale_after_seconds) or ended.
+    # (their project's threshold, else stale_after_seconds) or ended.
     lease_sweep_interval_seconds: float = Field(default=60, gt=0)
     # The agent ledger's digest on SessionStart.
     ledger_digest_enabled: bool = False
