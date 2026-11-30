@@ -1,0 +1,275 @@
+# Beacon roadmap
+
+Where Beacon v2 stands, what comes next, and what it will deliberately not become.
+State as of **2026-11-30**, on `main`. For what Beacon is, see the [README](README.md).
+
+**Contents:** [Principles](#principles) · [At a glance](#at-a-glance) ·
+[Done](#done-merged-on-main) · [Next](#next-merged-but-not-yet-connected) ·
+[Planned](#planned) · [Design only](#design-only) · [Non-goals](#non-goals) ·
+[Open questions](#open-questions) · [Decision records](#decision-records)
+
+Beacon v2.0 ships as **one release**. The work is split into packages so each can be built,
+reviewed and checked on a running container on its own, but nothing is announced until all of
+them are in.
+
+How to read the states:
+
+| State | Meaning |
+|---|---|
+| ✅ Merged | Code and tests are on `main`. It does not mean released or deployed: there is no release yet. |
+| 🔜 Next | The pieces exist on `main`, but they are not connected to each other or to the panel. |
+| 📋 Planned | Decided and in scope for v2.0. No code yet. |
+| 🎨 Design only | A static mock-up exists. Nothing is implemented. |
+
+So far Beacon has been exercised by its test suites, the image smoke test and browser checks on
+a locally built image, with a fake model server and a throwaway knowledge base. A first run
+against a real model endpoint, a real knowledge base and real agent sessions is part of the
+acceptance work under [Planned](#deployment-and-the-release).
+
+## Principles
+
+These hold for every package, done or planned.
+
+- **Works without AI.** The board and alerts never depend on a model being reachable.
+- **Fail closed.** Unconfigured auth, AI or integrations are *off*, never open.
+- **Two status axes.** A session's status (what the process is doing, derived from hooks) and a
+  task's status (how the work is going, chosen) are never merged.
+- **Session text is untrusted.** Anything a session produced is data, never instructions, when it
+  reaches a model; the action vocabulary is closed and typed, with no arbitrary shell.
+- **Nothing environment-specific in the repo.** Addresses, names and secrets come from
+  configuration.
+
+Where each one shows up in the code: [README, Design principles](README.md#design-principles).
+
+## At a glance
+
+| Package | Deliverable | State | Pull requests |
+|---|---|---|---|
+| **Skeleton** | FastAPI, Postgres + pgvector, Alembic, a panel served by the backend, one image, CI with an image smoke test | ✅ Merged | first commits |
+| **Aggregation** | Machines report Claude Code hook events; a live board with status, staleness and acknowledge; password login; one-command enrollment | ✅ Merged | #1, #18, #19, #20 |
+| **Foundations** | Schema, machine identity and audit log, projects and repository mapping, background worker and live updates across processes, hook answers, MCP endpoint, routed panel with Projects and Audit pages | ✅ Merged | #2 to #12 |
+| **Board** | Tasks and assignments (leases); work handed to a session through the hook answer at `Stop` / `SessionStart` ([`docs/board.md`](docs/board.md)) | ✅ Merged | #13 |
+| **Agent ledger** | A per-project, append-only record of what agents found and decided, for agents of any vendor: REST, `beacon-log` CLI and MCP tools, budgeted digests at session start, human review of proposals ([`docs/ledger.md`](docs/ledger.md)) | ✅ Merged | #14 |
+| **KB link** | Connect a project to a knowledge base: read its ADRs and canonical pages, write a digest and daily logs, create an ADR page for an accepted decision ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #15 |
+| **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
+| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control, chat wiring or installer yet | #17 |
+| **Notifications and adapters** | Web Push, Telegram, webhook; adapters for other agent CLIs | 📋 Planned | |
+| **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged) | #5, #8 |
+| **Panel redesign** | A new look and layout for the panel, a session detail page | 🎨 Design only | |
+
+## Done (merged on `main`)
+
+### Skeleton and aggregation (2026-11-21)
+
+- The repository's first commits: backend, database, panel shell, one image and CI; the MIT
+  license.
+- **#1 Aggregation.** `POST /events` ingest with the v1 event contract, status derived from the
+  hook name, the sessions board API, password login, the live board, machine enrollment with one
+  command, the reporter and a Machines page.
+
+### Foundations (2026-11-25 to 2026-11-28)
+
+- **#2** Schema, principals (who a request is from), the append-only audit log, projects and
+  their repositories, git context from the reporter.
+- **#3** The hook-answer channel: one composer, the Claude Code renderer, stored answers so a
+  retried event replays the same bytes.
+- **#4** The reporter asks for hook answers and prints only answers whose shape it has checked.
+- **#5** The worker process, with a job queue in Postgres.
+- **#6** Live updates across processes with Postgres `LISTEN` / `NOTIFY`.
+- **#7** Context managers annotated as generators (typing).
+- **#8** Worker: job timeouts, lease renewal, claim ownership.
+- **#9** Fixes from a backend review.
+- **#10** The MCP endpoint at `/mcp`: authentication wrapper and tool registry.
+- **#11** Panel: React Router and TanStack Query, no new features.
+- **#12** Panel: Projects and Audit pages.
+
+### Board, ledger, knowledge base, chat (2026-11-28)
+
+- **#13 Board.** Tasks, leases with computed expiry, the lease sweep, briefs delivered in hook
+  answers, tool grants, the `task_report` MCP tool, the Tasks pages.
+- **#14 Agent ledger.** Append-only entries with server-stamped provenance, secret refusal,
+  partitions per project, digests, the review queue, `beacon-log`, the ledger MCP tools.
+- **#15 KB link.** SilverBullet and folder adapters, the poller, the `80-Agents/` writer with its
+  write guard, ADR pages for accepted decisions, knowledge pointers at session start, `kb_search`.
+- **#16 AI chat, actions and retrieval.** The chat loop over any OpenAI-compatible endpoint, read
+  tools, nonce fences, the seven typed actions as proposals, per-action policies with the hard
+  floor, the executor, chat summaries, embeddings and hybrid history search.
+
+### Hardening and review fixes (2026-11-29, commits on `main`)
+
+- Authentication: byte-safe constant-time comparisons, the Origin check, security headers, no
+  public API docs.
+- Ledger: exactly one verdict per proposal; the reader's audience pinned to its machine and
+  chosen at enrollment; data derived from `lan-only` entries held back from `cloud` readers.
+- Secrets: one scanner module, used on whole texts, with more shapes; credentials kept away from
+  the model.
+- Knowledge base: edits made in the knowledge base get their own trust level (`kb`); external
+  writes commit page by page; a write-ahead marker lets Beacon recognise its own interrupted
+  write.
+- Chat: an approved proposal is never left stranded; a handler's refusal text is fenced.
+- Races closed in verdicts, the lease sweep and the task list; ingest liveness and NUL handling
+  fixed.
+- Tests and CI: stronger guard tests, tests for housekeeping jobs and the reporter's fail-open
+  contract, panel linting, per-test timeouts, dependency audits (report only).
+
+### Machine agent and follow-ups (2026-11-30)
+
+- **#17 Machine agent.** The gateway at `/api/agent/ws`, presence, dispatch with expiring
+  actions, the per-machine switch, the `beacon-agent` program with its on-machine checks, the
+  operator's `beacon-agent-dispatch` command, tests on Linux, macOS and Windows.
+- **#18** Each project can set its own staleness threshold (API; 60 s to 7 days).
+- **#19** The reporter keeps the tool's command or path in the last message after the tool
+  finishes.
+- **#20** Credential-shaped text in hook messages, transcript turns and tmux captures is
+  redacted before it is stored, with a hand-run job for rows stored earlier.
+
+### Deployment groundwork already in
+
+- The `worker` Compose service; the worker refuses to run against an older schema (#5, #8).
+- `/api/health` reports the version, the database and when the worker was last seen.
+- `docker/smoke-test.sh` starts the built image with Compose and checks it, in CI and locally.
+
+## Next: merged but not yet connected
+
+These are the gaps between what exists on `main` and what the panel can do with it.
+
+| Gap | Today | To do |
+|---|---|---|
+| **Chat to machine agent** | The chat's `start_session`, `send_to_session` and `stop_session` proposals end `failed` with "no machine agent connected". | Connect the chat's session actions to agent dispatch. They stay behind the policy gate, and start and send stay behind the hard floor. |
+| **Panel control for the agent** | A machine's agent switch is an API call (`PATCH /api/machines/{id}/agent`); actions are sent with `beacon-agent-dispatch` in the container. | A switch and an action list in the Machines page. |
+| **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
+| **Agent credential** | The agent logs in with the reporter's machine token. | A credential of its own. |
+| **Agent housekeeping** | `agent_actions` rows are kept forever. | A retention job. |
+| **Stale threshold in the panel** | A project's threshold is set through the API only. | An input in the project's settings. |
+
+The known limits of the machine agent are listed in [`docs/agent.md`](docs/agent.md#known-limits).
+
+## Planned
+
+### Notifications
+
+Today Beacon reaches you only through an open panel: the *needs you* count on the board and in
+the browser tab's title. Planned, each channel off unless configured:
+
+- **Web Push** from the panel, which needs HTTPS.
+- **Telegram**, send-only: a notification links to the panel, and confirmations always happen
+  in the panel, never in a chat app.
+- **A generic webhook**, so anything else can be plugged in.
+
+One piece is merged already: `ai/alerts.one_line_summary`, a one-line "why" from the fast model
+for a notification. It never delays or blocks an alert.
+
+### Adapters for other agent CLIs
+
+Only Claude Code is wired today: there is one hook renderer, and the reporter reports as
+`claude-code`. The ledger already takes entries from any agent through `beacon-log` and MCP.
+Planned: adapters so sessions of other agent CLIs appear on the board, each with what its hook
+system can support.
+
+### Deployment and the release
+
+- Operator documentation, backup and restore scripts, log rotation in Compose.
+- An upgrade path between versions, a changelog and a release workflow.
+- An acceptance checklist run once on the whole system, against the running image, with a real
+  model endpoint, a real knowledge base and real agent sessions.
+- The version number: the backend still says `0.1.0`.
+
+## Design only
+
+A redesign of the panel exists as a static mock-up
+([README, Where the design is heading](README.md#where-the-design-is-heading)). None of it is
+implemented; the shipped panel is the plainer one in the README's screenshots.
+
+- **Dark only**, flat, with a sidebar and a top bar.
+- **Gold is an accent, never a status.** A status is always an icon plus a word; a session's
+  status is a round pill and a task's status a square tag.
+- **New surfaces**, all from data the API already returns: a strip of summary tiles, a *Needs
+  you* pane, a system status block, a session detail page (`GET /api/sessions/{id}` exists; the
+  page does not), and a structured "last message" (a tool chip plus its command or path, which
+  is what #19 prepared).
+
+Planned order of implementation, each step leaving lint, typecheck, tests and build green:
+
+1. Design tokens and base styles.
+2. The shell: sidebar, top bar, system status block.
+3. Shared components: status chips, tool chips, summary tiles.
+4. The Sessions page and the session detail page.
+5. The Tasks page.
+6. The Chat page.
+7. The remaining pages (Machines, Projects, Review, Audit, Settings, Login).
+8. Close-out: dead CSS removed, contrast re-checked.
+
+## Non-goals
+
+Things Beacon v2 is not meant to do. Some of these are lessons from v1, whose scope drifted once.
+
+- **No arbitrary shell**, from the AI, from a task brief or from the machine agent. Every way of
+  acting on a session is a closed, typed list.
+- **No autonomous mode.** Every write the AI asks for is a proposal under a per-action policy,
+  `confirm` by default, and three actions can never be `auto`. An unattended mode would need its
+  own decision.
+- **No fallback between models.** A model that is down is shown as offline; Beacon never quietly
+  asks another one.
+- **No SSH from Beacon into machines**, and no inbound port on a machine. Machines connect out.
+- **No approvals outside the panel.** A notification may link to the panel; it will not carry an
+  Approve button.
+- **No internet-facing service.** Beacon is built for a local network and one operator.
+- **No multi-user or multi-tenant model.** One password, one owner.
+- **No hardware.** The Raspberry Pi device of v1 is dropped; v2 is software only.
+- **No voice assistant, no home automation.**
+- **Not a community project.** The repository is published for reading; see
+  [README, License and contributions](README.md#license-and-contributions).
+
+## Open questions
+
+- **A credential for the machine agent.** It reuses the reporter's machine token today. What
+  should replace it?
+- **Windows.** Whether the standard-library reporter works on native Windows is not verified.
+  The agent offers no interactive sessions there, and stopping a headless run ends only its main
+  process.
+- **Which agent CLIs come first**, and how much each adapter can support (status only, or also
+  briefs and digests).
+- **The dark-only redesign** forces dark on people whose system is set to light. Accepted for
+  now; it may be revisited.
+- **Pages without a mock-up** (Machines, Projects, Audit, Settings, Login) get the new shell and
+  tokens only. Some may need a design of their own first.
+- **Defaults taken while building** the board, ledger, KB link and chat (budgets, TTLs, intervals)
+  are still to be confirmed on a real run.
+
+## Decision records
+
+Code comments and docs cite decisions as `ADR-0xx` and build plans as `PLAN-0xx`. The records
+themselves are kept in the author's private notes; this is what each one decided.
+
+| Record | Decision |
+|---|---|
+| ADR-008 | The event a reporter posts and the hook-to-status mapping. A v1 decision that v2 keeps, so v1 reporters still work. |
+| ADR-032 | v2 is a control room for agent sessions, rewritten in a new repository; it may act on sessions, but only through a closed vocabulary. |
+| ADR-033 | The AI backend is any OpenAI-compatible endpoint. No fallback between models; never a refusal-removed model. |
+| ADR-034 | The AI acts only through a closed, typed action vocabulary: reads run, writes become audited proposals. |
+| ADR-035 | Machines are controlled by a per-machine agent over an outbound WebSocket. SSH from Beacon was rejected. |
+| ADR-036 | Docker Compose with Postgres and pgvector. |
+| ADR-037 | Every write action runs under a per-action policy (`auto` / `confirm` / `deny`, default `confirm`), with a hard floor for three actions. |
+| ADR-038 | The Raspberry Pi device is dropped; v2 is software only. |
+| ADR-039 | Panel login is one password, for one owner. |
+| ADR-040 | Notification channels: Web Push, Telegram (send-only) and a webhook. Not implemented yet. |
+| ADR-041 | The agent ledger: per project, append-only; agents propose, only a human accepts. |
+| ADR-042 | Projects link to knowledge-base spaces; accepted decisions become ADR pages. |
+| ADR-043 | Review reports and lists of open findings are kept out of the public repository; the repository gets the fix and its test. |
+| ADR-044 | The panel redesign: dark only, gold as an accent. Not implemented yet. |
+| ADR-045 | Machine-agent safeguards: the machine re-checks and caps everything, and only a human dispatches for now. |
+| ADR-046 | The stale threshold is per project, with the server setting as the default. |
+| ADR-047 | Credential-shaped text in hook events is redacted on the server before it is stored. |
+
+| Plan | Package |
+|---|---|
+| PLAN-003 | Board |
+| PLAN-004 | The v2.0 master plan: shared contracts and build order |
+| PLAN-005 | Foundations |
+| PLAN-006 | Agent ledger |
+| PLAN-007 | KB link |
+| PLAN-008 | AI chat, actions and retrieval |
+| PLAN-009 | Machine agent |
+| PLAN-010 | Notifications and adapters |
+| PLAN-011 | Deployment, acceptance and release |
+| PLAN-012 | Panel redesign |
