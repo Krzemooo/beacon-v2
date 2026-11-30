@@ -78,8 +78,8 @@ off by default, each matched by a switch on the machine (`~/.beacon/env`), turn 
 | `BEACON_PERMISSIONS_ENABLED=true` | `BEACON_PERMISSIONS=1` | While a session holds a task, its permission prompts for the task's *permitted tools* (exact names) are allowed for a short time: 30 min from the assignment (`BEACON_TOOL_GRANT_TTL_SECONDS`), or up to 10 min when you click **Allow** (`BEACON_PERMISSION_ANSWER_TTL_SECONDS`). |
 
 A session reports back with the MCP tool `task_report` (`done` lands in **review** for you to
-judge). The worker takes a task back from a session that ended or stayed quiet for
-`BEACON_STALE_AFTER_SECONDS` (checked every `BEACON_LEASE_SWEEP_INTERVAL_SECONDS`), and a brief
+judge). The worker takes a task back from a session that ended or stayed quiet for its project's
+staleness threshold (see above; checked every `BEACON_LEASE_SWEEP_INTERVAL_SECONDS`), and a brief
 nobody picked up within `BEACON_DIRECTIVE_TTL_SECONDS` is refunded. Design and safety notes:
 [`docs/board.md`](docs/board.md).
 

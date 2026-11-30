@@ -6,7 +6,10 @@ container is down. One transaction per run. A live lease is released when:
 
 * its session has ended (``SessionEnd``): outcome ``session_ended``;
 * its session has been quiet for ``stale_after`` (the board's own staleness
-  rule, measured from ``greatest(claimed_at, last_event_received_at)``):
+  rule, measured from ``greatest(claimed_at, last_event_received_at)``, with
+  the threshold of the session's project, else the server default: the same
+  one the session's ``stale`` flag uses, so a session the board shows as
+  live never loses its task here):
   outcome ``lease_expired``;
 * its brief never reached the session (the session went away first, or the
   brief expired waiting for a hook that can carry it): outcome
@@ -49,10 +52,15 @@ _DUE = text(
       FROM assignments a
       JOIN tasks t ON t.task_id = a.task_id
       JOIN sessions s ON s.session_id = a.session_id
+      -- LEFT JOIN: a session without a project (or a project without a
+      -- threshold) gives NULL, and coalesce falls back to the default.
+      LEFT JOIN projects p ON p.project_id = s.project_id
      WHERE a.released_at IS NULL
        AND (
              s.status = 'done'
-          OR greatest(a.claimed_at, s.last_event_received_at) + :stale_after < :now
+          OR greatest(a.claimed_at, s.last_event_received_at)
+             + coalesce(p.stale_after_seconds * interval '1 second', :default_stale_after)
+             < :now
           OR EXISTS (
                 SELECT 1 FROM directives d
                  WHERE d.assignment_id = a.assignment_id AND d.kind = 'assign_task'
@@ -80,7 +88,9 @@ async def sweep_leases(db: AsyncSession, now: datetime, *, settings: Settings) -
     """Release every lease that is due (the caller commits)."""
     report = SweepReport()
     rows = (
-        await db.execute(_DUE, {"stale_after": settings.stale_after, "now": now, "limit": BATCH})
+        await db.execute(
+            _DUE, {"default_stale_after": settings.stale_after, "now": now, "limit": BATCH}
+        )
     ).all()
     for row in rows:
         if row.brief_waiting and row.delivered_at is None:
