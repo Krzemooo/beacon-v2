@@ -61,6 +61,70 @@ def test_built_events_are_valid_ingest_bodies(reporter: ModuleType, hook: str) -
     assert parsed.hook_event_name == hook
 
 
+@pytest.mark.parametrize("hook", ["PreToolUse", "PostToolUse", "PermissionRequest"])
+@pytest.mark.parametrize(
+    ("tool", "tool_input", "expected"),
+    [
+        pytest.param("Bash", {"command": "uv run pytest -q"}, "Bash: uv run pytest -q", id="bash"),
+        pytest.param(
+            "Edit",
+            {"file_path": "/repo/src/app.py", "old_string": "a"},
+            "Edit: /repo/src/app.py",
+            id="path",
+        ),
+        pytest.param(
+            "Bash",
+            {"command": "make test", "description": "Run the tests"},
+            "Bash: make test",
+            id="command-wins-over-description",
+        ),
+        pytest.param("Grep", {"pattern": "TODO", "path": "src"}, "Grep: TODO", id="grep"),
+        pytest.param("Glob", {"pattern": "**/*.py"}, "Glob: **/*.py", id="glob"),
+        pytest.param(
+            "WebSearch", {"query": "python 3.9 eol"}, "WebSearch: python 3.9 eol", id="search"
+        ),
+        pytest.param(
+            "Task", {"description": "Explore the repo"}, "Task: Explore the repo", id="task"
+        ),
+        pytest.param("Bash", {}, "Bash", id="empty-input"),
+        pytest.param("Bash", None, "Bash", id="null-input"),
+        pytest.param("Bash", "ls -la", "Bash", id="string-input"),
+        pytest.param("Bash", ["ls"], "Bash", id="list-input"),
+        pytest.param(
+            "Bash", {"command": "x" * 500}, ("Bash: " + "x" * 500)[:200], id="long-command"
+        ),
+    ],
+)
+def test_a_tool_event_says_what_the_tool_did(
+    reporter: ModuleType, hook: str, tool: str, tool_input: object, expected: str
+) -> None:
+    payload = {
+        "tool_name": tool,
+        "tool_input": tool_input,
+        "tool_response": {"stdout": "SECRET-OUTPUT"},
+    }
+
+    assert reporter.build_message(hook, payload) == expected
+
+
+def test_the_last_message_survives_the_tool_finishing(reporter: ModuleType) -> None:
+    payload = {"tool_name": "Bash", "tool_input": {"command": "npm run build"}}
+
+    assert reporter.build_message("PostToolUse", payload) == reporter.build_message(
+        "PreToolUse", payload
+    )
+
+
+def test_a_failed_tool_still_reports_the_response(reporter: ModuleType) -> None:
+    payload = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "false"},
+        "tool_response": "exit status 1",
+    }
+
+    assert reporter.build_message("PostToolUseFailure", payload) == "Bash: exit status 1"
+
+
 def test_transcript_tail_keeps_only_prose(reporter: ModuleType, tmp_path: Path) -> None:
     lines = [
         {"type": "user", "message": {"role": "user", "content": "fix the tests"}},

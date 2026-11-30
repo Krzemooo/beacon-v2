@@ -127,6 +127,18 @@ TRANSCRIPT_CHARS = 600
 # --- report: the hot path ----------------------------------------------------
 
 
+# Which field of a tool's input says what it is doing, most telling first: the first one that is
+# present and non-empty wins. Only the input is ever used, never what the tool returned.
+TOOL_DETAIL_KEYS = (
+    "command",  # Bash
+    "file_path",  # Read, Edit, Write
+    "notebook_path",  # NotebookEdit
+    "pattern",  # Grep, Glob
+    "query",  # WebSearch
+    "description",  # Task / Agent
+)
+
+
 def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
     """A one-line description of what happened, for the board."""
 
@@ -135,15 +147,18 @@ def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
         tool_input = payload.get("tool_input") or {}
         detail = ""
         if isinstance(tool_input, dict):
-            detail = str(tool_input.get("command") or tool_input.get("file_path") or "")
+            for key in TOOL_DETAIL_KEYS:
+                if tool_input.get(key):
+                    detail = str(tool_input[key])
+                    break
         return f"{tool_name}: {detail}"[:200] if detail else tool_name
 
     if hook_type == "UserPromptSubmit":
         return str(payload.get("prompt") or "")[:200]
-    if hook_type in ("PreToolUse", "PermissionRequest"):
+    # PostToolUse says the same as PreToolUse: the board shows the newest message, and once the
+    # tool has finished that would otherwise be the bare tool name.
+    if hook_type in ("PreToolUse", "PostToolUse", "PermissionRequest"):
         return tool_detail()
-    if hook_type == "PostToolUse":
-        return payload.get("tool_name")
     if hook_type == "PostToolUseFailure":
         response = payload.get("tool_response")
         detail = response if isinstance(response, str) else json.dumps(response or {})
