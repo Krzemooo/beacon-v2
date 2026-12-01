@@ -7,7 +7,8 @@
  * They are built from the shared vocabulary (cards with a header strip,
  * kickers, pills, chips, .table-wrap); this file only adds layout: how cards
  * stack on a page, how a table sits flush inside a card, form grids and the
- * project tabs.
+ * tabs (a project's, Audit's) and the Audit -> LLM calls table with its
+ * opened rows.
  *
  * Shared rules these pages would want, kept here until the foundation owner
  * moves them: a table that bleeds to its card's edges (".card > .table-wrap"),
@@ -234,12 +235,18 @@
   text-decoration: underline;
 }
 
-/* Tabs in the sidebar's active-item language: a raised item with the yellow bar. */
-.project-tabs {
+/* Tabs in the sidebar's active-item language: a raised item with the yellow bar.
+   A project's tabs are buttons; Audit's are links (NavLink adds aria-current). */
+.project-tabs,
+.page-tabs {
   flex-wrap: wrap;
   gap: 0.15rem;
 }
-.project-tabs .tab {
+.page-tabs a.tab {
+  text-decoration: none;
+}
+.project-tabs .tab,
+.page-tabs .tab {
   position: relative;
   padding: 0.5rem 0.9rem 0.5rem 1.1rem;
   font-weight: 500;
@@ -247,14 +254,17 @@
   border: 0;
   border-radius: 0.65rem;
 }
-.project-tabs .tab:hover {
+.project-tabs .tab:hover,
+.page-tabs .tab:hover {
   background: color-mix(in srgb, var(--surface-2) 60%, transparent);
 }
-.project-tabs .tab[aria-current="page"] {
+.project-tabs .tab[aria-current="page"],
+.page-tabs .tab[aria-current="page"] {
   font-weight: 650;
   background: var(--surface-2);
 }
-.project-tabs .tab[aria-current="page"]::before {
+.project-tabs .tab[aria-current="page"]::before,
+.page-tabs .tab[aria-current="page"]::before {
   content: "";
   position: absolute;
   left: 0.4rem;
@@ -351,6 +361,102 @@
   overflow: auto;
   background: var(--bg);
   border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+}
+
+/* --- Audit -> LLM calls ------------------------------------------------------------- */
+/* The model is the button that opens the row; the chevron turns when it is open. */
+.llm-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0;
+  text-align: left;
+}
+.llm-toggle .icon {
+  flex: none;
+  transition: transform 0.15s;
+}
+.llm-toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .llm-toggle .icon {
+    transition: none;
+  }
+}
+/* "Load older" failed: the error sits next to the button. */
+.card-footer > p[role="alert"] {
+  margin: 0;
+}
+.llm-upstream {
+  overflow-wrap: anywhere;
+}
+/* The opened call is part of its row, not a new row to hover. */
+.page .card table tbody tr.llm-detail-row:hover {
+  background: transparent;
+}
+.page .card table tbody tr.llm-detail-row td {
+  padding-top: 0;
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+/* width 0 + min-width 100%: a long prompt must not stretch the table past the
+   card (an auto-layout cell grows to its widest content); the text wraps and
+   scrolls inside this block instead. */
+.llm-detail {
+  display: grid;
+  gap: 0.75rem;
+  width: 0;
+  min-width: 100%;
+  padding-top: 0.75rem;
+}
+.llm-detail > p {
+  margin: 0;
+}
+.llm-detail-head {
+  margin: 0;
+}
+/* Same dashed look as the chat's fenced session text: this text is data. */
+.llm-fence {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  background: var(--bg);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.llm-fence-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--fg);
+}
+.llm-messages {
+  display: grid;
+  gap: 0.5rem;
+}
+.llm-messages > h3 {
+  margin: 0;
+}
+.llm-message {
+  display: grid;
+  gap: 0.25rem;
+}
+.llm-message > p {
+  margin: 0;
+}
+.llm-text {
+  max-height: 20rem;
+  margin: 0;
+  overflow: auto;
+  padding: 0.6rem 0.8rem;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
 }
 
