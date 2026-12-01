@@ -1,11 +1,11 @@
 # Beacon roadmap
 
 Where Beacon v2 stands, what comes next, and what it will deliberately not become.
-State as of **2026-11-30**, on `main`. For what Beacon is, see the [README](README.md).
+State as of **2026-12-01**, on `main`. For what Beacon is, see the [README](README.md).
 
 **Contents:** [Principles](#principles) · [At a glance](#at-a-glance) ·
 [Done](#done-merged-on-main) · [Next](#next-merged-but-not-yet-connected) ·
-[Planned](#planned) · [Design only](#design-only) · [Non-goals](#non-goals) ·
+[Planned](#planned) · [Non-goals](#non-goals) ·
 [Open questions](#open-questions) · [Decision records](#decision-records)
 
 Beacon v2.0 ships as **one release**. The work is split into packages so each can be built,
@@ -19,7 +19,6 @@ How to read the states:
 | ✅ Merged | Code and tests are on `main`. It does not mean released or deployed: there is no release yet. |
 | 🔜 Next | The pieces exist on `main`, but they are not connected to each other or to the panel. |
 | 📋 Planned | Decided and in scope for v2.0. No code yet. |
-| 🎨 Design only | A static mock-up exists. Nothing is implemented. |
 
 So far Beacon has been exercised by its test suites, the image smoke test and browser checks on
 a locally built image, with a fake model server and a throwaway knowledge base. A first run
@@ -55,7 +54,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control, chat wiring or installer yet | #17 |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for other agent CLIs | 📋 Planned | |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged) | #5, #8 |
-| **Panel redesign** | A new look and layout for the panel, a session detail page | 🎨 Design only | |
+| **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
 
 ## Done (merged on `main`)
 
@@ -174,32 +173,6 @@ system can support.
   model endpoint, a real knowledge base and real agent sessions.
 - The version number: the backend still says `0.1.0`.
 
-## Design only
-
-A redesign of the panel exists as a static mock-up of four pages: Sessions, Tasks, Chat and
-Review ([README, Where the design is heading](README.md#where-the-design-is-heading)). None of it
-is implemented. The README's tour shows the mock-up for those four pages and real captures of
-the shipped, plainer panel for four other pages.
-
-- **Dark only**, flat, with a sidebar and a top bar.
-- **Gold is an accent, never a status.** A status is always an icon plus a word; a session's
-  status is a round pill and a task's status a square tag.
-- **New surfaces**, all from data the API already returns: a strip of summary tiles, a *Needs
-  you* pane, a system status block, a session detail page (`GET /api/sessions/{id}` exists; the
-  page does not), and a structured "last message" (a tool chip plus its command or path, which
-  is what #19 prepared).
-
-Planned order of implementation, each step leaving lint, typecheck, tests and build green:
-
-1. Design tokens and base styles.
-2. The shell: sidebar, top bar, system status block.
-3. Shared components: status chips, tool chips, summary tiles.
-4. The Sessions page and the session detail page.
-5. The Tasks page.
-6. The Chat page.
-7. The remaining pages (Machines, Projects, Review, Audit, Settings, Login).
-8. Close-out: dead CSS removed, contrast re-checked.
-
 ## Non-goals
 
 Things Beacon v2 is not meant to do. Some of these are lessons from v1, whose scope drifted once.
@@ -257,7 +230,7 @@ themselves are kept in the author's private notes; this is what each one decided
 | ADR-041 | The agent ledger: per project, append-only; agents propose, only a human accepts. |
 | ADR-042 | Projects link to knowledge-base spaces; accepted decisions become ADR pages. |
 | ADR-043 | Review reports and lists of open findings are kept out of the public repository; the repository gets the fix and its test. |
-| ADR-044 | The panel redesign: dark only, gold as an accent. Not implemented yet. |
+| ADR-044 | The panel redesign: dark only, gold as an accent. Implemented in the panel. |
 | ADR-045 | Machine-agent safeguards: the machine re-checks and caps everything, and only a human dispatches for now. |
 | ADR-046 | The stale threshold is per project, with the server setting as the default. |
 | ADR-047 | Credential-shaped text in hook events is redacted on the server before it is stored. |
