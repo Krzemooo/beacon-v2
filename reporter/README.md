@@ -32,6 +32,20 @@ Beacon uses a private CA and the machine's Python is 3.13 or newer, put
 Running the command again with a new token re-installs. The machine's old credential is revoked,
 and the hook entries are replaced, not duplicated.
 
+### Updating a machine's reporter
+
+The reporter is a file in `~/.beacon`, so a machine keeps the version it was installed with until
+the install command is run again. After Beacon is upgraded, run the command from **Machines → Add
+machine** (a fresh token) on each machine; use the same `--machine NAME` if the machine was
+installed with one, because the default is the hostname. It is safe to repeat: the four files are
+downloaded from your Beacon and overwritten, the machine's old credential is retired and a new
+one written, `~/.beacon/env` keeps the settings it has and the hook entries are replaced in place
+(with a backup of `settings.json`). Hooks start a fresh `beacon-hook.sh` every time, so a session
+that is already running uses the new reporter from its next hook on.
+
+Until then an old reporter keeps working, but cuts messages at 200 characters and without the `…`
+marker (see below).
+
 ## Remove
 
 ```bash
@@ -59,16 +73,21 @@ Revoke the machine in the panel as well.
 
 ## What each hook says
 
-Every event carries one line of text for the board (`message`):
+Every event carries one piece of text for the board (`message`):
 
 | Hook | Message |
 |---|---|
-| `PreToolUse`, `PostToolUse`, `PermissionRequest` | `Tool: detail`, cut at 200 characters. The detail is the first of these tool inputs that is set: `command` (Bash), `file_path`, `notebook_path`, `pattern` (Grep, Glob), `query` (WebSearch), `description` (Task). Just the tool name when there is none. `PostToolUse` repeats the `PreToolUse` line so the board still shows what the tool did after it finished; what the tool returned is never sent. |
-| `PostToolUseFailure` | `Tool: <the tool's response>`, cut at 200 characters |
-| `Notification` | the notification text, up to 2000 characters |
-| `UserPromptSubmit` | the prompt, 200 characters |
-| `Stop` | the last assistant message, 200 characters |
+| `PreToolUse`, `PostToolUse`, `PermissionRequest` | `Tool: detail`, at most 1000 characters. The detail is the first of these tool inputs that is set: `command` (Bash), `file_path`, `notebook_path`, `pattern` (Grep, Glob), `query` (WebSearch), `description` (Task). Just the tool name when there is none. `PostToolUse` repeats the `PreToolUse` line so the board still shows what the tool did after it finished; what the tool returned is never sent. |
+| `PostToolUseFailure` | `Tool: <the tool's response>`, at most 1000 characters |
+| `Notification` | the notification text, at most 2000 characters |
+| `UserPromptSubmit` | the prompt, at most 2000 characters |
+| `Stop` | the last assistant message, at most 8000 characters |
 | `StopFailure` | the error type |
+
+A message over its limit is cut and ends in `…` (one character, counted inside the limit), so a
+cut message is recognisable without knowing the limit. A message that fits is sent as it is. Beacon
+accepts up to 8000 characters per message, cuts a longer one the same way, and the session list
+shows only the first 600 characters of a session's last message (the session page shows all of it).
 
 Beacon redacts credential-shaped text (tokens, keys, passwords, `Authorization` headers) in these
 lines, in transcript turns and in the tmux capture before it stores them; the board shows

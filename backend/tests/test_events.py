@@ -66,7 +66,53 @@ def test_a_late_older_event_does_not_roll_the_session_back(user_client: TestClie
 
 def test_a_long_message_is_truncated_not_rejected(user_client: TestClient) -> None:
     post_event(user_client, hook_event_name="Notification", message="x" * 10_000)
-    assert len(_session(user_client)["last_message"]) == 2000
+
+    session = _session(user_client)
+    # The cut is marked, and the mark counts towards the limit.
+    assert session["last_message"] == "x" * 7999 + "…"
+    assert session["recent_events"][0]["message"] == "x" * 7999 + "…"
+
+
+def test_a_message_exactly_at_the_limit_is_stored_as_it_is(user_client: TestClient) -> None:
+    post_event(user_client, hook_event_name="Notification", message="x" * 8000)
+
+    assert _session(user_client)["last_message"] == "x" * 8000
+
+
+def test_the_list_clips_the_last_message_and_the_detail_does_not(user_client: TestClient) -> None:
+    message = "y" * 5000
+    post_event(user_client, hook_event_name="Stop", status="idle", message=message)
+
+    [listed] = user_client.get("/api/sessions").json()
+    assert listed["last_message"] == "y" * 599 + "…"
+    detail = _session(user_client)
+    assert detail["last_message"] == message
+    assert detail["recent_events"][0]["message"] == message
+
+
+@pytest.mark.parametrize("message", ["All done.", "z" * 600], ids=["short", "at-the-list-limit"])
+def test_a_message_that_fits_is_the_same_in_the_list_and_the_detail(
+    user_client: TestClient, message: str
+) -> None:
+    post_event(user_client, hook_event_name="Stop", status="idle", message=message)
+
+    [listed] = user_client.get("/api/sessions").json()
+    assert listed["last_message"] == message
+    assert _session(user_client)["last_message"] == message
+
+
+def test_a_session_without_a_message_has_none_in_the_list(user_client: TestClient) -> None:
+    post_event(user_client, hook_event_name="SessionStart", status="idle", message=None)
+
+    assert user_client.get("/api/sessions").json()[0]["last_message"] is None
+
+
+def test_the_live_update_carries_the_clipped_message(user_client: TestClient) -> None:
+    with live_stream(user_client) as next_message:
+        post_event(user_client, hook_event_name="Stop", status="idle", message="w" * 5000)
+        message = next_message()
+
+    assert message["session"]["last_message"] == "w" * 599 + "…"
 
 
 def test_timestamp_without_timezone_is_rejected(client: TestClient) -> None:

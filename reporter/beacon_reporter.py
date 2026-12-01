@@ -138,6 +138,22 @@ TOOL_DETAIL_KEYS = (
     "description",  # Task / Agent
 )
 
+# The longest message each hook sends. The server accepts up to 8000 characters per message
+# (MESSAGE_LIMIT in backend/src/beacon/ingest/redaction.py); the finished answer is the one the
+# board is read for, so it gets all of that.
+TOOL_LIMIT = 1000
+PROMPT_LIMIT = 2000
+NOTIFICATION_LIMIT = 2000
+STOP_LIMIT = 8000
+CUT_MARKER = "…"
+
+
+def clip(text: str, limit: int) -> str:
+    """``text`` unchanged if it fits, else cut so that it ends in ``…`` and is still at most
+    ``limit`` characters. The marker is part of the message, so the board can tell a cut message
+    from a short one without knowing any limit."""
+    return text if len(text) <= limit else text[: limit - 1] + CUT_MARKER
+
 
 def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
     """A one-line description of what happened, for the board."""
@@ -151,10 +167,10 @@ def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
                 if tool_input.get(key):
                     detail = str(tool_input[key])
                     break
-        return f"{tool_name}: {detail}"[:200] if detail else tool_name
+        return clip(f"{tool_name}: {detail}", TOOL_LIMIT) if detail else tool_name
 
     if hook_type == "UserPromptSubmit":
-        return str(payload.get("prompt") or "")[:200]
+        return clip(str(payload.get("prompt") or ""), PROMPT_LIMIT)
     # PostToolUse says the same as PreToolUse: the board shows the newest message, and once the
     # tool has finished that would otherwise be the bare tool name.
     if hook_type in ("PreToolUse", "PostToolUse", "PermissionRequest"):
@@ -162,12 +178,12 @@ def build_message(hook_type: str, payload: dict[str, Any]) -> str | None:
     if hook_type == "PostToolUseFailure":
         response = payload.get("tool_response")
         detail = response if isinstance(response, str) else json.dumps(response or {})
-        return f"{payload.get('tool_name', '')}: {detail}"[:200]
+        return clip(f"{payload.get('tool_name', '')}: {detail}", TOOL_LIMIT)
     if hook_type == "Notification":
         message = payload.get("message")
-        return str(message)[:2000] if message is not None else None
+        return clip(str(message), NOTIFICATION_LIMIT) if message is not None else None
     if hook_type == "Stop":
-        return str(payload.get("last_assistant_message") or "")[:200]
+        return clip(str(payload.get("last_assistant_message") or ""), STOP_LIMIT)
     if hook_type == "StopFailure":
         return payload.get("error_type")
     return None

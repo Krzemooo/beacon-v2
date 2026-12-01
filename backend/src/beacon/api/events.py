@@ -37,7 +37,7 @@ from beacon.domain.sessions import announce
 from beacon.domain.status import SessionStatus, status_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
-from beacon.ingest.redaction import CAPTURE_LIMIT, MESSAGE_LIMIT, TURN_LIMIT, redact_text
+from beacon.ingest.redaction import CAPTURE_LIMIT, MESSAGE_LIMIT, TURN_LIMIT, cut, redact_text
 from beacon.models import AgentSession, Event, HookOutput, ProjectRepo
 
 log = logging.getLogger(__name__)
@@ -46,8 +46,9 @@ router = APIRouter(tags=["ingest"])
 
 def _truncate(limit: int) -> AfterValidator:
     # Truncate rather than reject: the reporter swallows every error so it
-    # never breaks a hook, so a 422 would lose the event silently.
-    return AfterValidator(lambda text: text[:limit] if text is not None else None)
+    # never breaks a hook, so a 422 would lose the event silently. `cut` ends
+    # the text in "…", the same mark the reporter leaves.
+    return AfterValidator(lambda text: cut(text, limit) if text is not None else None)
 
 
 Message = Annotated[str | None, _truncate(MESSAGE_LIMIT)]

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from beacon import secret_scan
 from beacon.config import Settings
+from beacon.ingest.redaction import redact_text
 from beacon.secret_scan import WITHHELD
 from tests.board_helpers import fetch
 from tests.conftest import auth_for, live_stream, make_event
@@ -174,23 +175,52 @@ def test_an_oversize_message_is_redacted_and_truncated(
 
     event = _post(user_client, hook_event_name="Notification", message=message)
 
-    expected = (f"Bash: deploy --{WITHHELD} " + "x" * 10_000)[:2000]
+    # Cut to the limit, ending in the cut marker, and the secret is gone.
+    expected = (f"Bash: deploy --{WITHHELD} " + "x" * 10_000)[:7999] + "…"
     assert _stored(settings, event) == (expected, expected)
+
+
+def test_a_secret_in_a_long_finished_answer_is_still_redacted(
+    user_client: TestClient, settings: Settings
+) -> None:
+    # The 8000-character limit applies to the whole answer: a secret deep inside is replaced.
+    message = "Done.\n" + "x" * 5000 + f"\nexport GITHUB_TOKEN={GITHUB_TOKEN}\n" + "y" * 2000
+
+    event = _post(user_client, hook_event_name="Stop", status="idle", message=message)
+
+    last_message, stored = _stored(settings, event)
+    assert last_message == stored
+    assert stored is not None
+    assert GITHUB_TOKEN not in stored
+    assert WITHHELD in stored
+    assert stored.startswith("Done.\n" + "x" * 5000)
+    assert stored.endswith("y" * 2000)
 
 
 def test_redaction_never_makes_a_message_longer_than_the_limit(
     user_client: TestClient, settings: Settings
 ) -> None:
     # Each short secret becomes the longer marker.
-    message = " ".join(["password=hunter2"] * 200)[:2000]
+    message = " ".join(["password=hunter2"] * 600)[:8000]
 
     event = _post(user_client, hook_event_name="Notification", message=message)
 
     last_message, stored = _stored(settings, event)
     assert last_message == stored
     assert stored is not None
-    assert len(stored) == 2000
+    assert len(stored) == 8000
+    assert stored.endswith("…")
     assert "hunter2" not in stored
+
+
+def test_redact_text_marks_a_cut_and_keeps_a_text_that_fits() -> None:
+    assert redact_text("a" * 20, 10) == "a" * 9 + "…"
+    assert redact_text("a" * 10, 10) == "a" * 10
+    assert redact_text("Bash: ls", 10) == "Bash: ls"
+
+
+def test_a_text_that_is_replaced_entirely_is_not_cut() -> None:
+    assert redact_text(f"{PEM_HEADER}\n" + "A" * 9000, 8000) == WITHHELD
 
 
 def test_a_retried_post_with_a_credential_is_still_stored_once(
