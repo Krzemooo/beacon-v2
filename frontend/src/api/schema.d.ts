@@ -457,6 +457,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/llm/calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Calls
+         * @description One page of calls, newest first, metadata only.
+         */
+        get: operations["list_calls_api_llm_calls_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm/calls/{span_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Call
+         * @description One call with its prompt and answer, each message clipped.
+         */
+        get: operations["get_call_api_llm_calls__span_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/llm/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Llm Status */
+        get: operations["llm_status_api_llm_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/machine": {
         parameters: {
             query?: never;
@@ -1981,6 +2038,117 @@ export interface components {
             /** Pending Reviews */
             pending_reviews: number;
         };
+        /** LlmCall */
+        LlmCall: {
+            /** Caller */
+            caller: string | null;
+            /** Completion Tokens */
+            completion_tokens: number | null;
+            /** Content Captured */
+            content_captured: boolean;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Finish Reason */
+            finish_reason: string | null;
+            /** Model */
+            model: string | null;
+            /** Prompt Tokens */
+            prompt_tokens: number | null;
+            /** Route */
+            route: string | null;
+            /** Span Id */
+            span_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "error" | "unknown";
+            /** Total Tokens */
+            total_tokens: number | null;
+            /** Trace Id */
+            trace_id: string;
+            /** Upstream Model */
+            upstream_model: string | null;
+            /** Url */
+            url: string | null;
+        };
+        /** LlmCallDetail */
+        LlmCallDetail: {
+            /** Caller */
+            caller: string | null;
+            /** Completion Tokens */
+            completion_tokens: number | null;
+            /** Content Captured */
+            content_captured: boolean;
+            /** Duration Ms */
+            duration_ms: number | null;
+            /** Finish Reason */
+            finish_reason: string | null;
+            /** Input */
+            input: components["schemas"]["LlmMessage"][];
+            /** Model */
+            model: string | null;
+            /** Output */
+            output: components["schemas"]["LlmMessage"][];
+            /** Prompt Tokens */
+            prompt_tokens: number | null;
+            /** Route */
+            route: string | null;
+            /** Span Id */
+            span_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "error" | "unknown";
+            /** Total Tokens */
+            total_tokens: number | null;
+            /** Trace Id */
+            trace_id: string;
+            /** Upstream Model */
+            upstream_model: string | null;
+            /** Url */
+            url: string | null;
+        };
+        /** LlmCallPage */
+        LlmCallPage: {
+            /** Calls */
+            calls: components["schemas"]["LlmCall"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** LlmMessage */
+        LlmMessage: {
+            /** Role */
+            role: string;
+            /** Text */
+            text: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** LlmStatus */
+        LlmStatus: {
+            /** Browse Url */
+            browse_url: string | null;
+            /** Configured */
+            configured: boolean;
+            /** Detail */
+            detail: string | null;
+            /** Project */
+            project: string | null;
+            /** Reachable */
+            reachable: boolean | null;
+        };
         /** LoginRequest */
         LoginRequest: {
             /** Password */
@@ -3484,6 +3652,89 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_calls_api_llm_calls_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmCallPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_call_api_llm_calls__span_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                span_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmCallDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    llm_status_api_llm_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LlmStatus"];
                 };
             };
         };

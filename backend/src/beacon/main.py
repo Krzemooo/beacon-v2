@@ -33,6 +33,7 @@ from beacon.api import (
     install,
     kb,
     ledger,
+    llm,
     machines,
     projects,
     proposals,
@@ -48,6 +49,7 @@ from beacon.hub import Hub
 from beacon.kb import build_kb
 from beacon.ledger import partitions as ledger_partitions
 from beacon.limits import BodyLimitMiddleware
+from beacon.llm.phoenix import PhoenixClient
 from beacon.mcp.auth import McpAuth
 from beacon.mcp.server import McpFacade
 from beacon.realtime.bus import Listener
@@ -151,6 +153,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The knowledge-base adapter, or None when the KB link is off. Building
     # it opens no connection (each call uses a short-lived client).
     app.state.kb = build_kb(settings)
+    # The tracing server's client (LLM calls view); inert with Phoenix off.
+    app.state.phoenix = PhoenixClient(settings)
     # add_middleware wraps: the last one added runs first. Headers outermost,
     # so even a refused request (403, 413) carries them.
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes)
@@ -179,6 +183,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tasks.router,
         ledger.router,
         kb.router,
+        llm.router,
         ai_status.router,
         chat.router,
         proposals.router,
