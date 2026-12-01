@@ -8,7 +8,8 @@ Postgres, and differences between databases are exactly the bugs a fake hides.
 import asyncio
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -184,6 +185,38 @@ def post_event(client: TestClient, **overrides: Any) -> dict[str, Any]:
     response = client.post("/events", json=event, headers=auth_for(event))
     assert response.status_code == 204, response.text
     return event
+
+
+@contextmanager
+def live_stream(client: TestClient) -> Iterator[Callable[[], dict[str, Any]]]:
+    """Watch what the app sends to open panels; yields ``next_message()``.
+
+    A change reaches the hub the long way round: ``pg_notify`` in the request's
+    transaction, then Postgres delivers it to the app's LISTEN connection after
+    the commit. So the message arrives *after* the request returns, and one
+    sent before the connection is up is lost (delivery is at most once).
+    Hence both waits: for the listener first, then for the message.
+    """
+    state = client.app.state  # type: ignore[attr-defined]
+    deadline = time.monotonic() + 5
+    while not state.listener.connected.is_set():
+        assert time.monotonic() < deadline, "the app never started listening"
+        time.sleep(0.01)
+
+    with state.hub.subscribe() as queue:
+
+        def next_message() -> dict[str, Any]:
+            # Nobody awaits the queue, so polling it from this thread is safe.
+            give_up = time.monotonic() + 5
+            while True:
+                try:
+                    message: dict[str, Any] = queue.get_nowait()
+                    return message
+                except asyncio.QueueEmpty:
+                    assert time.monotonic() < give_up, "no live message arrived"
+                    time.sleep(0.01)
+
+        yield next_message
 
 
 def enroll_machine(client: TestClient, name: str = "mac-mini", audience: str = "cloud") -> str:

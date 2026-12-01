@@ -15,7 +15,7 @@ from beacon import secret_scan
 from beacon.config import Settings
 from beacon.secret_scan import WITHHELD
 from tests.board_helpers import fetch
-from tests.conftest import auth_for, make_event
+from tests.conftest import auth_for, live_stream, make_event
 
 # Synthetic values built from repeated characters: nothing here is a real credential.
 GITHUB_TOKEN = "ghp_" + "a1" * 20
@@ -224,11 +224,9 @@ def test_an_older_event_with_a_credential_does_not_replace_the_newer_message(
 
 
 def test_the_live_stream_carries_only_the_redacted_message(user_client: TestClient) -> None:
-    hub = user_client.app.state.hub  # type: ignore[attr-defined]
-    with hub.subscribe() as queue:
+    with live_stream(user_client) as next_message:
         _post(user_client, hook_event_name="PreToolUse", message=f"Bash: echo {GITHUB_TOKEN}")
-        # Nobody awaits the queue here, so reading it synchronously is safe.
-        message = queue.get_nowait()
+        message = next_message()
 
     assert message["session"]["last_message"] == f"Bash: echo {WITHHELD}"
     assert GITHUB_TOKEN not in str(message)
