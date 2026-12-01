@@ -1,4 +1,5 @@
 import type { MachineSummary, SessionStatus, SessionSummary, TaskSummary } from "./api/client";
+import { parseToolMessage } from "./eventText";
 import { columnOf } from "./tasks";
 
 /** Newest activity first, the same order the backend returns. */
@@ -106,12 +107,6 @@ export function quietestMachine(
 
 // --- one line of a session's last message ------------------------------------
 
-// The tools the reporter puts in front of a message ("Bash: rm -rf x"). A
-// closed list, not "any word and a colon", so a prompt that happens to start
-// "Note: ..." is not mistaken for a tool. MCP tools are "mcp__server__tool".
-const TOOL_MESSAGE =
-  /^(Bash|Read|Edit|MultiEdit|Write|NotebookEdit|Grep|Glob|WebSearch|WebFetch|Task|Agent|TodoWrite|mcp__[A-Za-z0-9_-]+)(?:: ([\s\S]*))?$/;
-
 const WANTS: Record<string, string> = {
   Bash: "wants to run",
   Read: "wants to read",
@@ -145,10 +140,12 @@ export type MessageParts = {
  */
 export function describeMessage(status: SessionStatus, message: string | null): MessageParts {
   const text = message?.trim() ?? "";
-  const tool = TOOL_MESSAGE.exec(text);
+  // Without a hook name only the tools the reporter is known to name count, so
+  // a prompt that happens to start "Note: ..." is not mistaken for a tool.
+  const tool = parseToolMessage(text);
   if (tool) {
-    const verb = status === "waiting" ? (WANTS[tool[1]] ?? "wants to use") : status === "error" ? "failed" : null;
-    return { kicker: null, tool: tool[1], verb, text: tool[2] ?? "", mono: true, quote: false };
+    const verb = status === "waiting" ? (WANTS[tool.name] ?? "wants to use") : status === "error" ? "failed" : null;
+    return { kicker: null, tool: tool.name, verb, text: tool.argument, mono: true, quote: false };
   }
   const prose = { tool: null, verb: null, mono: false, quote: false };
   switch (status) {

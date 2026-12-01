@@ -53,7 +53,7 @@ export function NeedsYouCard({
                   {ago(s.last_event_received_at, now)}
                 </time>
               </div>
-              <MessageLine status={s.status} message={s.last_message} />
+              <MessageLine status={s.status} message={s.last_message} cwd={s.cwd} />
               <div className="needs-actions">
                 <AckButton session={s} />
                 {tasks.has(s.session_id) && <TaskChip task={tasks.get(s.session_id)!} />}

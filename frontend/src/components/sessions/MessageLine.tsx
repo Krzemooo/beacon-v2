@@ -1,56 +1,49 @@
-import type { ComponentType } from "react";
 import type { SessionStatus } from "../../api/client";
+import { describeEvent } from "../../eventText";
 import { describeMessage } from "../../sessions";
-import { FileIcon, PencilIcon, TerminalIcon, WrenchIcon } from "../icons";
-
-// One icon per tool family; any other tool (Grep, WebFetch, an MCP tool...)
-// gets the wrench. The tool's name is always written next to it.
-const TOOL_ICONS: Record<string, ComponentType> = {
-  Bash: TerminalIcon,
-  Read: FileIcon,
-  Edit: PencilIcon,
-  MultiEdit: PencilIcon,
-  Write: PencilIcon,
-  NotebookEdit: PencilIcon,
-};
-
-/** The tool a message is about: its icon and name in a small mono label. */
-export function ToolTag({ name }: { name: string }) {
-  const Icon = TOOL_ICONS[name] ?? WrenchIcon;
-  return (
-    <span className="chip chip-tool-call">
-      <Icon />
-      {name}
-    </span>
-  );
-}
+import { KindChip, PathText } from "./EventParts";
 
 /**
  * A session's last message, as the design shows it: a tool chip (or a kicker
  * such as NOTICE / FINISHED / ENDED) in front, then the text.
  *
- * The text was reported by the session: it is shown as plain text (React
- * escapes it), clipped to two lines, with the whole message in the tooltip.
+ * The text was reported by the session: it is cleaned (`describeEvent`: the
+ * `cd` into the session's directory and `set -e` lines are dropped from a
+ * command, a path is split, markdown is flattened) and shown as plain text
+ * (React escapes it), clipped to two lines, with the whole original message
+ * in the tooltip. `cwd` is the session's directory, when the caller knows it.
  */
 export function MessageLine({
   status,
   message,
+  cwd = null,
 }: {
   status: SessionStatus;
   message: string | null;
+  cwd?: string | null;
 }) {
   const parts = describeMessage(status, message);
-  const hasText = parts.text !== "" || parts.verb !== null;
+  // No hook name here (the list gives only the text), so the kind is guessed from the text and status.
+  const description = describeEvent({ hook_event_name: null, status, message }, { cwd });
+  const text = message?.trim() ? description.summary : parts.text;
+  const hasText = text !== "" || parts.verb !== null;
   return (
     <p className="msg" title={message ?? undefined}>
       <span className="msg-lead">
-        {parts.tool && <ToolTag name={parts.tool} />}
+        {parts.tool && <KindChip description={description} />}
         {parts.kicker && <span className="kicker">{parts.kicker}</span>}
       </span>
       {hasText ? (
-        <span className={parts.mono ? "msg-text mono" : "msg-text"}>
+        <span className={description.mono ? "msg-text mono" : "msg-text"}>
           {parts.verb && <span className={`msg-verb verb-${status}`}>{parts.verb} </span>}
-          {parts.quote ? `\u201c${parts.text}\u201d` : parts.text}
+          {description.where && <span className="meta">in {description.where} </span>}
+          {description.path ? (
+            <PathText path={description.path} />
+          ) : parts.quote ? (
+            `\u201c${text}\u201d`
+          ) : (
+            text
+          )}
         </span>
       ) : (
         !parts.tool && <span className="msg-text meta">No message yet</span>

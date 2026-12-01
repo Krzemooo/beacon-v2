@@ -116,7 +116,7 @@ function SessionRow({
         </span>
       </td>
       <td>
-        <MessageLine status={s.status} message={s.last_message} />
+        <MessageLine status={s.status} message={s.last_message} cwd={s.cwd} />
         {task && <TaskChip task={task} />}
       </td>
       <td className="row-actions">

@@ -121,11 +121,200 @@ test("shows the session's facts, its task and the events it sent, newest first",
 
   const events = within(screen.getByRole("list", { name: "Recent events" })).getAllByRole("listitem");
   expect(events).toHaveLength(2);
-  expect(within(events[0]).getByText("waiting")).toBeInTheDocument();
-  expect(within(events[0]).getByText("PermissionRequest")).toBeInTheDocument();
+  expect(within(events[0]).getByText("State: waiting")).toBeInTheDocument();
+  expect(within(events[0]).getByText("Hook: PermissionRequest")).toBeInTheDocument();
   expect(within(events[0]).getByText("Bash")).toBeInTheDocument();
+  expect(within(events[0]).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
   expect(within(events[1]).getByText("Edit")).toBeInTheDocument();
-  expect(within(events[1]).getByText("src/invoices.py")).toBeInTheDocument();
+  // The file name is the strong part, its directory (relative to the cwd) is muted.
+  expect(within(events[1]).getByText("invoices.py")).toBeInTheDocument();
+  expect(within(events[1]).getByText("src/")).toBeInTheDocument();
+});
+
+/** The list of steps, once the page has loaded. */
+async function steps() {
+  return within(await screen.findByRole("list", { name: "Recent events" })).getAllByRole("listitem");
+}
+
+function pageWith(recent: SessionEvent[], overrides: Partial<SessionDetail> = {}) {
+  routes({
+    "GET /api/sessions/s1": () =>
+      json(200, detail({ cwd: "/home/user/project", recent_events: recent, ...overrides })),
+  });
+  renderWithProviders("/sessions/s1");
+}
+
+test("a tool call is one step, not a Pre and a Post, and the header counts both", async () => {
+  pageWith([
+    event({ event_id: "e3", hook_event_name: "PostToolUse", message: "Bash: ls -la", received_at: "2026-11-21T12:00:03Z" }),
+    event({ event_id: "e2", hook_event_name: "PreToolUse", message: "Bash: ls -la", received_at: "2026-11-21T12:00:02Z" }),
+    event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "List the files", received_at: "2026-11-21T12:00:01Z" }),
+  ]);
+
+  const rows = await steps();
+
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("ls -la")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("State: done")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("Prompt")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("List the files")).toBeInTheDocument();
+  expect(screen.getByText(/3 events · 2 steps/)).toBeInTheDocument();
+  // The newer of the pair gives the time, with the full date in the tooltip.
+  const time = rows[0].querySelector("time")!;
+  expect(time).toHaveAttribute("dateTime", "2026-11-21T12:00:03Z");
+  expect(time).toHaveAttribute("title");
+  expect(time).toHaveTextContent(/^\d\d:\d\d:\d\d$/);
+});
+
+test("a call that has not finished is running", async () => {
+  pageWith([event({ hook_event_name: "PreToolUse", message: "Bash: sleep 30" })]);
+  expect(within((await steps())[0]).getByText("State: running")).toBeInTheDocument();
+});
+
+test("a command loses its set and cd noise, and a long one opens and closes", async () => {
+  const script = [
+    "set -euo pipefail",
+    "cd /home/user/project && python - <<'EOF'",
+    "line two",
+    "line three",
+    "line four",
+    "line five",
+    "EOF",
+  ].join("\n");
+  pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${script}` })]);
+
+  const [row] = await steps();
+  expect(within(row).queryByText(/set -euo/)).not.toBeInTheDocument();
+  expect(row).toHaveTextContent("python - <<'EOF'");
+  expect(within(row).queryByText(/line five/)).not.toBeInTheDocument();
+
+  const more = within(row).getByRole("button", { name: "Show 3 more lines" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(more);
+
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(more).toHaveTextContent("Show fewer lines");
+  expect(row.querySelector("pre")).toHaveTextContent(/line five\s+EOF/);
+
+  await userEvent.click(more);
+
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(row.querySelector("pre")).toBeNull();
+  expect(within(row).queryByText(/line five/)).not.toBeInTheDocument();
+});
+
+test("a short command has nothing to expand", async () => {
+  pageWith([event({ hook_event_name: "PreToolUse", message: "Bash: uv run pytest -q" })]);
+  const [row] = await steps();
+  expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+});
+
+test("a failure with no details reads as failed, with the tool and a plain reason", async () => {
+  pageWith([
+    event({ event_id: "e2", hook_event_name: "PostToolUseFailure", message: "Bash: {}", status: "error" }),
+  ]);
+
+  const [row] = await steps();
+
+  expect(within(row).getByText("Bash")).toBeInTheDocument();
+  expect(within(row).getByText("failed")).toBeInTheDocument();
+  expect(within(row).getByText("no details reported")).toBeInTheDocument();
+  expect(within(row).getByText("State: failed")).toBeInTheDocument();
+  expect(within(row).queryByText("{}")).not.toBeInTheDocument();
+});
+
+test("an MCP tool reads as its server and tool", async () => {
+  pageWith([event({ hook_event_name: "PreToolUse", message: "mcp__beacon__beacon_whoami" })]);
+  const [row] = await steps();
+  expect(within(row).getByText("MCP")).toBeInTheDocument();
+  expect(within(row).getByText("beacon \u00b7 beacon_whoami")).toBeInTheDocument();
+});
+
+test("a cut message ends in a marked ellipsis, and the header says once that messages are cut", async () => {
+  pageWith([
+    event({ event_id: "e2", hook_event_name: "UserPromptSubmit", message: "x".repeat(200) }),
+    event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "short" }),
+  ]);
+
+  const [cut, whole] = await steps();
+
+  expect(within(cut).getByText("(cut)")).toBeInTheDocument();
+  expect(cut.querySelector(".cut")).toHaveAttribute(
+    "title",
+    "Beacon keeps only the first 200 characters of a message",
+  );
+  expect(within(whole).queryByText("(cut)")).not.toBeInTheDocument();
+  expect(screen.queryByText(/Beacon keeps only the first 200 characters$/)).not.toBeInTheDocument();
+  expect(screen.getByText(/each message is cut to 200 characters/)).toBeInTheDocument();
+});
+
+test("a cut command shows the mark after its last line, not after the visible part of a long one", async () => {
+  const lines = ["a", "b", "c", "d", "e"];
+  pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${lines.join("\n")}${"z".repeat(200)}` })]);
+
+  const [row] = await steps();
+  expect(within(row).queryByText("(cut)")).not.toBeInTheDocument();
+
+  await userEvent.click(within(row).getByRole("button", { name: "Show 2 more lines" }));
+
+  expect(within(row).getByText("(cut)")).toBeInTheDocument();
+});
+
+const TABLE_ANSWER = "**Wynik:** gotowe\n\n| Co | Wynik |\n|---|---|\n| a | b |\n| c | d |";
+
+test("the last message shows markdown as formatting, a table as a table, and keeps the raw text", async () => {
+  pageWith([event({ hook_event_name: "Stop", message: TABLE_ANSWER, status: "idle" })], {
+    status: "idle",
+    last_message: TABLE_ANSWER,
+  });
+
+  const card = (await screen.findByRole("heading", { name: "Last message" })).closest(".card") as HTMLElement;
+  expect(within(card).getByText("Wynik:").tagName).toBe("STRONG");
+  const table = within(card).getByRole("table");
+  expect(within(table).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Co", "Wynik"]);
+  expect(within(table).getAllByRole("row")).toHaveLength(3);
+  expect(within(table).getByRole("cell", { name: "d" })).toBeInTheDocument();
+  expect(card.querySelector(".md")).not.toHaveTextContent("|");
+
+  await userEvent.click(within(card).getByText("Show raw text"));
+
+  expect(card.querySelector("pre")).toHaveTextContent("| Co | Wynik |");
+  expect(card.querySelector("pre")).toHaveTextContent("**Wynik:**");
+});
+
+test("a cut last message ends in the ellipsis with one short note, an intact one has neither", async () => {
+  const cutText = `Done. ${"y".repeat(200)}`;
+  pageWith([event({ hook_event_name: "Stop", message: cutText, status: "idle" })], {
+    status: "idle",
+    last_message: cutText,
+  });
+
+  const card = (await screen.findByRole("heading", { name: "Last message" })).closest(".card") as HTMLElement;
+
+  expect(within(card).getByText("(cut)")).toBeInTheDocument();
+  expect(within(card).getByText("Cut to 200 characters.")).toBeInTheDocument();
+});
+
+test("a finished step in the list is formatted too, and a long one opens", async () => {
+  const answer = "Zrobione:\n\n- one\n- two\n- three\n- four";
+  pageWith([event({ hook_event_name: "Stop", message: answer, status: "idle" })]);
+
+  const [row] = await steps();
+
+  expect(within(row).getByText("Finished")).toBeInTheDocument();
+  expect(within(row).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(row).getByRole("button", { name: "Show 2 more lines" })).toBeInTheDocument();
+});
+
+test("markup in a message is shown as text, never rendered", async () => {
+  pageWith([event({ hook_event_name: "UserPromptSubmit", message: "<b>x</b> <img src=x onerror=alert(1)>" })], {
+    last_message: "<b>x</b> <img src=x onerror=alert(1)>",
+  });
+
+  const [row] = await steps();
+
+  expect(row).toHaveTextContent("<b>x</b> <img src=x onerror=alert(1)>");
+  expect(document.querySelector(".session-page b, .session-page img")).toBeNull();
 });
 
 test("a session with no events says so", async () => {
@@ -193,7 +382,7 @@ test("a newer event from the stream makes the page read the session again", asyn
     }),
   );
 
-  expect(await screen.findByText("docs/board.md")).toBeInTheDocument();
+  expect(await screen.findByText("board.md")).toBeInTheDocument();
 });
 
 test("the back link returns to the board", async () => {

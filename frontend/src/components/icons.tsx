@@ -309,3 +309,33 @@ export function ChevronDownIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** An MCP tool: a plug. */
+export function PlugIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0z" />
+      <path d="M12 17v4" />
+    </Svg>
+  );
+}
+
+/** A search tool (Grep, Glob): a magnifier. */
+export function SearchIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="11" cy="11" r="6" />
+      <path d="m16 16 4.5 4.5" />
+    </Svg>
+  );
+}
+
+/** A web tool (WebFetch): a globe. */
+export function GlobeIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" />
+    </Svg>
+  );
+}
