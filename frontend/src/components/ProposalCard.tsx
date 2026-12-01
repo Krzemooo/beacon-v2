@@ -1,15 +1,57 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useId } from "react";
+import { Link } from "react-router";
 import { chatApi, type Proposal } from "../api/chat";
-import { chatKey } from "../chat";
+import { chatKey, shortTime } from "../chat";
+import { ProposalFacts } from "./chat/ProposalFacts";
+import { CheckIcon, ClockIcon, DotIcon, LockIcon, PauseIcon, XIcon } from "./icons";
 
-const STATUS_TEXT: Record<string, string> = {
-  pending: "waiting for you",
-  approved: "approved, running",
-  rejected: "rejected",
-  denied: "denied by policy",
-  executed: "done",
-  failed: "failed",
-  expired: "expired",
+// A title a person reads first; the action's own name stays next to it.
+const ACTION_TITLE: Record<string, string> = {
+  create_task: "Create a task",
+  assign_task: "Assign a task to a session",
+  answer_permission: "Let a session use a tool",
+  ack_session: "Acknowledge a session's alert",
+  send_to_session: "Send a message to a session",
+  start_session: "Start a session",
+  stop_session: "Stop a session",
+};
+
+// Status: a pill tone, an icon and a word (never the colour alone), and a
+// line saying what it means for you.
+const STATUS: Record<
+  string,
+  { tone: string; Icon: typeof CheckIcon; word: string; explain: string }
+> = {
+  pending: {
+    tone: "waiting",
+    Icon: PauseIcon,
+    word: "waiting for you",
+    explain:
+      "Nothing runs until you approve. A second click, or another tab, gets an error " +
+      "instead of running it twice.",
+  },
+  approved: {
+    tone: "working",
+    Icon: DotIcon,
+    word: "approved, running",
+    explain: "Approved; it is running now.",
+  },
+  executed: { tone: "done", Icon: CheckIcon, word: "executed", explain: "Approved and done." },
+  rejected: { tone: "idle", Icon: XIcon, word: "rejected", explain: "Rejected; nothing ran." },
+  denied: {
+    tone: "error",
+    Icon: LockIcon,
+    word: "denied by policy",
+    explain: "The policy for this action is deny: nothing ran, and the model was told not to retry.",
+  },
+  failed: { tone: "error", Icon: XIcon, word: "failed", explain: "It did not complete." },
+  expired: {
+    tone: "idle",
+    Icon: ClockIcon,
+    word: "expired",
+    explain: "Nobody decided in time, so nothing ran.",
+  },
 };
 
 /**
@@ -20,46 +62,36 @@ const STATUS_TEXT: Record<string, string> = {
  */
 export function ProposalCard({ proposal }: { proposal: Proposal }) {
   const queryClient = useQueryClient();
+  const titleId = useId();
   const decide = useMutation({
     mutationFn: (approve: boolean) =>
       approve ? chatApi.approve(proposal.proposal_id) : chatApi.reject(proposal.proposal_id),
     onSettled: () => queryClient.invalidateQueries({ queryKey: chatKey }),
   });
   const pending = proposal.status === "pending";
-  const fields = Object.entries(proposal.payload).filter(([, v]) => v !== null && v !== "");
+  const status = STATUS[proposal.status];
+  const StatusIcon = status?.Icon ?? DotIcon;
+  const explain =
+    proposal.status === "executed" && proposal.decided_by_kind === "policy"
+      ? "Ran by itself: the policy for this action is auto."
+      : status?.explain;
 
   return (
     <article
       className={`proposal proposal-${proposal.status}`}
-      aria-label={`Proposal: ${proposal.action}`}
+      aria-labelledby={titleId}
     >
-      <header>
+      <header className="proposal-head">
+        <h3 id={titleId}>{ACTION_TITLE[proposal.action] ?? proposal.action}</h3>
+        <span className="spacer" />
         <span className="chip chip-tool-call">{proposal.action}</span>
-        <span className={`chip chip-proposal-${proposal.status}`}>
-          {STATUS_TEXT[proposal.status] ?? proposal.status}
+        <span className={`pill pill-${status?.tone ?? "idle"}`}>
+          <StatusIcon />
+          {status?.word ?? proposal.status}
         </span>
-        <span className="hint">policy: {proposal.policy}</span>
-        {proposal.read_untrusted && (
-          <span
-            className="badge"
-            title={
-              "This turn read text reported by sessions. Such text can try to steer the " +
-              "model, so nothing it proposes runs without your click, whatever the policy."
-            }
-          >
-            this turn read session text
-          </span>
-        )}
       </header>
-      <dl className="facts">
-        {fields.map(([key, value]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            {/* Plain text: React escapes it, so a payload cannot inject markup. */}
-            <dd>{typeof value === "string" ? value : JSON.stringify(value)}</dd>
-          </div>
-        ))}
-      </dl>
+      {explain && <p className="proposal-explain">{explain}</p>}
+      <ProposalFacts proposal={proposal} />
       {proposal.error && (
         <p className="banner" role="alert">
           {proposal.error}
@@ -72,17 +104,41 @@ export function ProposalCard({ proposal }: { proposal: Proposal }) {
         </details>
       )}
       {decide.error && <p role="alert">{decide.error.message}</p>}
-      {pending && (
-        <div className="proposal-actions">
-          <button type="button" disabled={decide.isPending} onClick={() => decide.mutate(true)}>
-            Approve
-          </button>
-          <button type="button" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
-            Reject
-          </button>
-          <span className="hint">expires {new Date(proposal.expires_at).toLocaleString()}</span>
-        </div>
-      )}
+      <footer className="proposal-foot">
+        {pending && (
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={decide.isPending}
+              onClick={() => decide.mutate(true)}
+            >
+              <CheckIcon />
+              Approve
+            </button>
+            <button type="button" disabled={decide.isPending} onClick={() => decide.mutate(false)}>
+              <XIcon />
+              Reject
+            </button>
+          </>
+        )}
+        <span className="spacer" />
+        <span className="hint">
+          {pending ? (
+            <>
+              Expires <time dateTime={proposal.expires_at}>{shortTime(proposal.expires_at)}</time>
+            </>
+          ) : (
+            proposal.decided_at && (
+              <>
+                Decided <time dateTime={proposal.decided_at}>{shortTime(proposal.decided_at)}</time>
+              </>
+            )
+          )}
+          {(pending || proposal.decided_at) && " · "}
+          <Link to="/settings/actions">Settings → Actions</Link> sets the policy
+        </span>
+      </footer>
     </article>
   );
 }

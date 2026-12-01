@@ -1,8 +1,25 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet } from "react-router";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api, type SessionSummary } from "./api/client";
 import { chatKey } from "./chat";
+import {
+  BeaconMark,
+  BellIcon,
+  BoardIcon,
+  ChatIcon,
+  CheckSquareIcon,
+  DotIcon,
+  FolderIcon,
+  ListIcon,
+  LogOutIcon,
+  MonitorIcon,
+  PulseIcon,
+  RingIcon,
+  SlidersIcon,
+} from "./components/icons";
+import { SystemStatus } from "./components/SystemStatus";
+import { TopbarSlotContext } from "./components/TopbarActions";
 import { kbKey } from "./kb";
 import { ledgerKey, useLedgerHealth } from "./ledger";
 import { sessionsKey, useSessions } from "./queries";
@@ -19,7 +36,7 @@ export type PanelContext = {
 };
 
 /**
- * Header plus the single live stream.
+ * The app shell (sidebar, top bar, system status) plus the single live stream.
  *
  * The EventSource lives here, not in a page, so it stays open while you move
  * between pages and the alert count and tab title keep following it.
@@ -94,63 +111,160 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
   }, [alerting]);
 
   const health = useLedgerHealth().data;
+  // The server's count of the review queue: the same number the Review page lists.
   const pending = health?.pending_reviews ?? 0;
+
+  // Where page actions go (TopbarActions). State, not a ref: pages read it
+  // through context and must re-render once the element exists.
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+
+  const badges: Partial<Record<string, ReactNode>> = {
+    "/sessions": alerting > 0 && <Badge count={alerting} label="need you" accent />,
+    "/review": pending > 0 && <Badge count={pending} label="waiting for review" />,
+  };
 
   const context: PanelContext = { connection, pointerOverTable };
   return (
-    <main>
-      <header className="bar">
-        <h1>Beacon</h1>
-        <nav>
-          <NavLink to="/sessions" className={tabClass}>
-            Sessions
-          </NavLink>
-          <NavLink to="/tasks" className={tabClass}>
-            Tasks
-          </NavLink>
-          <NavLink to="/machines" className={tabClass}>
-            Machines
-          </NavLink>
-          <NavLink to="/projects" className={tabClass}>
-            Projects
-          </NavLink>
-          <NavLink to="/chat" className={tabClass}>
-            Chat
-          </NavLink>
-          <NavLink to="/review" className={tabClass}>
-            Review
-            {pending > 0 && (
-              <span className="badge" aria-label={`${pending} waiting for review`}>
-                {pending}
-              </span>
+    <TopbarSlotContext value={actionsSlot}>
+      <div className="shell">
+        <div className="sidebar">
+          <div className="brand">
+            <BeaconMark className="brand-mark" />
+            <div>
+              <h1 className="brand-name">Beacon</h1>
+              <p className="brand-sub">Control room</p>
+            </div>
+          </div>
+          <nav className="nav" aria-label="Main">
+            {NAV.map(({ group, items }) => (
+              <div key={group}>
+                <p className="nav-group" id={`nav-${group.toLowerCase()}`}>
+                  {group}
+                </p>
+                <ul className="nav-list" aria-labelledby={`nav-${group.toLowerCase()}`}>
+                  {items.map(({ to, label, icon: Icon }) => (
+                    <li key={to}>
+                      {/* NavLink sets aria-current="page" on the active link by itself. */}
+                      <NavLink to={to} className="nav-item">
+                        <Icon />
+                        {label}
+                        {badges[to]}
+                      </NavLink>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </nav>
+          <SystemStatus connection={connection} />
+        </div>
+        <div className="main-col">
+          <header className="topbar">
+            <Breadcrumb />
+            <span className="spacer" />
+            <div className="topbar-actions" ref={setActionsSlot} />
+            <span className={`pill pill-live pill-live-${connection}`}>
+              {connection === "live" ? <DotIcon /> : <RingIcon />}
+              {CONNECTION_LABEL[connection]}
+            </span>
+            {alerting > 0 && (
+              <Link to="/sessions" className="pill pill-accent">
+                <BellIcon />
+                {alerting} need you
+              </Link>
             )}
-          </NavLink>
-          <NavLink to="/audit" className={tabClass}>
-            Audit
-          </NavLink>
-          <NavLink to="/settings" className={tabClass}>
-            Settings
-          </NavLink>
-        </nav>
-        <span className="spacer" />
-        <button type="button" onClick={() => api.logout().finally(onLoggedOut)}>
-          Log out
-        </button>
-      </header>
-      {health && health.default_partition_rows > 0 && (
-        <p role="alert" className="banner">
-          {health.default_partition_rows} ledger status entries landed in the default partition:
-          the daily <code>ledger.partitions</code> job has not run or failed. Check the worker's
-          log; the next run moves them.
-        </p>
-      )}
-      <Outlet context={context} />
-    </main>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => api.logout().finally(onLoggedOut)}
+            >
+              <LogOutIcon />
+              Log out
+            </button>
+          </header>
+          <main className="content">
+            {health && health.default_partition_rows > 0 && (
+              <p role="alert" className="banner">
+                {health.default_partition_rows} ledger status entries landed in the default
+                partition: the daily <code>ledger.partitions</code> job has not run or failed.
+                Check the worker's log; the next run moves them.
+              </p>
+            )}
+            <Outlet context={context} />
+          </main>
+        </div>
+      </div>
+    </TopbarSlotContext>
   );
 }
 
-// NavLink sets aria-current="page" on the active link by itself.
-const tabClass = ({ isActive }: { isActive: boolean }) => (isActive ? "tab active" : "tab");
+const CONNECTION_LABEL: Record<Connection, string> = {
+  live: "Live",
+  connecting: "Connecting",
+  reconnecting: "Reconnecting",
+};
+
+type NavItem = { to: string; label: string; icon: ComponentType };
+
+/** The sidebar, in its groups; the breadcrumb is read from the same list. */
+const NAV: { group: string; items: NavItem[] }[] = [
+  {
+    group: "Monitor",
+    items: [
+      { to: "/sessions", label: "Sessions", icon: PulseIcon },
+      { to: "/tasks", label: "Tasks", icon: BoardIcon },
+      { to: "/machines", label: "Machines", icon: MonitorIcon },
+      { to: "/projects", label: "Projects", icon: FolderIcon },
+    ],
+  },
+  {
+    group: "Orchestrate",
+    items: [
+      { to: "/chat", label: "Chat", icon: ChatIcon },
+      { to: "/review", label: "Review", icon: CheckSquareIcon },
+    ],
+  },
+  {
+    group: "System",
+    items: [
+      { to: "/audit", label: "Audit", icon: ListIcon },
+      { to: "/settings", label: "Settings", icon: SlidersIcon },
+    ],
+  },
+];
+
+/** "Monitor / Sessions": the group and page the current path belongs to. */
+function Breadcrumb() {
+  const { pathname } = useLocation();
+  const place = NAV.flatMap(({ group, items }) => items.map((item) => ({ group, ...item }))).find(
+    ({ to }) => pathname === to || pathname.startsWith(`${to}/`),
+  );
+  return (
+    <nav className="breadcrumb" aria-label="Breadcrumb">
+      {place && (
+        <ol>
+          <li>{place.group}</li>
+          <li aria-current="page">{place.label}</li>
+        </ol>
+      )}
+    </nav>
+  );
+}
+
+/** A count next to a nav item. The number is shown; the words are for screen readers. */
+function Badge({ count, label, accent = false }: { count: number; label: string; accent?: boolean }) {
+  // The leading space keeps the link's name "Sessions 4 need you" (the flex
+  // layout does not draw it).
+  return (
+    <>
+      {" "}
+      <span className={accent ? "badge badge-accent" : "badge"}>
+        {count}
+        <span className="visually-hidden"> {label}</span>
+      </span>
+    </>
+  );
+}
 
 export function NotFound() {
   return <p className="empty">Page not found.</p>;

@@ -58,6 +58,7 @@ export function TaskForm({
         save.mutate();
       }}
     >
+      <h2 className="task-form-title">{task ? "Edit task" : "New task"}</h2>
       <label>
         Title
         <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required />
@@ -124,7 +125,7 @@ export function TaskForm({
       </div>
       <ToolChips tools={tools} onChange={setTools} />
       <div className="actions">
-        <button type="submit" disabled={save.isPending}>
+        <button type="submit" className="btn-primary" disabled={save.isPending}>
           {task ? "Save" : "Create task"}
         </button>
         {onCancel && (
@@ -191,7 +192,7 @@ function ToolChips({ tools, onChange }: { tools: string[]; onChange: (tools: str
           }}
           placeholder="Bash"
         />
-        <button type="button" onClick={add}>
+        <button type="button" className="btn-sm" onClick={add}>
           Add tool
         </button>
       </div>

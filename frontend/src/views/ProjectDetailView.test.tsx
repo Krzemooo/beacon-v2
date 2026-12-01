@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import {
@@ -140,4 +140,60 @@ test("delete needs the slug typed, then returns to the list", async () => {
     "/api/projects/demo?confirm=demo",
     expect.objectContaining({ method: "DELETE" }),
   );
+});
+
+test("a failed load shows the error", async () => {
+  routeFetch({ "GET /api/projects/demo": () => json(500, { detail: "database is down" }) });
+  renderWithProviders("/projects/demo");
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+});
+
+test("the project says it is loading", () => {
+  routeFetch({ "GET /api/projects/demo": () => new Promise<Response>(() => undefined) });
+  renderWithProviders("/projects/demo");
+  expect(screen.getByText("Loading…")).toBeInTheDocument();
+});
+
+test("an empty project says what to do in its repositories and sessions", async () => {
+  routeFetch({
+    "GET /api/projects/demo": () => json(200, project()),
+    "GET /api/sessions?project=demo": () => json(200, []),
+  });
+  renderWithProviders("/projects/demo");
+  expect(await screen.findByText(/No repositories yet/)).toBeInTheDocument();
+  expect(screen.getByText(/No sessions in this project yet/)).toBeInTheDocument();
+});
+
+test("the tabs mark the open one, and a tab opens in the URL", async () => {
+  routeFetch({
+    "GET /api/projects/demo": () => json(200, project()),
+    "GET /api/sessions?project=demo": () => json(200, []),
+    "GET /api/projects/demo/ledger/digest?audience=cloud&budget_chars=6000": () =>
+      new Response("digest text"),
+  });
+  const { router } = renderWithProviders("/projects/demo");
+  const nav = await screen.findByRole("navigation", { name: "Project sections" });
+  expect(within(nav).getByRole("button", { name: "Overview" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+
+  await userEvent.click(within(nav).getByRole("button", { name: "Digest" }));
+  expect(router.state.location.search).toBe("?tab=digest");
+  expect(within(nav).getByRole("button", { name: "Digest" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(within(nav).getByRole("button", { name: "Overview" })).not.toHaveAttribute("aria-current");
+  expect(await screen.findByRole("heading", { name: "Digest preview" })).toBeInTheDocument();
+});
+
+test("an archived project is marked as such", async () => {
+  routeFetch({
+    "GET /api/projects/demo": () => json(200, project({ archived_at: "2026-11-22T00:00:00Z" })),
+    "GET /api/sessions?project=demo": () => json(200, []),
+  });
+  renderWithProviders("/projects/demo");
+  expect(await screen.findByText("archived")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Unarchive" })).toBeInTheDocument();
 });

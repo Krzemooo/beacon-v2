@@ -6,6 +6,7 @@ import { AUDIT_PAGE, api } from "./api/client";
 // `setQueryData(["sessions"], ...)` or `invalidateQueries(...)` reach all of them.
 export const sessionsKey = ["sessions"] as const;
 export const machinesKey = ["machines"] as const;
+export const healthKey = ["health"] as const;
 
 // The stream only reports changes. Staleness changes with nothing happening
 // (a machine just goes quiet), so the list is also re-read on this interval.
@@ -20,7 +21,15 @@ export function useSessions() {
 }
 
 export function useMachines() {
-  return useQuery({ queryKey: machinesKey, queryFn: api.machines });
+  // A machine's last_seen_at moves with no frame on the stream, so the
+  // sidebar's "machines reporting" count is kept current by polling too.
+  return useQuery({ queryKey: machinesKey, queryFn: api.machines, refetchInterval: REFRESH_MS });
+}
+
+/** Database, worker heartbeat and version: the sidebar's system status. */
+export function useHealth() {
+  // Nothing on the stream announces the worker's heartbeat, so it is polled.
+  return useQuery({ queryKey: healthKey, queryFn: api.health, refetchInterval: REFRESH_MS });
 }
 
 // Keys are hierarchical: invalidating ["projects"] also refreshes every

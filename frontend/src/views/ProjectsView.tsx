@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
 import { api, type UnassignedRepo } from "../api/client";
+import { FolderIcon, PlusIcon } from "../components/icons";
 import { useProjects, useRefreshProjects, useUnassignedRepos } from "../queries";
 import { ago } from "../sessions";
 
@@ -12,41 +13,55 @@ export function ProjectsView() {
   const archived = projects.filter((p) => p.archived_at);
 
   return (
-    <section>
-      <div className="bar">
-        <h2>Projects</h2>
-      </div>
+    <section className="page">
       {query.error && <p role="alert">{query.error.message}</p>}
       <NewProjectForm />
-      {projects.length === 0 ? (
-        <p className="empty">No projects yet. Create one above, then add its repositories.</p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Slug</th>
-                <th>Name</th>
-                <th>Repos</th>
-                <th>Sessions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...live, ...archived].map((p) => (
-                <tr key={p.project_id} className={p.archived_at ? "stale" : undefined}>
-                  <td>
-                    <Link to={`/projects/${p.slug}`}>{p.slug}</Link>
-                    {p.archived_at && <span className="chip chip-stale">archived</span>}
-                  </td>
-                  <td>{p.name}</td>
-                  <td>{p.repos.length}</td>
-                  <td>{p.session_count}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Projects</h2>
+          {projects.length > 0 && <span className="kicker">{projects.length} in total</span>}
         </div>
-      )}
+        {query.isPending ? (
+          <p className="empty">Loading…</p>
+        ) : query.error ? null : projects.length === 0 ? (
+          <p className="empty">No projects yet. Create one above, then add its repositories.</p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Project</th>
+                  <th>Knowledge base</th>
+                  <th>Repos</th>
+                  <th>Sessions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...live, ...archived].map((p) => (
+                  <tr key={p.project_id} className={p.archived_at ? "stale" : undefined}>
+                    <td>
+                      <div className="cell-title">
+                        <Link to={`/projects/${p.slug}`}>{p.slug}</Link>{" "}
+                        {p.archived_at && <span className="chip chip-stale">archived</span>}
+                      </div>
+                      <div className="meta">{p.name}</div>
+                    </td>
+                    <td>
+                      {p.kb_path ? (
+                        <span className="chip chip-tool">KB: {p.kb_path}</span>
+                      ) : (
+                        <span className="meta">none</span>
+                      )}
+                    </td>
+                    <td>{p.repos.length}</td>
+                    <td>{p.session_count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
       <UnassignedRepos />
     </section>
   );
@@ -69,44 +84,61 @@ function NewProjectForm() {
 
   return (
     <form
-      className="panel row-form"
+      className="card"
       onSubmit={(event) => {
         event.preventDefault();
         // An empty kb_path means "none": leave it out of the request.
         create.mutate({ slug, name, ...(kbPath ? { kb_path: kbPath } : {}) });
       }}
     >
-      <label>
-        Slug
-        <input value={slug} onChange={(e) => setSlug(e.target.value)} required />
-      </label>
-      <label>
-        Name
-        <input value={name} onChange={(e) => setName(e.target.value)} required />
-      </label>
-      <label>
-        KB path (optional)
-        <input value={kbPath} onChange={(e) => setKbPath(e.target.value)} />
-      </label>
-      <button type="submit" disabled={create.isPending}>
-        New project
-      </button>
+      <div className="card-header">
+        <h2 className="card-title">New project</h2>
+      </div>
+      <div className="form-grid">
+        <label>
+          Slug
+          <input value={slug} onChange={(e) => setSlug(e.target.value)} required />
+        </label>
+        <label>
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} required />
+        </label>
+        <label>
+          KB path (optional)
+          <input value={kbPath} onChange={(e) => setKbPath(e.target.value)} />
+        </label>
+      </div>
       {/* 400 (bad slug) and 409 (taken) belong next to the form, not in a page-level alert. */}
       {create.error && (
         <p className="field-error" role="alert">
           {create.error.message}
         </p>
       )}
+      <div className="card-footer">
+        <button type="submit" className="btn-primary" disabled={create.isPending}>
+          <PlusIcon />
+          New project
+        </button>
+      </div>
     </form>
   );
 }
 
 function UnassignedRepos() {
-  const repos = useUnassignedRepos().data ?? [];
+  const query = useUnassignedRepos();
+  const repos = query.data ?? [];
   return (
-    <div className="panel">
-      <h2>Unassigned repos</h2>
-      {repos.length === 0 ? (
+    <div className="card">
+      <div className="card-header">
+        <h2 className="card-title">Unassigned repos</h2>
+        {repos.length > 0 && <span className="kicker">{repos.length} waiting</span>}
+      </div>
+      <p className="hint">Repositories that sessions reported but no project owns yet.</p>
+      {query.isPending ? (
+        <p className="empty">Loading…</p>
+      ) : query.error ? (
+        <p role="alert">{query.error.message}</p>
+      ) : repos.length === 0 ? (
         <p className="empty">Every repository seen so far belongs to a project.</p>
       ) : (
         <div className="table-wrap">
@@ -117,7 +149,9 @@ function UnassignedRepos() {
                 <th>Sessions</th>
                 <th>Last seen</th>
                 <th>Example cwd</th>
-                <th />
+                <th>
+                  <span className="visually-hidden">Add to project</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -144,9 +178,16 @@ function UnassignedRow({ repo }: { repo: UnassignedRepo }) {
 
   return (
     <tr>
-      <td className="mono">{repo.git_remote}</td>
+      <td className="mono">
+        <span className="chip chip-project">
+          <FolderIcon />
+          {repo.git_remote}
+        </span>
+      </td>
       <td>{repo.session_count}</td>
-      <td>{ago(repo.last_seen_at)} ago</td>
+      <td>
+        <time dateTime={repo.last_seen_at}>{ago(repo.last_seen_at)} ago</time>
+      </td>
       <td className="mono">{repo.example_cwd ?? "—"}</td>
       <td>
         <div className="actions">
@@ -164,6 +205,7 @@ function UnassignedRow({ repo }: { repo: UnassignedRepo }) {
           </select>
           <button
             type="button"
+            className="btn-sm"
             disabled={!target || assign.isPending}
             onClick={() => assign.mutate()}
           >

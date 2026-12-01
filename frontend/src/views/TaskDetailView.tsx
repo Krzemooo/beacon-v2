@@ -1,9 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api, type TaskDetail, type TaskStatus } from "../api/client";
 import { AssignDialog } from "../components/AssignDialog";
-import { StatusChip } from "../components/StatusChip";
+import { StatusPill } from "../components/StatusPill";
 import { TaskForm } from "../components/TaskForm";
 import { TaskStatusChip } from "../components/TaskStatusChip";
 import { useProjects, useSessions } from "../queries";
@@ -12,6 +12,7 @@ import {
   MOVES,
   countdown,
   statusLabel,
+  useNow,
   useRefreshTasks,
   useTask,
   useTaskAssignments,
@@ -34,26 +35,17 @@ export function TaskDetailView() {
   return <Detail task={query.data} />;
 }
 
-/** A clock that ticks every second, for the countdowns. */
-function useNow(ms = 1000) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), ms);
-    return () => window.clearInterval(timer);
-  }, [ms]);
-  return now;
-}
-
 function Detail({ task }: { task: TaskDetail }) {
   const [editing, setEditing] = useState(false);
   const slug = useProjects().data?.find((p) => p.project_id === task.project_id)?.slug;
 
   return (
-    <section>
+    <section className="task-page">
+      <Link className="task-back" to="/tasks">
+        ← Back to tasks
+      </Link>
       <div className="bar">
-        <h2>
-          <Link to="/tasks">Tasks</Link> / {task.title}
-        </h2>
+        <h2>{task.title}</h2>
         <TaskStatusChip status={task.status} />
         <span className="spacer" />
         {!editing && (
@@ -65,7 +57,7 @@ function Detail({ task }: { task: TaskDetail }) {
       {editing && (
         <TaskForm task={task} onDone={() => setEditing(false)} onCancel={() => setEditing(false)} />
       )}
-      <dl className="facts">
+      <dl className="facts task-facts">
         <dt>Project</dt>
         <dd>{slug ?? (task.project_id ? task.project_id : "any")}</dd>
         <dt>Machine</dt>
@@ -134,7 +126,7 @@ function Lease({ task }: { task: TaskDetail }) {
         {assigning ? (
           <AssignDialog task={task} onClose={() => setAssigning(false)} />
         ) : (
-          <button type="button" onClick={() => setAssigning(true)}>
+          <button type="button" className="btn-primary" onClick={() => setAssigning(true)}>
             Assign to a session
           </button>
         )}
@@ -144,11 +136,13 @@ function Lease({ task }: { task: TaskDetail }) {
   return (
     <div className="panel">
       <h2>Held by a session</h2>
-      <p>
-        {session ? <StatusChip status={session.status} /> : null}
+      <p className="held-line">
+        {session ? <StatusPill status={session.status} /> : null}
         {session?.stale && <span className="chip chip-stale">stale</span>}
-        <span className="mono">{lease.session_id}</span> on {lease.machine}, claimed{" "}
-        {ago(lease.claimed_at, now)} ago
+        <span>
+          <span className="mono">{lease.session_id}</span> on {lease.machine}, claimed{" "}
+          {ago(lease.claimed_at, now)} ago
+        </span>
       </p>
       {lease.brief_pending && (
         <p className="hint">
@@ -188,13 +182,14 @@ function Grants({ task }: { task: TaskDetail }) {
       {task.grants.length === 0 ? (
         <p className="empty">No live grants: the session asks before using any tool.</p>
       ) : (
-        <ul>
+        <ul className="grant-list">
           {task.grants.map((g) => (
             <li key={g.grant_id}>
               <span className="chip chip-tool">{g.tool}</span> {countdown(g.expires_at, now)} left
               ({g.reason === "assignment" ? "made at assign" : "answered by you"}){" "}
               <button
                 type="button"
+                className="btn-sm btn-ghost"
                 aria-label={`Revoke ${g.tool}`}
                 onClick={() => revoke.mutate(g.grant_id)}
               >
@@ -260,7 +255,13 @@ function StatusActions({ task }: { task: TaskDetail }) {
           <button
             key={status}
             type="button"
-            className={status === "cancelled" || status === "failed" ? "danger" : undefined}
+            className={
+              status === "cancelled" || status === "failed"
+                ? "btn-danger"
+                : status === "done"
+                  ? "btn-primary"
+                  : undefined
+            }
             disabled={move.isPending}
             onClick={() => move.mutate(status)}
           >

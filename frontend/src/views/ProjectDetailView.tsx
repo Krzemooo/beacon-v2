@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api, type Project } from "../api/client";
 import { type PathCheck, kbApi } from "../api/kb";
-import { StatusChip } from "../components/StatusChip";
+import { FolderIcon, PlusIcon } from "../components/icons";
+import { StatusPill } from "../components/StatusPill";
 import {
   projectKey,
   projectSessionsKey,
@@ -35,7 +36,7 @@ export function ProjectDetailView() {
 
   if (query.error instanceof ApiError && query.error.status === 404) {
     return (
-      <section>
+      <section className="page">
         <p className="empty">
           No project “{slug}”. <Link to="/projects">Back to projects</Link>
         </p>
@@ -55,15 +56,18 @@ function ProjectDetail({ project }: { project: Project }) {
   const tab: Tab = TABS.some(([id]) => id === wanted) ? (wanted as Tab) : "overview";
 
   return (
-    <section>
-      <div className="bar">
+    <section className="page">
+      <div className="page-head">
         <h2>
           <Link to="/projects">Projects</Link> / {project.name}
-          {archived && <span className="chip chip-stale">archived</span>}
         </h2>
-        <span className="mono">{slug}</span>
+        <span className="chip chip-project">
+          <FolderIcon />
+          <span className="mono">{slug}</span>
+        </span>
+        {archived && <span className="chip chip-stale">archived</span>}
       </div>
-      <nav aria-label="Project sections">
+      <nav className="project-tabs" aria-label="Project sections">
         {TABS.map(([id, label]) => (
           <button
             key={id}
@@ -77,12 +81,12 @@ function ProjectDetail({ project }: { project: Project }) {
         ))}
       </nav>
       {tab === "overview" && (
-        <>
+        <div className="overview">
           <EditForm project={project} />
           <Repos project={project} />
           <RecentSessions slug={slug} />
           <Lifecycle project={project} archived={archived} />
-        </>
+        </div>
       )}
       {tab === "ledger" && <LedgerTab slug={slug} archived={archived} />}
       {tab === "current" && <CurrentTab slug={slug} />}
@@ -115,43 +119,31 @@ function EditForm({ project }: { project: Project }) {
 
   return (
     <form
-      className="panel row-form"
+      className="card"
       onSubmit={(event) => {
         event.preventDefault();
         save.mutate(false);
       }}
     >
-      <label>
-        Name
-        <input value={name} onChange={(e) => setName(e.target.value)} required />
-      </label>
-      <label>
-        KB path
-        <input
-          value={kbPath}
-          onChange={(e) => {
-            setKbPath(e.target.value);
-            check.reset();
-          }}
-        />
-      </label>
-      <button
-        type="button"
-        disabled={!kbPath.trim() || check.isPending}
-        onClick={() => check.mutate()}
-      >
-        Check
-      </button>
-      <button type="submit" disabled={save.isPending}>
-        Save
-      </button>
-      <button
-        type="button"
-        disabled={!project.kb_path || save.isPending}
-        onClick={() => save.mutate(true)}
-      >
-        Clear KB path
-      </button>
+      <div className="card-header">
+        <h2 className="card-title">Details</h2>
+      </div>
+      <div className="form-grid">
+        <label>
+          Name
+          <input value={name} onChange={(e) => setName(e.target.value)} required />
+        </label>
+        <label>
+          KB path
+          <input
+            value={kbPath}
+            onChange={(e) => {
+              setKbPath(e.target.value);
+              check.reset();
+            }}
+          />
+        </label>
+      </div>
       {save.error && (
         <p className="field-error" role="alert">
           {save.error.message}
@@ -163,6 +155,26 @@ function EditForm({ project }: { project: Project }) {
         </p>
       )}
       {check.data && <PathCheckResult check={check.data} />}
+      <div className="card-footer">
+        <button type="submit" className="btn-primary" disabled={save.isPending}>
+          Save
+        </button>
+        <button
+          type="button"
+          disabled={!kbPath.trim() || check.isPending}
+          onClick={() => check.mutate()}
+        >
+          Check
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          disabled={!project.kb_path || save.isPending}
+          onClick={() => save.mutate(true)}
+        >
+          Clear KB path
+        </button>
+      </div>
     </form>
   );
 }
@@ -201,17 +213,21 @@ function Repos({ project }: { project: Project }) {
   const error = add.error ?? remove.error;
 
   return (
-    <div className="panel">
-      <h2>Repositories</h2>
+    <div className="card">
+      <div className="card-header">
+        <h2 className="card-title">Repositories</h2>
+        {project.repos.length > 0 && <span className="kicker">{project.repos.length}</span>}
+      </div>
       {project.repos.length === 0 ? (
-        <p className="empty">No repositories yet.</p>
+        <p className="empty">No repositories yet. Add the remote of one below.</p>
       ) : (
-        <ul>
+        <ul className="repo-list">
           {project.repos.map((repo) => (
             <li key={repo}>
-              <span className="mono">{repo}</span>{" "}
+              <span className="mono">{repo}</span>
               <button
                 type="button"
+                className="btn-danger btn-sm"
                 aria-label={`Remove ${repo}`}
                 onClick={() => remove.mutate(repo)}
               >
@@ -236,6 +252,7 @@ function Repos({ project }: { project: Project }) {
           required
         />
         <button type="submit" disabled={add.isPending}>
+          <PlusIcon />
           Add repository
         </button>
       </form>
@@ -248,23 +265,37 @@ function RecentSessions({ slug }: { slug: string }) {
   const query = useProjectSessions(slug);
   const sessions = (query.data ?? []).slice(0, 10);
   return (
-    <div className="panel">
-      <h2>Recent sessions</h2>
+    <div className="card overview-wide">
+      <div className="card-header">
+        <h2 className="card-title">Recent sessions</h2>
+      </div>
       {query.error && <p role="alert">{query.error.message}</p>}
       {sessions.length === 0 ? (
         <p className="empty">No sessions in this project yet.</p>
       ) : (
         <div className="table-wrap">
           <table>
+            <thead>
+              <tr>
+                <th>State</th>
+                <th>Machine</th>
+                <th>Last message</th>
+                <th>Seen</th>
+              </tr>
+            </thead>
             <tbody>
               {sessions.map((s) => (
                 <tr key={s.session_id}>
                   <td>
-                    <StatusChip status={s.status} />
+                    <StatusPill status={s.status} />
                   </td>
                   <td>{s.machine}</td>
-                  <td className="message">{s.last_message ?? ""}</td>
-                  <td>{ago(s.last_event_received_at)} ago</td>
+                  <td className="cell-message">{s.last_message ?? ""}</td>
+                  <td>
+                    <time dateTime={s.last_event_received_at}>
+                      {ago(s.last_event_received_at)} ago
+                    </time>
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -299,15 +330,22 @@ function Lifecycle({ project, archived }: { project: Project; archived: boolean 
   const error = toggle.error ?? remove.error;
 
   return (
-    <div className="panel">
-      <h2>Danger zone</h2>
-      <div className="actions">
+    <div className="card danger-zone overview-wide">
+      <div className="card-header">
+        <h2 className="card-title">Danger zone</h2>
+      </div>
+      <div className="danger-row">
+        <p className="hint">
+          {archived
+            ? "This project is archived: its ledger is read-only. Nothing has been deleted."
+            : "Archiving makes the project's ledger read-only and stops it taking repositories. Nothing is deleted."}
+        </p>
         <button type="button" disabled={toggle.isPending} onClick={() => toggle.mutate()}>
           {archived ? "Unarchive" : "Archive"}
         </button>
       </div>
       <form
-        className="row-form"
+        className="danger-row"
         onSubmit={(event) => {
           event.preventDefault();
           remove.mutate();
@@ -319,7 +357,7 @@ function Lifecycle({ project, archived }: { project: Project; archived: boolean 
         </label>
         <button
           type="submit"
-          className="danger"
+          className="btn-danger confirm"
           disabled={typed !== project.slug || remove.isPending}
         >
           Delete project

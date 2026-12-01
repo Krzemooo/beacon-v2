@@ -13,10 +13,15 @@ export function CurrentTab({ slug }: { slug: string }) {
   const items = (query.data ?? []).filter((item) => item.accepted || item.pending);
 
   return (
-    <div className="panel">
-      <h2>Current decisions and conventions</h2>
+    <div className="card">
+      <div className="card-header">
+        <h2 className="card-title">Current decisions and conventions</h2>
+        {items.length > 0 && <span className="kicker">{items.length} subjects</span>}
+      </div>
       {query.error && <p role="alert">{query.error.message}</p>}
-      {items.length === 0 ? (
+      {query.isPending ? (
+        <p className="empty">Loading…</p>
+      ) : items.length === 0 ? (
         <p className="empty">Nothing decided yet.</p>
       ) : (
         <div className="table-wrap">
@@ -50,16 +55,17 @@ function Row({ slug, item }: { slug: string; item: CurrentItem }) {
   return (
     <tr>
       <td className="mono">{item.subject}</td>
-      <td className="message">
+      <td className="cell-message">
         {item.accepted ? `#${item.accepted.seq} ${item.accepted.summary}` : "—"}
       </td>
-      <td className="message">
+      <td className="cell-message">
         {item.pending ? (
           <>
             #{item.pending.seq} {item.pending.summary}{" "}
             <span className="hint">({authorLabel(item.pending)})</span>{" "}
             <button
               type="button"
+              className="btn-primary btn-sm"
               disabled={decide.isPending}
               onClick={() => decide.mutate("accept")}
             >
@@ -67,6 +73,7 @@ function Row({ slug, item }: { slug: string; item: CurrentItem }) {
             </button>{" "}
             <button
               type="button"
+              className="btn-danger btn-sm"
               disabled={decide.isPending}
               onClick={() => decide.mutate("reject")}
             >

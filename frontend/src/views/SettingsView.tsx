@@ -1,3 +1,4 @@
+import { CheckIcon, RingIcon } from "../components/icons";
 import { useKbStatus } from "../kb";
 import { ago } from "../sessions";
 import { ActionPoliciesPanel } from "./ActionPoliciesPanel";
@@ -5,10 +6,7 @@ import { ActionPoliciesPanel } from "./ActionPoliciesPanel";
 /** Settings: the KB link's state, and the chat's action policies. */
 export function SettingsView() {
   return (
-    <section>
-      <div className="bar">
-        <h2>Settings</h2>
-      </div>
+    <section className="page">
       <KbStatusPanel />
       <ActionPoliciesPanel />
     </section>
@@ -19,11 +17,21 @@ function KbStatusPanel() {
   const query = useKbStatus();
   const status = query.data;
   return (
-    <div className="panel">
-      <h2>Knowledge base</h2>
+    <div className="card">
+      <div className="card-header">
+        <h2 className="card-title">Knowledge base</h2>
+        {status && (
+          <span className={status.enabled ? "pill pill-done" : "pill pill-idle"}>
+            {status.enabled ? <CheckIcon /> : <RingIcon />}
+            {status.enabled ? "enabled" : "off"}
+          </span>
+        )}
+      </div>
       {query.error && <p role="alert">{query.error.message}</p>}
       {!status ? (
-        <p className="empty">Loading…</p>
+        query.error ? null : (
+          <p className="empty">Loading…</p>
+        )
       ) : !status.enabled ? (
         <p className="empty">
           KB integration is off. Set <code>BEACON_KB_URL</code> (and, for writes,{" "}

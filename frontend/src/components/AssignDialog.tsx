@@ -2,7 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { api, type TaskSummary } from "../api/client";
 import { useSessions } from "../queries";
 import { assignableSessions, tasksBySession, useRefreshTasks, useTasks } from "../tasks";
-import { StatusChip } from "./StatusChip";
+import { StatusPill } from "./StatusPill";
 
 /**
  * Pick the session to lease a queued task to. Only live, non-stale sessions
@@ -24,9 +24,9 @@ export function AssignDialog({ task, onClose }: { task: TaskSummary; onClose: ()
   return (
     <div className="panel" role="dialog" aria-label={`Assign ${task.title}`}>
       <div className="bar">
-        <h2>Assign “{task.title}”</h2>
+        <h2 className="assign-title">Assign “{task.title}”</h2>
         <span className="spacer" />
-        <button type="button" onClick={onClose}>
+        <button type="button" className="btn-ghost btn-sm" onClick={onClose}>
           Close
         </button>
       </div>
@@ -42,12 +42,13 @@ export function AssignDialog({ task, onClose }: { task: TaskSummary; onClose: ()
               <li key={s.session_id}>
                 <button
                   type="button"
+                  className="btn-sm"
                   disabled={holding !== undefined || assign.isPending}
                   onClick={() => assign.mutate(s.session_id)}
                 >
                   Assign
-                </button>{" "}
-                <StatusChip status={s.status} /> {s.machine} ·{" "}
+                </button>
+                <StatusPill status={s.status} /> {s.machine} ·{" "}
                 <span className="mono">{s.session_id}</span>
                 {s.project && <> · {s.project}</>}
                 {holding && <span className="hint"> holds “{holding.title}”</span>}
