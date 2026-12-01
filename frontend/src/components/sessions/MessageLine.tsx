@@ -1,5 +1,5 @@
 import type { SessionStatus } from "../../api/client";
-import { describeEvent } from "../../eventText";
+import { CUT_MARK, describeEvent } from "../../eventText";
 import { describeMessage } from "../../sessions";
 import { KindChip, PathText } from "./EventParts";
 
@@ -25,6 +25,8 @@ export function MessageLine({
   const parts = describeMessage(status, message);
   // No hook name here (the list gives only the text), so the kind is guessed from the text and status.
   const description = describeEvent({ hook_event_name: null, status, message }, { cwd });
+  // `describeEvent` takes the cut mark off the text; the monitor puts it back as the last character.
+  const mark = description.truncated ? CUT_MARK : "";
   const text = message?.trim() ? description.summary : parts.text;
   const hasText = text !== "" || parts.verb !== null;
   return (
@@ -40,9 +42,9 @@ export function MessageLine({
           {description.path ? (
             <PathText path={description.path} />
           ) : parts.quote ? (
-            `\u201c${text}\u201d`
+            `\u201c${text}${mark}\u201d`
           ) : (
-            text
+            text + mark
           )}
         </span>
       ) : (

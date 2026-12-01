@@ -230,27 +230,29 @@ test("an MCP tool reads as its server and tool", async () => {
   expect(within(row).getByText("beacon \u00b7 beacon_whoami")).toBeInTheDocument();
 });
 
-test("a cut message ends in a marked ellipsis, and the header says once that messages are cut", async () => {
+test("a cut message ends in one marked ellipsis, and the header says what it means", async () => {
   pageWith([
+    event({ event_id: "e3", hook_event_name: "UserPromptSubmit", message: `${"x".repeat(199)}\u2026` }),
     event({ event_id: "e2", hook_event_name: "UserPromptSubmit", message: "x".repeat(200) }),
     event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "short" }),
   ]);
 
-  const [cut, whole] = await steps();
+  const [cut, noMarker, whole] = await steps();
 
   expect(within(cut).getByText("(cut)")).toBeInTheDocument();
-  expect(cut.querySelector(".cut")).toHaveAttribute(
-    "title",
-    "Beacon keeps only the first 200 characters of a message",
-  );
+  expect(cut.querySelector(".cut")).toHaveAttribute("title", "The reporter cut this message here");
+  // The marker the reporter wrote is the one that is shown: not "……".
+  expect(cut.querySelector(".step-prose")?.textContent).toBe(`${"x".repeat(199)}\u2026 (cut)`);
+  // An old reporter cut at 200 without the marker: nothing says it was cut.
+  expect(within(noMarker).queryByText("(cut)")).not.toBeInTheDocument();
   expect(within(whole).queryByText("(cut)")).not.toBeInTheDocument();
-  expect(screen.queryByText(/Beacon keeps only the first 200 characters$/)).not.toBeInTheDocument();
-  expect(screen.getByText(/each message is cut to 200 characters/)).toBeInTheDocument();
+  expect(screen.getByText(/a message longer than the reporter's limit is cut and ends in …/)).toBeInTheDocument();
+  expect(screen.queryByText(/200 characters/)).not.toBeInTheDocument();
 });
 
 test("a cut command shows the mark after its last line, not after the visible part of a long one", async () => {
   const lines = ["a", "b", "c", "d", "e"];
-  pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${lines.join("\n")}${"z".repeat(200)}` })]);
+  pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${lines.join("\n")}${"z".repeat(50)}\u2026` })]);
 
   const [row] = await steps();
   expect(within(row).queryByText("(cut)")).not.toBeInTheDocument();
@@ -283,7 +285,7 @@ test("the last message shows markdown as formatting, a table as a table, and kee
 });
 
 test("a cut last message ends in the ellipsis with one short note, an intact one has neither", async () => {
-  const cutText = `Done. ${"y".repeat(200)}`;
+  const cutText = `Done. ${"y".repeat(200)}\u2026`;
   pageWith([event({ hook_event_name: "Stop", message: cutText, status: "idle" })], {
     status: "idle",
     last_message: cutText,
@@ -292,18 +294,116 @@ test("a cut last message ends in the ellipsis with one short note, an intact one
   const card = (await screen.findByRole("heading", { name: "Last message" })).closest(".card") as HTMLElement;
 
   expect(within(card).getByText("(cut)")).toBeInTheDocument();
-  expect(within(card).getByText("Cut to 200 characters.")).toBeInTheDocument();
+  expect(within(card).getByText("Cut by the reporter.")).toBeInTheDocument();
+  expect(card.querySelector(".prose")?.textContent).toBe(`Done. ${"y".repeat(200)}\u2026 (cut)`);
+});
+
+test("a last message of 200 characters with no marker has no cut note", async () => {
+  const text = "y".repeat(200);
+  pageWith([event({ hook_event_name: "Stop", message: text, status: "idle" })], {
+    status: "idle",
+    last_message: text,
+  });
+
+  const card = (await screen.findByRole("heading", { name: "Last message" })).closest(".card") as HTMLElement;
+
+  // (The raw text in the closed <details> also holds it, so look at the formatted block.)
+  expect(card.querySelector(".prose")).toHaveTextContent(text);
+  expect(within(card).queryByText("(cut)")).not.toBeInTheDocument();
+  expect(within(card).queryByText("Cut by the reporter.")).not.toBeInTheDocument();
 });
 
 test("a finished step in the list is formatted too, and a long one opens", async () => {
-  const answer = "Zrobione:\n\n- one\n- two\n- three\n- four";
-  pageWith([event({ hook_event_name: "Stop", message: answer, status: "idle" })]);
+  const items = Array.from({ length: 14 }, (_, i) => `- item ${i + 1}`).join("\n");
+  pageWith([event({ hook_event_name: "Stop", message: `Zrobione:\n\n${items}`, status: "idle" })]);
 
   const [row] = await steps();
 
   expect(within(row).getByText("Finished")).toBeInTheDocument();
+  expect(within(row).getAllByRole("listitem")).toHaveLength(14);
+  const more = within(row).getByRole("button", { name: "Show more" });
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(row.querySelector(".prose")).toHaveClass("prose-clamped");
+
+  await userEvent.click(more);
+
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(more).toHaveTextContent("Show less");
+  expect(row.querySelector(".prose")).not.toHaveClass("prose-clamped");
+});
+
+test("a short finished step has nothing to expand", async () => {
+  pageWith([event({ hook_event_name: "Stop", message: "Zrobione:\n\n- one\n- two\n- three\n- four", status: "idle" })]);
+  const [row] = await steps();
   expect(within(row).getAllByRole("listitem")).toHaveLength(4);
-  expect(within(row).getByRole("button", { name: "Show 2 more lines" })).toBeInTheDocument();
+  expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+});
+
+/** A long final answer: paragraphs, a table and a list, cut at the end like the reporter's 8000-character limit. */
+function longAnswer(): string {
+  const paragraph = (n: number) => `Paragraph ${n}: ${"lorem ipsum dolor sit amet ".repeat(40).trim()}`;
+  return [
+    paragraph(1),
+    paragraph(2),
+    "| Check | Result |\n|---|---|\n| ruff | ok |\n| mypy | ok |",
+    "- first point\n- second point",
+    paragraph(3),
+    paragraph(4),
+    paragraph(5),
+    paragraph(6),
+  ].join("\n\n") + "\u2026";
+}
+
+test("a long finished answer is clamped in the list and opens and closes, and the Last message shows it whole", async () => {
+  const answer = longAnswer();
+  expect(answer.length).toBeGreaterThan(5000);
+  pageWith([event({ hook_event_name: "Stop", message: answer, status: "idle" })], {
+    status: "idle",
+    last_message: answer,
+  });
+
+  const [row] = await steps();
+  const prose = row.querySelector(".prose") as HTMLElement;
+  const more = within(row).getByRole("button", { name: "Show more" });
+  expect(prose).toHaveClass("prose-clamped");
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(more).toHaveAttribute("aria-controls", prose.id);
+
+  await userEvent.click(more);
+
+  expect(prose).not.toHaveClass("prose-clamped");
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(more).toHaveTextContent("Show less");
+  expect(within(row).getByRole("table")).toBeInTheDocument();
+  expect(within(row).getByText("(cut)")).toBeInTheDocument();
+
+  await userEvent.click(more);
+
+  expect(prose).toHaveClass("prose-clamped");
+  expect(more).toHaveAttribute("aria-expanded", "false");
+
+  // The card for the last message is the main thing on the page: whole, table and list intact.
+  const card = (await screen.findByRole("heading", { name: "Last message" })).closest(".card") as HTMLElement;
+  expect(within(card).queryByRole("button", { name: /Show (more|less)/ })).not.toBeInTheDocument();
+  expect(card.querySelector(".prose-clamped")).toBeNull();
+  expect(within(card).getAllByRole("row")).toHaveLength(3);
+  expect(within(card).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(card).getByText(/^Paragraph 6:/)).toBeInTheDocument();
+  expect(within(card).getByText("Cut by the reporter.")).toBeInTheDocument();
+});
+
+test("a long command with the cut mark still opens by lines, and the mark follows its last line", async () => {
+  const script = Array.from({ length: 30 }, (_, i) => `echo line ${i + 1}`).join("\n");
+  pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${script}\u2026` })]);
+
+  const [row] = await steps();
+  expect(within(row).queryByText("(cut)")).not.toBeInTheDocument();
+
+  await userEvent.click(within(row).getByRole("button", { name: "Show 27 more lines" }));
+
+  expect(row.querySelector("pre")).toHaveTextContent("echo line 30");
+  expect(row.querySelector("pre")).not.toHaveTextContent("echo line 30\u2026\u2026");
+  expect(within(row).getByText("(cut)")).toBeInTheDocument();
 });
 
 test("markup in a message is shown as text, never rendered", async () => {

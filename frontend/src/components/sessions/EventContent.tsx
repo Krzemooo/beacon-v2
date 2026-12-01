@@ -2,8 +2,16 @@ import { useId, useState } from "react";
 import { parseMarkdown, type EventDescription } from "../../eventText";
 import { CutMark, Markdown, PathText } from "./EventParts";
 
-/** How many lines of a long command or answer show before "Show N more lines". */
+/** How many lines of a long command show before "Show N more lines". */
 export const CLAMP_LINES = 3;
+
+/**
+ * A prompt or an answer shows this many lines (about; the CSS clamps by
+ * height, because a paragraph wraps) before "Show more". A text longer than
+ * PROSE_CLAMP_CHARS is clamped even with few lines: one long paragraph is one line here.
+ */
+export const PROSE_CLAMP_LINES = 12;
+const PROSE_CLAMP_CHARS = 1200;
 
 function moreLabel(hidden: number): string {
   return `Show ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
@@ -11,14 +19,16 @@ function moreLabel(hidden: number): string {
 
 function ShowMoreButton({
   open,
-  hidden,
   controls,
   onToggle,
+  label,
+  openLabel,
 }: {
   open: boolean;
-  hidden: number;
   controls: string;
   onToggle: () => void;
+  label: string;
+  openLabel: string;
 }) {
   return (
     <button
@@ -28,7 +38,7 @@ function ShowMoreButton({
       aria-controls={controls}
       onClick={onToggle}
     >
-      {open ? "Show fewer lines" : moreLabel(hidden)}
+      {open ? openLabel : label}
     </button>
   );
 }
@@ -64,13 +74,19 @@ function Command({ description: d, clamp }: { description: EventDescription; cla
         </div>
       )}
       {hidden > 0 && (
-        <ShowMoreButton open={open} hidden={hidden} controls={id} onToggle={() => setOpen(!open)} />
+        <ShowMoreButton
+          open={open}
+          controls={id}
+          onToggle={() => setOpen(!open)}
+          label={moreLabel(hidden)}
+          openLabel="Show fewer lines"
+        />
       )}
     </div>
   );
 }
 
-/** An answer or a prompt, as formatted markdown, clamped until "Show N more lines". */
+/** An answer or a prompt, as formatted markdown, clamped until "Show more". */
 function Prose({
   description: d,
   quote,
@@ -83,17 +99,24 @@ function Prose({
   const [open, setOpen] = useState(false);
   const id = useId();
   if (d.text === "") return null;
-  const hidden = clamp ? Math.max(0, d.detailLines.length - CLAMP_LINES) : 0;
+  const long = d.detailLines.length > PROSE_CLAMP_LINES || d.text.length > PROSE_CLAMP_CHARS;
+  const clamped = clamp && long;
   const body = (
-    <div id={id} className={hidden > 0 && !open ? "prose prose-clamped" : "prose"}>
+    <div id={id} className={clamped && !open ? "prose prose-clamped" : "prose"}>
       <Markdown blocks={parseMarkdown(d.text)} tail={d.truncated ? <CutMark /> : undefined} />
     </div>
   );
   return (
     <div className="step-prose">
       {quote ? <blockquote>{body}</blockquote> : body}
-      {hidden > 0 && (
-        <ShowMoreButton open={open} hidden={hidden} controls={id} onToggle={() => setOpen(!open)} />
+      {clamped && (
+        <ShowMoreButton
+          open={open}
+          controls={id}
+          onToggle={() => setOpen(!open)}
+          label="Show more"
+          openLabel="Show less"
+        />
       )}
     </div>
   );
@@ -104,7 +127,7 @@ function Prose({
  * file as muted directory and strong name, a prompt quoted, an answer as
  * markdown, a failure as "failed" and what is known. `clamp` shortens a
  * long text behind a button (a list row); without it the whole text shows.
- * A message the server cut ends in a muted "…".
+ * A message that was cut ends in a muted "…".
  */
 export function EventContent({
   description: d,

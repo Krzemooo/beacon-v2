@@ -181,6 +181,17 @@ test("a finished answer in a row is plain text: no markdown marks, a table as ce
   expect(row.querySelector(".msg-text")).not.toHaveTextContent(/[*`|]/);
 });
 
+test("a row keeps the ellipsis of a message the server clipped, once", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session({ status: "idle", last_message: `All done, here is why\u2026` })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
+
+  expect(row.querySelector(".msg-text")).toHaveTextContent(/^\u201cAll done, here is why\u2026\u201d$/);
+});
+
 test("a session's own words are text, never markup", async () => {
   routes({
     "GET /api/sessions": () =>

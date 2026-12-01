@@ -8,13 +8,15 @@ import type { SessionEvent, SessionStatus } from "./api/client";
  * lists), never markup, so a component renders it as React text nodes.
  *
  * What the reporter sends (see `build_message` in reporter/beacon_reporter.py):
- * one `message` per event, clipped by the server to MESSAGE_LIMIT characters.
- * A tool call is "<Tool>: <argument>", a Stop is the assistant's answer as
- * flattened markdown, a prompt is the user's text.
+ * one `message` per event. A tool call is "<Tool>: <argument>", a Stop is the
+ * assistant's answer as flattened markdown, a prompt is the user's text. A
+ * message that was too long for its hook's limit is cut and ends in CUT_MARK
+ * (the reporter does it, the server does the same for what it still has to
+ * cut), so the panel needs no knowledge of any limit.
  */
 
-/** The server keeps only this many characters of a message. */
-export const MESSAGE_LIMIT = 200;
+/** The single character that ends a message the reporter or the server cut. */
+export const CUT_MARK = "\u2026";
 
 /** Between the lines of a multi-line text squeezed into one line. */
 const LINE_BREAK = " \u21b5 ";
@@ -145,7 +147,7 @@ export type EventDescription = {
   path: { dir: string; name: string } | null;
   /** For a command that began with `cd <dir inside the session's cwd>`: that dir, relative to the cwd. */
   where: string | null;
-  /** The server cut the message (it is as long as the limit). */
+  /** The message ends in the cut mark; `text`, `summary` and `detailLines` do not carry it. */
   truncated: boolean;
   /** Show the summary in monospace (commands, paths, patterns). */
   mono: boolean;
@@ -179,8 +181,11 @@ const PROSE_BY_STATUS: Record<SessionStatus, { kind: EventKind; label: string }>
  * relative, and a `cd` into it is dropped from a command.
  */
 export function describeEvent(event: EventInput, { cwd = null }: Context = {}): EventDescription {
-  const raw = event.message ?? "";
-  const text = raw.trim();
+  const raw = (event.message ?? "").trim();
+  // The mark is shown by the components (muted, with a tooltip), so it is
+  // taken off the text here and never appears twice.
+  const truncated = raw.endsWith(CUT_MARK);
+  const text = truncated ? raw.slice(0, -CUT_MARK.length).trimEnd() : raw;
   const hook = event.hook_event_name;
   const base: EventDescription = {
     kind: "other",
@@ -192,7 +197,7 @@ export function describeEvent(event: EventInput, { cwd = null }: Context = {}): 
     text,
     path: null,
     where: null,
-    truncated: raw.length >= MESSAGE_LIMIT,
+    truncated,
     mono: false,
   };
 

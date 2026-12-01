@@ -540,7 +540,7 @@
 .step-line {
   overflow-wrap: anywhere;
 }
-/* The trailing "…" of a message the server cut. */
+/* The trailing "…" of a message the reporter cut. */
 .cut {
   color: var(--muted);
   cursor: help;
@@ -578,9 +578,9 @@
   padding-left: 0.75rem;
   border-left: 2px solid var(--line-strong);
 }
-/* About three lines of text; the button below opens the rest. */
+/* About twelve lines of text; the button below opens the rest. */
 .prose-clamped {
-  max-height: 4.75em;
+  max-height: 19em;
   overflow: hidden;
 }
 @media (max-width: 700px) {
