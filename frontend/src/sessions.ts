@@ -118,7 +118,7 @@ const WANTS: Record<string, string> = {
 
 /** What the panel shows for a session's last message (see `describeMessage`). */
 export type MessageParts = {
-  /** Small uppercase label for a message that is not a tool call: NOTICE, FINISHED, ENDED, FAILED. */
+  /** Small uppercase label for a message that is not a tool call: NOTICE, ENDED, FAILED. */
   kicker: string | null;
   /** The tool the message is about, for the tool chip. */
   tool: string | null;
@@ -128,9 +128,49 @@ export type MessageParts = {
   text: string;
   /** True when the text is a command or a path (set in monospace). */
   mono: boolean;
-  /** True when the text is the model's own words (shown in quotes). */
-  quote: boolean;
 };
+
+/** Which of a session's two kinds of "turn" a message is: the user's prompt or the final answer. */
+export type TurnKind = NonNullable<SessionSummary["last_turn_kind"]>;
+
+/** What a row or the Last message card shows for a session (see `shownMessage`). */
+export type ShownMessage =
+  /** The newest event's message of any kind: a permission request, a failure, or (as a fallback) a tool call. */
+  | { source: "current"; message: string | null }
+  /** The newest prompt or final answer; tool calls never replace it. */
+  | { source: "turn"; turn: TurnKind; message: string }
+  /** The session has no prompt or answer yet. */
+  | { source: "none" };
+
+type MessageSource = Pick<
+  SessionSummary,
+  "status" | "last_message" | "last_turn_kind" | "last_turn_message"
+>;
+
+/**
+ * Which text to show for a session: by default only its newest prompt or
+ * final answer, so a working session reads as the question it is working on,
+ * not as the last `Bash:` call.
+ *
+ * Waiting and error are the exception, on purpose: the session needs the
+ * human, and the reason is the current message ("wants to run rm -rf ..."),
+ * which an old answer must never hide.
+ *
+ * With `fallbackToCurrent` a session that has no turn yet shows its current
+ * message (the detail page), instead of nothing (the monitor).
+ */
+export function shownMessage(
+  s: MessageSource,
+  { fallbackToCurrent = false }: { fallbackToCurrent?: boolean } = {},
+): ShownMessage {
+  if (s.status === "waiting" || s.status === "error") {
+    return { source: "current", message: s.last_message };
+  }
+  if (s.last_turn_kind && s.last_turn_message?.trim()) {
+    return { source: "turn", turn: s.last_turn_kind, message: s.last_turn_message };
+  }
+  return fallbackToCurrent ? { source: "current", message: s.last_message } : { source: "none" };
+}
 
 /**
  * Read a session's last message and status as the reporter wrote them
@@ -145,16 +185,14 @@ export function describeMessage(status: SessionStatus, message: string | null): 
   const tool = parseToolMessage(text);
   if (tool) {
     const verb = status === "waiting" ? (WANTS[tool.name] ?? "wants to use") : status === "error" ? "failed" : null;
-    return { kicker: null, tool: tool.name, verb, text: tool.argument, mono: true, quote: false };
+    return { kicker: null, tool: tool.name, verb, text: tool.argument, mono: true };
   }
-  const prose = { tool: null, verb: null, mono: false, quote: false };
+  const prose = { tool: null, verb: null, mono: false };
   switch (status) {
     case "waiting":
       return { ...prose, kicker: "Notice", text };
     case "error":
       return { ...prose, kicker: "Failed", text };
-    case "idle":
-      return { ...prose, kicker: text ? "Finished" : null, text, quote: text !== "" };
     case "done":
       return { ...prose, kicker: "Ended", text: text || "session closed" };
     default:

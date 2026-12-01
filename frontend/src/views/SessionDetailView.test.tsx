@@ -119,6 +119,7 @@ test("shows the session's facts, its task and the events it sent, newest first",
     "/tasks/t9",
   );
 
+  await showAllEvents();
   const events = within(screen.getByRole("list", { name: "Recent events" })).getAllByRole("listitem");
   expect(events).toHaveLength(2);
   expect(within(events[0]).getByText("State: waiting")).toBeInTheDocument();
@@ -131,9 +132,20 @@ test("shows the session's facts, its task and the events it sent, newest first",
   expect(within(events[1]).getByText("src/")).toBeInTheDocument();
 });
 
-/** The list of steps, once the page has loaded. */
+/** Switch "Recent events" to every event (the page starts with prompts and answers only). */
+async function showAllEvents() {
+  await userEvent.click(await screen.findByRole("button", { name: "All events" }));
+}
+
+/** The list of steps in the default view (prompts and answers), once the page has loaded. */
 async function steps() {
   return within(await screen.findByRole("list", { name: "Recent events" })).getAllByRole("listitem");
+}
+
+/** The list of every step, tool calls included. */
+async function allSteps() {
+  await showAllEvents();
+  return steps();
 }
 
 function pageWith(recent: SessionEvent[], overrides: Partial<SessionDetail> = {}) {
@@ -151,7 +163,7 @@ test("a tool call is one step, not a Pre and a Post, and the header counts both"
     event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "List the files", received_at: "2026-11-21T12:00:01Z" }),
   ]);
 
-  const rows = await steps();
+  const rows = await allSteps();
 
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("ls -la")).toBeInTheDocument();
@@ -168,7 +180,7 @@ test("a tool call is one step, not a Pre and a Post, and the header counts both"
 
 test("a call that has not finished is running", async () => {
   pageWith([event({ hook_event_name: "PreToolUse", message: "Bash: sleep 30" })]);
-  expect(within((await steps())[0]).getByText("State: running")).toBeInTheDocument();
+  expect(within((await allSteps())[0]).getByText("State: running")).toBeInTheDocument();
 });
 
 test("a command loses its set and cd noise, and a long one opens and closes", async () => {
@@ -183,7 +195,7 @@ test("a command loses its set and cd noise, and a long one opens and closes", as
   ].join("\n");
   pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${script}` })]);
 
-  const [row] = await steps();
+  const [row] = await allSteps();
   expect(within(row).queryByText(/set -euo/)).not.toBeInTheDocument();
   expect(row).toHaveTextContent("python - <<'EOF'");
   expect(within(row).queryByText(/line five/)).not.toBeInTheDocument();
@@ -205,7 +217,7 @@ test("a command loses its set and cd noise, and a long one opens and closes", as
 
 test("a short command has nothing to expand", async () => {
   pageWith([event({ hook_event_name: "PreToolUse", message: "Bash: uv run pytest -q" })]);
-  const [row] = await steps();
+  const [row] = await allSteps();
   expect(within(row).queryByRole("button")).not.toBeInTheDocument();
 });
 
@@ -214,7 +226,7 @@ test("a failure with no details reads as failed, with the tool and a plain reaso
     event({ event_id: "e2", hook_event_name: "PostToolUseFailure", message: "Bash: {}", status: "error" }),
   ]);
 
-  const [row] = await steps();
+  const [row] = await allSteps();
 
   expect(within(row).getByText("Bash")).toBeInTheDocument();
   expect(within(row).getByText("failed")).toBeInTheDocument();
@@ -225,7 +237,7 @@ test("a failure with no details reads as failed, with the tool and a plain reaso
 
 test("an MCP tool reads as its server and tool", async () => {
   pageWith([event({ hook_event_name: "PreToolUse", message: "mcp__beacon__beacon_whoami" })]);
-  const [row] = await steps();
+  const [row] = await allSteps();
   expect(within(row).getByText("MCP")).toBeInTheDocument();
   expect(within(row).getByText("beacon \u00b7 beacon_whoami")).toBeInTheDocument();
 });
@@ -254,7 +266,7 @@ test("a cut command shows the mark after its last line, not after the visible pa
   const lines = ["a", "b", "c", "d", "e"];
   pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${lines.join("\n")}${"z".repeat(50)}\u2026` })]);
 
-  const [row] = await steps();
+  const [row] = await allSteps();
   expect(within(row).queryByText("(cut)")).not.toBeInTheDocument();
 
   await userEvent.click(within(row).getByRole("button", { name: "Show 2 more lines" }));
@@ -396,7 +408,7 @@ test("a long command with the cut mark still opens by lines, and the mark follow
   const script = Array.from({ length: 30 }, (_, i) => `echo line ${i + 1}`).join("\n");
   pageWith([event({ hook_event_name: "PreToolUse", message: `Bash: ${script}\u2026` })]);
 
-  const [row] = await steps();
+  const [row] = await allSteps();
   expect(within(row).queryByText("(cut)")).not.toBeInTheDocument();
 
   await userEvent.click(within(row).getByRole("button", { name: "Show 27 more lines" }));
@@ -469,6 +481,7 @@ test("a newer event from the stream makes the page read the session again", asyn
   });
   renderWithProviders("/sessions/s1");
   act(() => FakeEventSource.latest().emit("hello", {}));
+  await showAllEvents();
   await screen.findByText("uv run pytest");
 
   events = [
@@ -492,4 +505,179 @@ test("the back link returns to the board", async () => {
   await userEvent.click(await screen.findByRole("link", { name: "Back to sessions" }));
 
   expect(router.state.location.pathname).toBe("/sessions");
+});
+
+// --- Recent events: prompts and answers by default, every event on request -----------
+
+/** A prompt, two tool calls (a Pre and Post pair, and a lone Read), an answer: newest first. */
+function mixedEvents(): SessionEvent[] {
+  return [
+    event({ event_id: "e5", hook_event_name: "Stop", message: "All green.", status: "idle", received_at: "2026-11-21T12:00:05Z" }),
+    event({ event_id: "e4", hook_event_name: "PreToolUse", message: "Read: src/app.py", received_at: "2026-11-21T12:00:04Z" }),
+    event({ event_id: "e3", hook_event_name: "PostToolUse", message: "Bash: uv run pytest", received_at: "2026-11-21T12:00:03Z" }),
+    event({ event_id: "e2", hook_event_name: "PreToolUse", message: "Bash: uv run pytest", received_at: "2026-11-21T12:00:02Z" }),
+    event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "Run the tests", received_at: "2026-11-21T12:00:01Z" }),
+  ];
+}
+
+function modeButton(name: "Prompts & answers" | "All events") {
+  return within(screen.getByRole("group", { name: "Events shown" })).getByRole("button", { name });
+}
+
+test("the events start as prompts and answers only, with the tool calls hidden", async () => {
+  pageWith(mixedEvents());
+
+  const rows = await steps();
+
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("Finished")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("All green.")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("Prompt")).toBeInTheDocument();
+  expect(within(rows[1]).getByText("Run the tests")).toBeInTheDocument();
+  expect(modeButton("Prompts & answers")).toHaveAttribute("aria-pressed", "true");
+  expect(modeButton("All events")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("the header counts the events, the steps after pairing and how many are shown", async () => {
+  pageWith(mixedEvents());
+  await steps();
+
+  // Five events, four steps (the Bash pair is one), two of them prompts or answers.
+  expect(screen.getByText(/5 events · 4 steps · 2 shown · newest first/)).toBeInTheDocument();
+  expect(screen.getByText(/a message longer than the reporter's limit is cut and ends in …/)).toBeInTheDocument();
+
+  await userEvent.click(modeButton("All events"));
+
+  expect(screen.getByText(/5 events · 4 steps · newest first/)).toBeInTheDocument();
+  expect(screen.queryByText(/shown/)).not.toBeInTheDocument();
+});
+
+test("All events lists every step, and Prompts & answers goes back to two", async () => {
+  pageWith(mixedEvents());
+  await steps();
+
+  await userEvent.click(modeButton("All events"));
+
+  const all = await steps();
+  expect(all).toHaveLength(4);
+  expect(modeButton("All events")).toHaveAttribute("aria-pressed", "true");
+  expect(modeButton("Prompts & answers")).toHaveAttribute("aria-pressed", "false");
+  expect(within(all[1]).getByText("src/")).toBeInTheDocument();
+  expect(within(all[2]).getByText("uv run pytest")).toBeInTheDocument();
+
+  await userEvent.click(modeButton("Prompts & answers"));
+
+  expect(await steps()).toHaveLength(2);
+  expect(screen.queryByText("uv run pytest")).not.toBeInTheDocument();
+});
+
+test("a subagent's answer is hidden by default, shown under All events, and still counted", async () => {
+  pageWith([
+    event({ event_id: "e3", hook_event_name: "Stop", message: "All green.", status: "idle", received_at: "2026-11-21T12:00:03Z" }),
+    event({ event_id: "e2", hook_event_name: "SubagentStop", message: "Subagent report", received_at: "2026-11-21T12:00:02Z" }),
+    event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "Run the tests", received_at: "2026-11-21T12:00:01Z" }),
+  ]);
+
+  expect(await steps()).toHaveLength(2);
+  expect(screen.queryByText("Subagent report")).not.toBeInTheDocument();
+  expect(screen.getByText(/3 events · 3 steps · 2 shown/)).toBeInTheDocument();
+
+  await userEvent.click(modeButton("All events"));
+
+  const all = await steps();
+  expect(all).toHaveLength(3);
+  expect(within(all[1]).getByText("Subagent finished")).toBeInTheDocument();
+  expect(within(all[1]).getByText("Subagent report")).toBeInTheDocument();
+});
+
+test("with no prompt or answer in the events it says so and offers every event", async () => {
+  pageWith([event({ hook_event_name: "PreToolUse", message: "Bash: ls" })]);
+
+  expect(await screen.findByText(/No prompts or answers yet\./)).toBeInTheDocument();
+  expect(screen.queryByRole("list", { name: "Recent events" })).not.toBeInTheDocument();
+  expect(screen.getByText(/1 event · 1 step · 0 shown/)).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Show all events" }));
+
+  expect(await steps()).toHaveLength(1);
+  expect(screen.queryByText(/No prompts or answers yet\./)).not.toBeInTheDocument();
+  expect(modeButton("All events")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a session with no events at all keeps its own empty sentence in both modes", async () => {
+  pageWith([]);
+
+  expect(await screen.findByText("This session has not sent an event yet.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Show all events" })).not.toBeInTheDocument();
+});
+
+// --- Last message: a prompt or an answer, unless the session needs you ---------------
+
+async function lastMessageCard(): Promise<HTMLElement> {
+  return (await screen.findByRole("heading", { name: "Last message" })).closest(".card") as HTMLElement;
+}
+
+test("the Last message of a working session is its prompt, with a kicker, not the tool call", async () => {
+  pageWith(mixedEvents(), {
+    status: "working",
+    last_message: "Read: src/app.py",
+    last_turn_kind: "prompt",
+    last_turn_message: "Run the tests\n\nand **fix** what fails",
+  });
+
+  const card = await lastMessageCard();
+
+  expect(within(card).getByText("Prompt")).toHaveClass("kicker");
+  expect(within(card).getByText("fix").tagName).toBe("STRONG");
+  expect(within(card).queryByText("Read")).not.toBeInTheDocument();
+  await userEvent.click(within(card).getByText("Show raw text"));
+  expect(card.querySelector("pre")).toHaveTextContent("and **fix** what fails");
+});
+
+test("the Last message of an idle session is its whole answer under FINISHED", async () => {
+  const answer = longAnswer();
+  pageWith(mixedEvents(), {
+    status: "idle",
+    last_message: "Read: src/app.py",
+    last_turn_kind: "finished",
+    last_turn_message: answer,
+  });
+
+  const card = await lastMessageCard();
+
+  expect(within(card).getByText("Finished")).toHaveClass("kicker");
+  expect(within(card).getAllByRole("row")).toHaveLength(3);
+  expect(within(card).getByText(/^Paragraph 6:/)).toBeInTheDocument();
+  expect(within(card).getByText("Cut by the reporter.")).toBeInTheDocument();
+});
+
+test("a waiting session's Last message is still the permission request", async () => {
+  pageWith(mixedEvents(), {
+    status: "waiting",
+    alerting: true,
+    last_message: "Bash: rm -rf .pytest_cache",
+    last_turn_kind: "finished",
+    last_turn_message: "An old answer",
+  });
+
+  const card = await lastMessageCard();
+
+  expect(within(card).getByText("wants to run")).toBeInTheDocument();
+  expect(within(card).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
+  expect(within(card).queryByText("An old answer")).not.toBeInTheDocument();
+});
+
+test("a session with no turn yet shows its current message in the Last message", async () => {
+  pageWith([event()], { status: "working", last_message: "Bash: uv run pytest", last_turn_kind: null });
+
+  const card = await lastMessageCard();
+
+  expect(within(card).getByText("Bash")).toBeInTheDocument();
+  expect(within(card).getByText("uv run pytest")).toBeInTheDocument();
+});
+
+test("a session with no message at all says there is none yet", async () => {
+  pageWith([], { status: "working", last_message: null, last_turn_kind: null });
+
+  expect(within(await lastMessageCard()).getByText("No message yet")).toBeInTheDocument();
 });

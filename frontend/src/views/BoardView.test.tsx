@@ -88,14 +88,19 @@ test("no sessions says how to get one, and nothing needs you", async () => {
 });
 
 test("lists sessions once the stream says hello", async () => {
-  routes({ "GET /api/sessions": () => json(200, [session({ project: "mopla" })]) });
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ project: "mopla", last_turn_kind: "prompt", last_turn_message: "run the tests" }),
+      ]),
+  });
   renderWithProviders("/sessions");
   act(() => FakeEventSource.latest().emit("hello", {}));
 
   const row = (await within(await monitor()).findByText("mopla")).closest("tr")!;
   expect(within(row).getByText("working")).toBeInTheDocument();
   expect(within(row).getByText("mac-mini")).toBeInTheDocument();
-  expect(within(row).getByText("running the tests")).toBeInTheDocument();
+  expect(within(row).getByText("\u201crun the tests\u201d")).toBeInTheDocument();
   // 12:00:00 against the 12:10:00 clock.
   expect(within(row).getByText("10 min ago")).toBeInTheDocument();
 });
@@ -156,7 +161,14 @@ test("a row shows the command without the set and cd noise, and the whole text i
 test("a row shows a file as its directory, muted, and its name", async () => {
   routes({
     "GET /api/sessions": () =>
-      json(200, [session({ last_message: "Read: /home/dev/beacon/src/lib/format.ts", cwd: "/home/dev/beacon" })]),
+      json(200, [
+        session({
+          status: "waiting",
+          alerting: true,
+          last_message: "Read: /home/dev/beacon/src/lib/format.ts",
+          cwd: "/home/dev/beacon",
+        }),
+      ]),
   });
   renderWithProviders("/sessions");
 
@@ -170,7 +182,11 @@ test("a finished answer in a row is plain text: no markdown marks, a table as ce
   routes({
     "GET /api/sessions": () =>
       json(200, [
-        session({ status: "idle", last_message: "**Done** with `x`\n\n| Co | Wynik |\n|---|---|\n| a | b |" }),
+        session({
+          status: "idle",
+          last_turn_kind: "finished",
+          last_turn_message: "**Done** with `x`\n\n| Co | Wynik |\n|---|---|\n| a | b |",
+        }),
       ]),
   });
   renderWithProviders("/sessions");
@@ -183,7 +199,10 @@ test("a finished answer in a row is plain text: no markdown marks, a table as ce
 
 test("a row keeps the ellipsis of a message the server clipped, once", async () => {
   routes({
-    "GET /api/sessions": () => json(200, [session({ status: "idle", last_message: `All done, here is why\u2026` })]),
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ status: "idle", last_turn_kind: "finished", last_turn_message: `All done, here is why\u2026` }),
+      ]),
   });
   renderWithProviders("/sessions");
 
@@ -196,7 +215,11 @@ test("a session's own words are text, never markup", async () => {
   routes({
     "GET /api/sessions": () =>
       json(200, [
-        session({ status: "idle", last_message: "<img src=x onerror=alert(1)> done" }),
+        session({
+          status: "idle",
+          last_turn_kind: "finished",
+          last_turn_message: "<img src=x onerror=alert(1)> done",
+        }),
       ]),
   });
   renderWithProviders("/sessions");
@@ -204,6 +227,144 @@ test("a session's own words are text, never markup", async () => {
   const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
   expect(row.querySelector("img")).toBeNull();
   expect(within(row).getByText(/<img src=x onerror=alert\(1\)> done/)).toBeInTheDocument();
+});
+
+test("a working session shows its last prompt, not the tool call it is running", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({
+          status: "working",
+          last_message: "Bash: uv run pytest -q",
+          last_turn_kind: "prompt",
+          last_turn_message: "Fix the flaky invoice test",
+        }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("Prompt")).closest("tr")!;
+
+  expect(row.querySelector(".msg-text")).toHaveTextContent(/^\u201cFix the flaky invoice test\u201d$/);
+  expect(within(row).queryByText("Bash")).not.toBeInTheDocument();
+  expect(within(row).queryByText("uv run pytest -q")).not.toBeInTheDocument();
+  expect(row.querySelector(".msg")).toHaveAttribute("title", "Fix the flaky invoice test");
+});
+
+test("an idle session shows its last answer under FINISHED, whatever tool ran after it", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({
+          status: "idle",
+          last_message: "Read: src/app.py",
+          last_turn_kind: "finished",
+          last_turn_message: "All green.",
+        }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
+
+  expect(row.querySelector(".msg-text")).toHaveTextContent(/^\u201cAll green\.\u201d$/);
+  expect(within(row).queryByText("Read")).not.toBeInTheDocument();
+});
+
+test("a prompt that looks like a tool call is still shown as the prompt's words", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [session({ last_turn_kind: "prompt", last_turn_message: "Bash: explain what this does" })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("Prompt")).closest("tr")!;
+
+  expect(row.querySelector(".msg-text")).toHaveTextContent("\u201cBash: explain what this does\u201d");
+  expect(row.querySelector(".chip-tool-call")).toBeNull();
+});
+
+test("a waiting session still shows the permission request, not an old answer", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        waiting("s1", "2026-11-21T12:08:00Z", {
+          last_turn_kind: "finished",
+          last_turn_message: "An old answer",
+        }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("wants to run", { exact: false })).closest("tr")!;
+
+  expect(within(row).getByText("Bash")).toBeInTheDocument();
+  expect(within(row).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
+  expect(within(row).queryByText(/An old answer/)).not.toBeInTheDocument();
+  // Needs you shows the same request.
+  expect(within(await needsYou()).getByText("rm -rf .pytest_cache")).toBeInTheDocument();
+});
+
+test("a failed session shows its failure, not an old prompt", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({
+          status: "error",
+          alerting: true,
+          last_message: "rate_limit",
+          last_turn_kind: "prompt",
+          last_turn_message: "An old prompt",
+        }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("Failed")).closest("tr")!;
+
+  expect(within(row).getByText("rate_limit")).toBeInTheDocument();
+  expect(within(row).queryByText(/An old prompt/)).not.toBeInTheDocument();
+});
+
+test("Needs you shows a finished session's last answer", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({
+          status: "done",
+          alerting: true,
+          last_turn_kind: "finished",
+          last_turn_message: "Shipped it.",
+        }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const card = await needsYou();
+
+  expect(await within(card).findByText("\u201cShipped it.\u201d")).toBeInTheDocument();
+  expect(within(card).getByText("Finished")).toBeInTheDocument();
+});
+
+test("a closed session with no turn says the session closed", async () => {
+  routes({
+    "GET /api/sessions": () => json(200, [session({ status: "done", last_message: null })]),
+  });
+  renderWithProviders("/sessions");
+
+  expect(await within(await monitor()).findByText("session closed")).toBeInTheDocument();
+});
+
+test("a session with no turn yet says there is no message, whatever tool it ran", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [session({ status: "idle", last_message: "Bash: ls", last_turn_kind: null })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("No message yet")).closest("tr")!;
+
+  expect(within(row).queryByText("ls")).not.toBeInTheDocument();
 });
 
 test("a session in a project links to the project", async () => {
