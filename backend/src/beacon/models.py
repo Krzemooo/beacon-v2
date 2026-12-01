@@ -40,7 +40,13 @@ from beacon.domain.actions import (
 )
 from beacon.domain.agents import PLATFORMS, AgentActionKind, AgentActionState
 from beacon.domain.audience import AUDIENCES, Audience
-from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS, SessionStatus
+from beacon.domain.status import (
+    MAX_STALE_AFTER_SECONDS,
+    MIN_STALE_AFTER_SECONDS,
+    TURN_KINDS,
+    SessionStatus,
+    TurnKind,
+)
 from beacon.domain.tasks import AssignmentOutcome, TaskStatus
 
 # Stored as short text ("idle", "working", ...) with a CHECK constraint, not
@@ -70,6 +76,10 @@ task_status = Enum(
 Timestamp = DateTime(timezone=True)
 
 
+def _in(values: list[str]) -> str:
+    return "(" + ", ".join(f"'{value}'" for value in values) + ")"
+
+
 class AgentSession(Base):
     """One coding-agent session (one Claude Code conversation) on one machine.
 
@@ -87,6 +97,13 @@ class AgentSession(Base):
     status: Mapped[SessionStatus] = mapped_column(session_status)
     # The newest event's message ("Waiting for permission to use Bash", ...).
     last_message: Mapped[str | None] = mapped_column(Text)
+    # The newest *turn*: a prompt (UserPromptSubmit) or a final answer (Stop)
+    # with a message. Tool events change last_message but never these three,
+    # so the monitor can show what the session is doing, not its last Bash call.
+    last_turn_kind: Mapped[TurnKind | None] = mapped_column(Text)
+    last_turn_message: Mapped[str | None] = mapped_column(Text)
+    # The turn event's own (reporter) timestamp: orders late retries.
+    last_turn_at: Mapped[datetime | None] = mapped_column(Timestamp)
     first_seen_at: Mapped[datetime] = mapped_column(Timestamp)
     # The reporter's clock: orders events from one machine.
     last_event_at: Mapped[datetime] = mapped_column(Timestamp)
@@ -106,6 +123,10 @@ class AgentSession(Base):
     git_head: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
+        CheckConstraint(
+            f"last_turn_kind IS NULL OR last_turn_kind IN {_in(list(TURN_KINDS))}",
+            name="last_turn_kind",
+        ),
         Index("ix_sessions_last_event_received_at", "last_event_received_at"),
         Index("ix_sessions_project_id", "project_id"),
         Index(
@@ -141,10 +162,6 @@ class Event(Base):
     transcript: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
 
     __table_args__ = (Index("ix_events_session_id_received_at", "session_id", "received_at"),)
-
-
-def _in(values: list[str]) -> str:
-    return "(" + ", ".join(f"'{value}'" for value in values) + ")"
 
 
 class Machine(Base):

@@ -4047,6 +4047,44 @@
             ],
             "title": "Last Message"
           },
+          "last_turn_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn At"
+          },
+          "last_turn_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "prompt",
+                  "finished"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn Kind"
+          },
+          "last_turn_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn Message"
+          },
           "machine": {
             "title": "Machine",
             "type": "string"
@@ -4108,6 +4146,9 @@
           "cwd",
           "status",
           "last_message",
+          "last_turn_kind",
+          "last_turn_message",
+          "last_turn_at",
           "first_seen_at",
           "last_event_at",
           "last_event_received_at",
@@ -4223,6 +4264,44 @@
             ],
             "title": "Last Message"
           },
+          "last_turn_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn At"
+          },
+          "last_turn_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "prompt",
+                  "finished"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn Kind"
+          },
+          "last_turn_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Turn Message"
+          },
           "machine": {
             "title": "Machine",
             "type": "string"
@@ -4277,6 +4356,9 @@
           "cwd",
           "status",
           "last_message",
+          "last_turn_kind",
+          "last_turn_message",
+          "last_turn_at",
           "first_seen_at",
           "last_event_at",
           "last_event_received_at",

@@ -2494,6 +2494,12 @@ export interface components {
             last_event_received_at: string;
             /** Last Message */
             last_message: string | null;
+            /** Last Turn At */
+            last_turn_at: string | null;
+            /** Last Turn Kind */
+            last_turn_kind: ("prompt" | "finished") | null;
+            /** Last Turn Message */
+            last_turn_message: string | null;
             /** Machine */
             machine: string;
             /** Project */
@@ -2548,6 +2554,12 @@ export interface components {
             last_event_received_at: string;
             /** Last Message */
             last_message: string | null;
+            /** Last Turn At */
+            last_turn_at: string | null;
+            /** Last Turn Kind */
+            last_turn_kind: ("prompt" | "finished") | null;
+            /** Last Turn Message */
+            last_turn_message: string | null;
             /** Machine */
             machine: string;
             /** Project */

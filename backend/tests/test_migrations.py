@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from alembic.autogenerate import compare_metadata
@@ -248,3 +249,95 @@ def test_projects_created_before_the_threshold_column_use_the_default(
         assert [r.stale_after_seconds for r in rows] == [None]
     finally:
         run_migrations(settings.database_url, "head")
+
+
+def _minute(minute: int) -> datetime:
+    return datetime(2026, 11, 30, 12, minute, tzinfo=UTC)
+
+
+def _old_session(session_id: str) -> str:
+    return (
+        "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
+        f"last_event_at, last_event_received_at) VALUES ('{session_id}', 'mac-mini', "
+        "'claude-code', 'idle', now(), now(), now())"
+    )
+
+
+def _old_event(event_id: str, session_id: str, hook: str, message: str | None, minute: int) -> str:
+    quoted = "NULL" if message is None else f"'{message}'"
+    return (
+        "INSERT INTO events (event_id, session_id, machine, tool, hook_event_name, status, "
+        f"message, event_at, received_at) VALUES ('{event_id}', '{session_id}', 'mac-mini', "
+        f"'claude-code', '{hook}', 'idle', {quoted}, "
+        f"'2026-11-30 12:{minute:02d}:00+00', now())"
+    )
+
+
+def test_sessions_that_already_have_events_get_their_last_turn_backfilled(
+    settings: Settings,
+) -> None:
+    """Per session: the newest prompt or final answer with words in it."""
+    run_migrations(settings.database_url, "0017", downgrade=True)
+    try:
+        for session_id in ("answered", "tool-last", "blank-stop", "tools-only", "tie"):
+            execute(settings, _old_session(session_id))
+        for statement in (
+            _old_event("a1", "answered", "UserPromptSubmit", "fix it", 1),
+            _old_event("a2", "answered", "Stop", "fixed", 2),
+            _old_event("t1", "tool-last", "UserPromptSubmit", "run tests", 1),
+            _old_event("t2", "tool-last", "PreToolUse", "Bash: pytest", 2),
+            _old_event("b1", "blank-stop", "UserPromptSubmit", "hello", 1),
+            _old_event("b2", "blank-stop", "Stop", " \n", 2),
+            _old_event("b3", "blank-stop", "Stop", None, 3),
+            _old_event("o1", "tools-only", "PreToolUse", "Bash: ls", 1),
+            _old_event("o2", "tools-only", "SessionStart", "started", 2),
+            # Same timestamp: the greater event_id wins.
+            _old_event("e-a", "tie", "UserPromptSubmit", "first", 5),
+            _old_event("e-b", "tie", "Stop", "second", 5),
+        ):
+            execute(settings, statement)
+
+        run_migrations(settings.database_url, "head")
+
+        rows = fetch(
+            settings,
+            "SELECT session_id, last_turn_kind, last_turn_message, last_turn_at "
+            "FROM sessions ORDER BY session_id",
+        )
+        assert [tuple(row) for row in rows] == [
+            ("answered", "finished", "fixed", _minute(2)),
+            ("blank-stop", "prompt", "hello", _minute(1)),
+            ("tie", "finished", "second", _minute(5)),
+            ("tool-last", "prompt", "run tests", _minute(1)),
+            ("tools-only", None, None, None),
+        ]
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_downgrading_past_the_last_turn_drops_its_columns(settings: Settings) -> None:
+    try:
+        run_migrations(settings.database_url, "0017", downgrade=True)
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'sessions' AND column_name LIKE 'last_turn%'",
+        )
+        constraints = fetch(
+            settings,
+            "SELECT conname FROM pg_constraint WHERE conname = 'ck_sessions_last_turn_kind'",
+        )
+        assert columns == []
+        assert constraints == []
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_the_last_turn_kind_is_a_closed_set(settings: Settings) -> None:
+    with pytest.raises(DBAPIError, match="last_turn_kind"):
+        execute(
+            settings,
+            "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
+            "last_event_at, last_event_received_at, last_turn_kind) VALUES ('s', 'm', 't', "
+            "'idle', now(), now(), now(), 'thinking')",
+        )
