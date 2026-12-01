@@ -30,6 +30,35 @@ def test_static_assets_are_served(settings: Settings, tmp_path: Path) -> None:
     assert "panel" in response.text
 
 
+@pytest.mark.parametrize("path", ["/", "/index.html", "/sessions/some-session-id"])
+def test_the_panel_page_must_be_revalidated(settings: Settings, tmp_path: Path, path: str) -> None:
+    """A browser must not reuse an old index.html: it names the old build's assets."""
+    with _client(settings, tmp_path) as client:
+        response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_an_unchanged_panel_page_is_a_cheap_304_that_stays_revalidated(
+    settings: Settings, tmp_path: Path
+) -> None:
+    with _client(settings, tmp_path) as client:
+        etag = client.get("/").headers["etag"]
+        response = client.get("/", headers={"If-None-Match": etag})
+
+    assert response.status_code == 304
+    assert response.headers["cache-control"] == "no-cache"
+
+
+def test_a_static_asset_gets_no_cache_directive(settings: Settings, tmp_path: Path) -> None:
+    """Only the page is revalidated; hashed assets keep the default caching."""
+    with _client(settings, tmp_path) as client:
+        response = client.get("/app.js")
+
+    assert "cache-control" not in response.headers
+
+
 def test_unknown_api_route_is_a_real_404(settings: Settings, tmp_path: Path) -> None:
     """An API typo must not be answered with the panel's HTML and a 200."""
     with _client(settings, tmp_path) as client:

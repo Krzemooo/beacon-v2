@@ -21,6 +21,10 @@ API_PREFIXES = ("api/", "reporter/", "mcp/", ".well-known/")
 # The bare "api" and "reporter" are here because Starlette strips the leading
 # slash, so "/api" arrives as "api", which API_PREFIXES (with "/") misses.
 API_PATHS = frozenset({"events", "enroll", "machine", "install.sh", "api", "reporter", "mcp"})
+# What Starlette passes for the page itself: "/" arrives as "." and
+# "/index.html" as "index.html"; a deep link such as "/sessions/abc" falls
+# back to "index.html" below.
+INDEX_PATHS = frozenset({".", "index.html"})
 
 
 class SpaStaticFiles(StaticFiles):
@@ -40,8 +44,18 @@ class SpaStaticFiles(StaticFiles):
             # and an MCP client posting to a disabled /mcp should see 404.
             raise HTTPException(status_code=404)
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except HTTPException as exc:
             if exc.status_code != 404:
                 raise
-            return await super().get_response("index.html", scope)
+            path = "index.html"
+            response = await super().get_response(path, scope)
+        if path in INDEX_PATHS:
+            # index.html names the hashed asset files of one build. Without
+            # this header a browser may keep an old copy for hours (it guesses
+            # from Last-Modified) and keep loading the old panel after an
+            # upgrade. "no-cache" still allows a stored copy, but only after
+            # asking the server (ETag), so an unchanged page costs a 304.
+            # The hashed assets need nothing: a new build has new file names.
+            response.headers["Cache-Control"] = "no-cache"
+        return response
