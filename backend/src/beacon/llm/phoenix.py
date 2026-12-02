@@ -4,16 +4,18 @@ What the REST API does (checked against a live server):
 
 * ``GET /v1/projects/{name}`` -> ``{data: {id, name, description}}`` (the
   name or the id will do); an unknown project is ``404``. The project list
-  (``GET /v1/projects``) is paged and Beacon never reads it: it asks for the
-  configured project by name;
+  (``GET /v1/projects``) is paged: Beacon asks for the configured project by
+  name, and reads one entry of the list only to tell such a 404 from a server
+  that is not Phoenix;
 * ``GET /v1/projects/{name}/spans?limit=&cursor=&sort=&order=&attribute=``
   -> ``{data: [span, ...], next_cursor}``; ``?span_id=`` selects one span;
 * a key, when the server has authentication, is sent as a Bearer token;
 * an unknown project is ``404`` on the spans route too, a cursor it did not
   issue is ``422``;
-* a project name with ``/``, ``?`` or ``#`` in it cannot be reached through
-  either route (Phoenix says so in its own API description); with a ``/`` the
-  server answers with its web page instead of JSON.
+* a project name with ``/`` in it cannot be reached through either route
+  (Phoenix says so in its own API description, and answers with its web page
+  instead of JSON), so the setting refuses one; ``?``, ``#``, ``%``, spaces
+  and other letters work when the name is escaped once.
 
 **Fail closed.** ``BEACON_PHOENIX_URL`` unset: ``configured`` is False and
 nothing is ever sent anywhere.
@@ -156,8 +158,11 @@ class PhoenixClient:
             raise PhoenixError("the tracing server's answer is not JSON") from None
 
     def _project_path(self) -> str:
-        # The project name is configuration, but it still goes into a path.
-        return f"/v1/projects/{quote(self.settings.phoenix_project, safe='')}"
+        # The project name is configuration, but it still goes into a path. Its
+        # dots are escaped too: the HTTP client resolves "." and ".." segments,
+        # so a project named ".." would otherwise ask for "/v1/spans".
+        name = quote(self.settings.phoenix_project, safe="").replace(".", "%2E")
+        return f"/v1/projects/{name}"
 
     def _spans_path(self) -> str:
         return f"{self._project_path()}/spans"
@@ -166,8 +171,8 @@ class PhoenixClient:
 
     async def reachability(self) -> Reachability:
         """Whether the server answers ``GET /v1/projects/{project}`` within 2 s
-        (an unknown project is an answer too). Cached 15 s, so a panel polling
-        the status does not hammer the server."""
+        (a Phoenix without the project is an answer too). Cached 15 s, so a
+        panel polling the status does not hammer the server."""
         now = time.monotonic()
         if self._status is not None and now - self._status[0] < STATUS_CACHE_SECONDS:
             return self._status[1]
@@ -187,16 +192,23 @@ class PhoenixClient:
         return f"the project '{self.settings.phoenix_project}' does not exist on the server yet"
 
     async def _lookup_project(self, timeout_seconds: float) -> str | None:
-        """The id Phoenix gives the configured project, asked by name (the
-        project list is never read); None when the server has no such project."""
+        """The id Phoenix gives the configured project, asked by name; None
+        when the server is a Phoenix without such a project."""
+        deadline = time.monotonic() + timeout_seconds
         try:
             return _project_id(
                 await self._get(self._project_path(), {}, timeout_seconds=timeout_seconds)
             )
         except PhoenixError as exc:
-            if exc.status == HTTP_PROJECT_NOT_FOUND:
-                return None
-            raise
+            if exc.status != HTTP_PROJECT_NOT_FOUND:
+                raise
+        # Any web server answers 404 for a path it does not know. Only one that
+        # also answers Phoenix's project list is a Phoenix without the project;
+        # anything else is a wrong address, not "no calls yet". One shared
+        # deadline: the status still answers within ``timeout_seconds``.
+        remaining = max(deadline - time.monotonic(), 0.0)
+        _page(await self._get("/v1/projects", {"limit": 1}, timeout_seconds=remaining))
+        return None
 
     async def _configured_project_id(self) -> str | None:
         """The id Phoenix gives the configured project (cached 60 s); None

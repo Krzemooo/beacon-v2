@@ -146,6 +146,11 @@ def test_the_project_defaults_to_default() -> None:
     assert Settings(phoenix_project="litellm").phoenix_project == "litellm"
 
 
+def test_a_project_name_with_a_slash_is_refused_at_start() -> None:
+    with pytest.raises(ValidationError, match="BEACON_PHOENIX_PROJECT"):
+        Settings(phoenix_project="team/calls")
+
+
 def test_a_blank_key_is_none_and_a_real_one_stays_out_of_reprs() -> None:
     assert Settings(phoenix_api_key=SecretStr("  ")).phoenix_api_key is None
     settings = Settings(phoenix_url="http://phoenix.test", phoenix_api_key=SecretStr(KEY))
@@ -447,6 +452,22 @@ def test_an_answer_that_is_not_a_project_is_not_a_phoenix_api_response(
     assert "not a Phoenix API response" in body["detail"]
 
 
+def test_a_server_that_answers_404_everywhere_is_not_a_phoenix_without_the_project(
+    phoenix_settings: Settings,
+) -> None:
+    # A wrong address (some other web server) answers 404 for the project too.
+    # Only a server that also answers the project list is a Phoenix without it.
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(404, text="Not Found"))
+    app = create_app(phoenix_settings)
+    app.state.phoenix = PhoenixClient(phoenix_settings, transport=transport)
+    with TestClient(app) as c:
+        assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
+        body = c.get("/api/llm/status").json()
+
+    assert body["reachable"] is False
+    assert "HTTP 404" in body["detail"]
+
+
 def test_a_project_id_is_escaped_in_the_link(llm: TestClient, fake: FakePhoenix) -> None:
     fake.projects = [{"id": "a/b?c#d", "name": "default"}]
 
@@ -580,15 +601,23 @@ def test_a_valid_span_id_reaches_the_server_as_a_query_value_only(
     assert set(request.url.params.keys()) == {"span_id", "limit"}
 
 
+@pytest.mark.parametrize(
+    ("project", "path"),
+    [
+        pytest.param("a?b c#d%e", b"/v1/projects/a%3Fb%20c%23d%25e/spans", id="reserved"),
+        # The HTTP client resolves "." and ".." segments: escaped dots stay a name.
+        pytest.param("..", b"/v1/projects/%2E%2E/spans", id="dot-dot"),
+    ],
+)
 def test_the_project_name_is_escaped_in_the_upstream_path(
-    open_app: OpenApp, fake: FakePhoenix
+    open_app: OpenApp, fake: FakePhoenix, project: str, path: bytes
 ) -> None:
-    with open_app(phoenix_project="a/b c") as c:
+    with open_app(phoenix_project=project) as c:
         # The fake has no such project: no calls, the same as a real Phoenix.
         assert c.get("/api/llm/calls").json() == {"calls": [], "next_cursor": None}
 
     (request,) = fake.spans_requests()
-    assert request.url.raw_path.startswith(b"/v1/projects/a%2Fb%20c/spans")
+    assert request.url.raw_path.startswith(path)
 
 
 # --- secrets in the text ----------------------------------------------------------------

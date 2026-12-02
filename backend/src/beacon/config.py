@@ -305,6 +305,19 @@ class Settings(BaseSettings):
         # "   " is not a project name; fall back like an unset variable does.
         return value.strip() or "default"
 
+    @field_validator("phoenix_project")
+    @classmethod
+    def phoenix_project_has_no_slash(cls, value: str) -> str:
+        # Refused at start: Phoenix decodes an escaped "/" before it matches its
+        # routes, so no request can reach such a project (Phoenix answers with
+        # its web page instead).
+        if "/" in value:
+            raise ValueError(
+                "BEACON_PHOENIX_PROJECT cannot contain '/': "
+                "Phoenix's API cannot reach such a project"
+            )
+        return value
+
     # A "model validator" runs once all fields are set, so it can check
     # fields against each other. mode="after" gets the built Settings.
     @model_validator(mode="after")

@@ -5,8 +5,8 @@ Never a real Phoenix in CI. It reproduces what the client relies on:
 * ``GET /v1/projects/{name}`` -> ``{data: {id, name, description}}``, 404 for a name
   the server does not have (what the client asks);
 * ``GET /v1/projects`` -> ``{data: [{id, name}]}``, only the first ``LIST_PAGE`` projects
-  like the real server's first page (the client must never need it: it is in ``requests``
-  for a test to check);
+  like the real server's first page (the client never looks for its project there; it asks
+  the list only to tell Phoenix's 404 from another server's);
 * ``GET /v1/projects/{name}/spans`` -> ``{data, next_cursor}`` with ``limit``,
   an opaque ``cursor`` (here: an offset; ``bad`` is refused with 422 like a
   cursor the server never issued) and ``span_id``; an unknown project is 404;

@@ -32,7 +32,7 @@ the trace in Phoenix.
 | none of the below | No Phoenix traffic at all. `GET /api/llm/status` answers `{"configured": false}`; the list and detail endpoints answer 409. |
 | `BEACON_PHOENIX_URL` | The tab lists the calls Phoenix holds. |
 | `+ BEACON_PHOENIX_API_KEY` | Sent as a bearer token (a Phoenix with login needs one). Use the read-only key from `docker/phoenix-keys.sh`. |
-| `+ BEACON_PHOENIX_PROJECT` | The Phoenix project to read; default `default`. Set it to the project your proxy exports to. Beacon asks for it by name, so a name with a `/`, `?` or `#` in it does not work (Phoenix's REST API cannot reach such a project). |
+| `+ BEACON_PHOENIX_PROJECT` | The Phoenix project to read; default `default`. Set it to the project your proxy exports to. Beacon asks for it by name, so a name with a `/` in it is refused at start (Phoenix's REST API cannot reach such a project). |
 | `+ BEACON_PHOENIX_BROWSE_URL` | Where a human opens Phoenix (it can differ from the address Beacon's containers use). Gives each call an "Open in Phoenix" link. |
 
 Only `http://` and `https://` URLs are accepted. The key is never logged and never part of a
