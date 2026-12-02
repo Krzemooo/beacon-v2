@@ -210,6 +210,18 @@ def test_status_says_when_the_project_is_not_there_yet(open_app: OpenApp) -> Non
     assert "'nothing-yet' does not exist" in body["detail"]
 
 
+def test_a_project_that_does_not_exist_yet_has_no_calls_not_a_failure(open_app: OpenApp) -> None:
+    # Phoenix creates the project with its first span and answers 404 until
+    # then: the panel shows the status hint and an empty list, not an error.
+    with open_app(phoenix_project="nothing-yet") as c:
+        listed = c.get("/api/llm/calls")
+        detail = c.get(f"/api/llm/calls/{span_id(1)}")
+
+    assert listed.status_code == 200
+    assert listed.json() == {"calls": [], "next_cursor": None}
+    assert detail.status_code == 404
+
+
 # --- the list -------------------------------------------------------------------------
 
 
@@ -498,7 +510,8 @@ def test_the_project_name_is_escaped_in_the_upstream_path(
     open_app: OpenApp, fake: FakePhoenix
 ) -> None:
     with open_app(phoenix_project="a/b c") as c:
-        assert c.get("/api/llm/calls").status_code == 502
+        # The fake has no such project: no calls, the same as a real Phoenix.
+        assert c.get("/api/llm/calls").json() == {"calls": [], "next_cursor": None}
 
     (request,) = fake.spans_requests()
     assert request.url.raw_path.startswith(b"/v1/projects/a%2Fb%20c/spans")
@@ -539,7 +552,7 @@ def test_without_a_key_no_authorization_header_is_sent(
     [
         "status:401",
         "status:500",
-        "status:404",
+        "status:403",
         "status:307",
         "timeout",
         "garbage",

@@ -41,6 +41,11 @@ MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 MAX_CURSOR_CHARS = 2048
 # Only the LLM calls (not the proxy's own spans) are listed.
 CALLS_FILTER = "gen_ai.operation.name:chat"
+# Phoenix creates a project with its first span, so until the proxy has
+# exported one the configured project is a 404 on the spans route. That means
+# "no calls yet" (the status says why), not a failure. A server that is not
+# Phoenix at all fails the status check, so the panel never gets this far.
+HTTP_PROJECT_NOT_FOUND = 404
 
 
 class PhoenixError(Exception):
@@ -205,6 +210,8 @@ class PhoenixClient:
         except PhoenixError as exc:
             if cursor is not None and exc.status == 422:
                 raise InvalidCursor("the cursor is not valid", status=422) from None
+            if exc.status == HTTP_PROJECT_NOT_FOUND:
+                return CallPage([], None)
             _log_failure(exc)
             raise
         calls = [call for span in data if (call := spans.parse_call(span)) is not None]
@@ -221,6 +228,8 @@ class PhoenixClient:
         try:
             data, _ = _page(await self._get(self._spans_path(), {"span_id": span_id, "limit": 1}))
         except PhoenixError as exc:
+            if exc.status == HTTP_PROJECT_NOT_FOUND:
+                return None
             _log_failure(exc)
             raise
         for span in data:
