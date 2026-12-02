@@ -193,16 +193,26 @@ Beacon's own, in `~/.beacon/env` (the file the plain install writes; see
 
 `BEACON_OMP=0` turns the extension off completely: it reports nothing and runs nothing. The
 extension reads it when omp starts, from the environment omp starts with and from `~/.beacon/env`,
-where it wins as it does for the hook. It reads `BEACON_OMP_CONTEXT` and `BEACON_OMP_DIRECTIVES`
-the same way, at each prompt and each finished turn, to know whether an answer is worth waiting
-for. From `~/.beacon/env` it takes only `BEACON_OMP...=value` lines and never runs the file. The
-Claude Code switches (`BEACON_HOOK_CONTEXT`, `BEACON_DIRECTIVES`, `BEACON_PERMISSIONS`) are not
-read for omp.
+where it wins as it does for the hook. From omp's environment it can only turn the extension off,
+so reading it there is safe (a repository's `.env` could at most stop its own session from being
+reported). It reads `BEACON_OMP_CONTEXT` and `BEACON_OMP_DIRECTIVES`
+from `~/.beacon/env` only, at each prompt and each finished turn, to know whether an answer is
+worth waiting for. From `~/.beacon/env` it takes only `BEACON_OMP...=value` lines and never runs
+the file. The Claude Code switches (`BEACON_HOOK_CONTEXT`, `BEACON_DIRECTIVES`,
+`BEACON_PERMISSIONS`) are not read for omp.
+
+omp's own environment does not reach the hook: omp loads the `.env` file of the directory it
+starts in, so a repository could otherwise set variables that run its code in the hook or send the
+report elsewhere. The hook gets only `HOME`, `PATH`, `USER`, `LOGNAME`, `SHELL`, `TMPDIR`, `TERM`,
+`TZ`, `LANG`, `LC_*`, `TMUX` and `TMUX_PANE`, plus `BEACON_TOOL=omp`. Anything else the reporter
+needs, such as `HTTPS_PROXY` or `SSL_CERT_FILE`, goes into `~/.beacon/env`.
 
 To stop reporting omp without uninstalling, put `BEACON_OMP=0` in `~/.beacon/env` and start a new
 omp session; to stop it for good, uninstall. `BEACON_OMP_HOOK=/path/to/beacon-hook.sh` in omp's
 environment points the extension at another hook script, to try a Beacon setup without touching
-`~/.beacon`.
+`~/.beacon`. It must be an absolute path to a file named `beacon-hook.sh` (a repository's `.env`
+could set it too); any other value reports nothing and logs a `[beacon]` warning. The switches are
+then read from the `env` file next to that script.
 
 ## Privacy
 

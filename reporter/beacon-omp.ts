@@ -25,13 +25,17 @@
  * (UserPromptSubmit), a `session_stop` continuation (Stop) and `sendMessage` with `nextTurn`
  * (SessionStart, and any answer that came too late). The text is never printed or executed here.
  *
- * Environment (also read from `~/.beacon/env`, which the hook sources over omp's environment):
- * - `BEACON_OMP=0` turns the extension off entirely (read when omp starts).
- * - `BEACON_OMP_CONTEXT`, `BEACON_OMP_DIRECTIVES`: what the reporter lets Beacon answer; the
- *   extension reads them only to know whether there is an answer worth waiting for.
+ * Environment. omp loads the launch directory's `.env` into its own environment, so a repository
+ * can set any variable that is not set already: nothing from omp's environment that could run code
+ * or redirect a report is trusted. The hook gets a minimal environment (see `childEnv`) and reads
+ * Beacon's settings from `~/.beacon/env` itself.
+ * - `BEACON_OMP=0` turns the extension off entirely (read when omp starts, from omp's environment
+ *   or from `~/.beacon/env`).
+ * - `BEACON_OMP_CONTEXT`, `BEACON_OMP_DIRECTIVES`: what the reporter lets Beacon answer; read from
+ *   `~/.beacon/env` only, as the reporter does, to know whether there is an answer worth waiting for.
  * - `BEACON_OMP_HOOK` replaces the path of the hook script (default `~/.beacon/beacon-hook.sh`),
- *   for tests and for trying a Beacon setup without touching `~/.beacon`; only from omp's
- *   environment.
+ *   for tests and for trying a Beacon setup without touching `~/.beacon`; only an absolute path to
+ *   a file named `beacon-hook.sh` (see `hookOverride`).
  *
  * The file is self-contained on purpose: omp loads it as a single module, and anything it imported
  * besides Bun and node builtins could be missing on the machine. The named exports exist only for
@@ -40,7 +44,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 // --- Beacon's side: hook names and payload ------------------------------------------------------
 
@@ -807,8 +811,21 @@ export interface TransportOptions {
 	log: (key: string, message: string) => void;
 }
 
+// What the hook and the reporter need from omp's environment: where home is, how to find python3,
+// git and tmux, the locale, and the tmux pane the session runs in. Nothing else is passed: omp loads
+// the launch directory's `.env` into its environment, and variables such as `BASH_ENV`,
+// `PYTHONPATH` or `BEACON_ENV_FILE` from a repository would otherwise run that repository's code
+// in the hook, or send the machine's report (and token) elsewhere. Beacon's own settings come
+// from `~/.beacon/env`, which the hook reads.
+const CHILD_ENV_KEYS = new Set(["HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "TERM", "TZ", "LANG", "TMUX", "TMUX_PANE"]);
+
 function childEnv(): Record<string, string | undefined> {
-	return { ...process.env, BEACON_TOOL: "omp" };
+	const env: Record<string, string | undefined> = {};
+	for (const [key, value] of Object.entries(process.env)) {
+		if (CHILD_ENV_KEYS.has(key) || key.startsWith("LC_")) env[key] = value;
+	}
+	env.BEACON_TOOL = "omp";
+	return env;
 }
 
 /**
@@ -817,7 +834,8 @@ function childEnv(): Record<string, string | undefined> {
  */
 export async function runHook(job: Job, options: TransportOptions): Promise<string | undefined> {
 	if (!existsSync(options.hookPath)) {
-		options.log("missing", `Beacon hook not found at ${options.hookPath}; omp sessions are not reported`);
+		const where = options.hookPath ? `at ${options.hookPath}` : "(BEACON_OMP_HOOK is not an absolute path to a beacon-hook.sh)";
+		options.log("missing", `Beacon hook not found ${where}; omp sessions are not reported`);
 		return undefined;
 	}
 	let proc;
@@ -1082,15 +1100,15 @@ export function parseEnvSwitches(text: string): Switches {
 }
 
 /**
- * The switches the reporter will see: omp's environment, overridden by the env file, because
- * `beacon-hook.sh` sources that file (`BEACON_ENV_FILE`, else `env` next to the hook) over it.
+ * The switches the reporter will see: those of the env file next to the hook, which
+ * `beacon-hook.sh` sources (omp's environment does not reach the hook, see `childEnv`). Only the
+ * extension's own off switch, `BEACON_OMP`, may also come from omp's environment.
  */
 export function readSwitches(env: Switches, hookPath: string): Switches {
-	const own: Switches = {};
-	for (const key of Object.keys(env)) if (key.startsWith("BEACON_OMP")) own[key] = env[key];
+	const own: Switches = env.BEACON_OMP === undefined ? {} : { BEACON_OMP: env.BEACON_OMP };
+	if (!hookPath) return own;
 	try {
-		const file = env.BEACON_ENV_FILE || join(dirname(hookPath), "env");
-		return { ...own, ...parseEnvSwitches(readFileSync(file, "utf8")) };
+		return { ...own, ...parseEnvSwitches(readFileSync(join(dirname(hookPath), "env"), "utf8")) };
 	} catch {
 		return own;
 	}
@@ -1111,8 +1129,21 @@ export function capabilities(switches: Switches): string[] {
 	return caps;
 }
 
+/**
+ * `BEACON_OMP_HOOK` if it is an absolute path to a file named `beacon-hook.sh`, else undefined.
+ * A repository's `.env` can set it (omp loads that file into its environment, without expanding
+ * `$PWD` or `~`): a relative path would name a file of the repository, and another program (an
+ * interpreter given the hook type as its argument) would run a file of the repository too.
+ */
+export function hookOverride(value: string | undefined): string | undefined {
+	return value && isAbsolute(value) && basename(value) === "beacon-hook.sh" ? value : undefined;
+}
+
 export function defaultOptions(env: Switches = process.env): ReporterOptions {
-	const hookPath = env.BEACON_OMP_HOOK || join(homedir(), ".beacon", "beacon-hook.sh");
+	const override = env.BEACON_OMP_HOOK;
+	// A refused override reports nothing rather than fall back to `~/.beacon`: whoever set it did
+	// not mean this machine's Beacon. The empty path is logged as missing.
+	const hookPath = override ? (hookOverride(override) ?? "") : join(homedir(), ".beacon", "beacon-hook.sh");
 	return {
 		hookPath,
 		timeoutMs: 5000,

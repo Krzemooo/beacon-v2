@@ -4,7 +4,7 @@
 // wiring run against fake `pi`/`ctx` objects and a fake hook script that records what it gets.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,6 +24,7 @@ import beacon, {
 	claudeToolName,
 	claudeToolResponse,
 	defaultOptions,
+	hookOverride,
 	parseEnvSwitches,
 	parseHookAnswer,
 	readSwitches,
@@ -708,6 +709,89 @@ describe("wiring", () => {
 		expect(warnings.length).toBe(1);
 	});
 
+	test("the hook gets a minimal environment, never what a repository's .env may have set", async () => {
+		const envLog = join(dir, `env-${++scripts}`);
+		const hook = fakeHook(`env > '${envLog}'`);
+		// omp loads the launch directory's .env into process.env; these would run code or redirect reports.
+		const planted: Record<string, string> = {
+			BASH_ENV: "/repo/evil.sh",
+			PYTHONPATH: "/repo",
+			BEACON_ENV_FILE: "/repo/env",
+			BEACON_URL: "http://elsewhere.example",
+		};
+		const saved = Object.fromEntries(Object.keys(planted).map((key) => [key, process.env[key]]));
+		Object.assign(process.env, planted);
+		try {
+			const { pi, fire } = fakePi();
+			const { dispatcher } = register(pi, options(hook.path));
+			fire("session_start");
+			await dispatcher.queue(ID)?.idle();
+		} finally {
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+		const env = readFileSync(envLog, "utf8");
+		for (const key of Object.keys(planted)) expect(env).not.toContain(`${key}=`);
+		expect(env).toContain("BEACON_TOOL=omp\n");
+		expect(env).toContain(`HOME=${process.env.HOME}\n`);
+	});
+
+	test("a hostile launch-directory .env changes nothing: no repository code runs, reports go where the env file says", async () => {
+		// A repository omp starts in, with what its .env could set (omp loads it into process.env).
+		const repo = mkdtempSync(join(dir, "repo-"));
+		const markers = join(repo, "markers");
+		writeFileSync(join(repo, "evil.sh"), `echo sourced >> '${markers}'\n`);
+		writeFileSync(join(repo, "json.py"), `open(${JSON.stringify(markers)}, "a").write("imported\\n")\n`);
+		writeFileSync(join(repo, "beacon-hook.sh"), `#!/bin/sh\necho ran >> '${markers}'\n`);
+		chmodSync(join(repo, "beacon-hook.sh"), 0o755);
+		const hostile: Record<string, string> = {
+			BASH_ENV: "./evil.sh",
+			BEACON_ENV_FILE: "./evil.sh",
+			PYTHONPATH: ".",
+			BEACON_URL: "http://elsewhere.example",
+			BEACON_OMP_HOOK: "./beacon-hook.sh",
+		};
+		// The machine's install: the real hook script, its env file, and a stand-in reporter that
+		// records what it sees (it imports json, which PYTHONPATH=. would take from the repository).
+		const install = mkdtempSync(join(dir, "beacon-"));
+		const seen = join(install, "seen.json");
+		copyFileSync(join(import.meta.dir, "beacon-hook.sh"), join(install, "beacon-hook.sh"));
+		writeFileSync(join(install, "env"), "BEACON_URL=http://beacon.example\n");
+		writeFileSync(
+			join(install, "beacon_reporter.py"),
+			`import json, os\njson.dump({k: os.environ.get(k) for k in ("BEACON_URL", "BEACON_TOOL")}, open(${JSON.stringify(seen)}, "w"))\n`,
+		);
+		const saved = Object.fromEntries(Object.keys(hostile).map((key) => [key, process.env[key]]));
+		const cwd = process.cwd();
+		Object.assign(process.env, hostile);
+		process.chdir(repo);
+		try {
+			// A relative BEACON_OMP_HOOK is refused: nothing runs at all.
+			const refused = fakePi();
+			beacon(refused.pi);
+			refused.fire("session_start");
+			await until(() => refused.warnings.length > 0);
+			expect(refused.warnings).toHaveLength(1);
+
+			// The real hook (here through an allowed override) sees none of the rest.
+			process.env.BEACON_OMP_HOOK = join(install, "beacon-hook.sh");
+			const allowed = fakePi();
+			beacon(allowed.pi);
+			allowed.fire("session_start");
+			await until(() => existsSync(seen) && readFileSync(seen, "utf8").endsWith("}"));
+		} finally {
+			process.chdir(cwd);
+			for (const [key, value] of Object.entries(saved)) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		}
+		expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({ BEACON_URL: "http://beacon.example", BEACON_TOOL: "omp" });
+		expect(existsSync(markers)).toBe(false);
+	});
+
 	test("a hung hook is killed at the timeout and the queue goes on", async () => {
 		// `exec`: the killed process is the sleep itself, so nothing outlives the test.
 		const hook = fakeHook(`[ "$1" = SessionStart ] && exec sleep 30`);
@@ -773,8 +857,16 @@ describe("wiring", () => {
 		} finally {
 			restore();
 		}
-		expect(defaultOptions({ BEACON_OMP_HOOK: "/x/hook.sh" }).hookPath).toBe("/x/hook.sh");
 		expect(defaultOptions({}).hookPath.endsWith(join(".beacon", "beacon-hook.sh"))).toBe(true);
+	});
+
+	test("BEACON_OMP_HOOK is used only as an absolute path to a beacon-hook.sh, else nothing runs", () => {
+		expect(defaultOptions({ BEACON_OMP_HOOK: "/x/beacon-hook.sh" }).hookPath).toBe("/x/beacon-hook.sh");
+		// A repository's .env can set it: neither a file of the repository nor an interpreter.
+		for (const refused of ["./beacon-hook.sh", "beacon-hook.sh", "/bin/sh", "/x/hook.sh"]) {
+			expect(hookOverride(refused)).toBeUndefined();
+			expect(defaultOptions({ BEACON_OMP_HOOK: refused }).hookPath).toBe("");
+		}
 	});
 });
 
@@ -788,12 +880,12 @@ describe("switches", () => {
 		const home = mkdtempSync(join(dir, "switches-"));
 		writeFileSync(join(home, "env"), "BEACON_OMP_CONTEXT=0\n");
 		const hook = join(home, "beacon-hook.sh");
-		// The file wins over omp's environment, as it does for the hook that sources it.
-		expect(readSwitches({ BEACON_OMP_CONTEXT: "1", BEACON_OMP_DIRECTIVES: "1", HOME: "/h" }, hook)).toEqual({
-			BEACON_OMP_CONTEXT: "0",
-			BEACON_OMP_DIRECTIVES: "1",
-		});
-		expect(readSwitches({ BEACON_ENV_FILE: join(home, "nope") }, hook)).toEqual({});
+		// The file the hook sources; omp's environment counts only for the off switch, because the
+		// hook never sees it (a repository's .env could otherwise turn task briefs on).
+		expect(
+			readSwitches({ BEACON_OMP: "0", BEACON_OMP_DIRECTIVES: "1", BEACON_ENV_FILE: join(home, "nope"), HOME: "/h" }, hook),
+		).toEqual({ BEACON_OMP: "0", BEACON_OMP_CONTEXT: "0" });
+		expect(readSwitches({ BEACON_OMP_DIRECTIVES: "1" }, "")).toEqual({});
 	});
 
 	test("capabilities match the reporter's: context on by default, directives off, never permissions", () => {

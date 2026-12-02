@@ -115,8 +115,10 @@ assistant prose turns.
 
 The extension itself reads `BEACON_OMP=0`, which turns it off entirely when omp starts, and the two
 switches above, which tell it whether an answer is worth waiting for. It reads them from the
-environment omp starts with and from the `BEACON_OMP...=value` lines of `~/.beacon/env`, which win as
-they do for the hook (it does not run that file). `install --omp` puts the extension in place; see
+`BEACON_OMP...=value` lines of `~/.beacon/env` (it does not run that file), and `BEACON_OMP=0` also
+from the environment omp starts with. omp's environment does not reach the hook: the extension
+passes on only `HOME`, `PATH`, the user, locale and tmux variables. `install --omp` puts the
+extension in place; see
 [`docs/omp.md`](../docs/omp.md) for what omp reports, what it cannot do and how sessions map.
 
 ## What each hook says

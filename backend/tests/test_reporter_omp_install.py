@@ -192,6 +192,36 @@ def test_no_secret_is_recorded_in_omp_s_files_or_the_output(machine: Machine) ->
     assert (machine.beacon / "token").read_text().strip() == TOKEN
 
 
+def test_the_installed_hook_reports_with_only_the_environment_the_omp_extension_passes(
+    machine: Machine,
+) -> None:
+    """The extension hands the hook HOME, PATH (and a few more) plus BEACON_TOOL, never omp's whole
+    environment: everything else the reporter needs must be in the env file next to the hook."""
+    done = machine.install("--omp", BEACON_TLS_ALLOW_LEGACY_CA="1")
+    assert done.returncode == 0, done.stderr
+    written = (machine.beacon / "env").read_text()
+    payload = {"session_id": "omp-session", "cwd": str(machine.home), "hook_event_name": "Stop"}
+
+    report = subprocess.run(
+        [str(machine.beacon / "beacon-hook.sh"), "Stop"],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={"HOME": str(machine.home), "PATH": os.environ.get("PATH", ""), "BEACON_TOOL": "omp"},
+    )
+
+    assert report.returncode == 0, report.stderr
+    for key in ("BEACON_URL", "BEACON_MACHINE", "BEACON_TOKEN_FILE", "BEACON_TLS_ALLOW_LEGACY_CA"):
+        assert f"{key}=" in written
+    event = machine.server.enrollments[-1]  # type: ignore[attr-defined]
+    assert (event["session_id"], event["tool"], event["machine"]) == (
+        "omp-session",
+        "omp",
+        "test-machine",
+    )
+
+
 def test_a_new_mcp_file_is_private(machine: Machine) -> None:
     machine.install("--omp")
 
