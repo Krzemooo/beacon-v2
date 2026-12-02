@@ -386,3 +386,11 @@ test("the same command run twice is two steps, and a Post never reaches over a p
 test("no events, no steps", () => {
   expect(collapseToolPairs([])).toEqual([]);
 });
+
+test("a path that climbs out with .. is never shortened, so the real target stays visible", () => {
+  const climbing = "/home/user/a/b/c/d/../../../../../etc/shadow";
+  expect(cleanCommand(`rm -rf ${climbing}`, CWD).command).toBe(`rm -rf ${climbing}`);
+  expect(shortenPath(climbing, 5)).toBe(climbing);
+  const deepFile = "/home/user/project/../../../srv/a/b/c/d/e/f/g/h/passwd";
+  expect(describe_("PreToolUse", `Read: ${deepFile}`).summary).toContain("../../../srv/a/b/c/d/e/f/g/h/");
+});

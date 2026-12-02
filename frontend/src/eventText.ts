@@ -400,12 +400,14 @@ function shortenPaths(text: string, root: string | null): string {
 
 /**
  * `/a/b/c/d/e/file` -> `/a/b/…/e/file`: keep the first and last segments of
- * a path longer than `max`. A path with too few segments is left whole.
+ * a path longer than `max`. A path with too few segments is left whole, and so
+ * is one with a `..` in it: the hidden middle could be what leaves the
+ * directory (`/home/u/x/y/z/../../../etc/passwd`), so it must stay visible.
  */
 export function shortenPath(path: string, max: number): string {
   if (path.length <= max) return path;
   const segments = path.split("/").filter((s) => s !== "");
-  if (segments.length <= KEEP_HEAD + KEEP_TAIL) return path;
+  if (segments.length <= KEEP_HEAD + KEEP_TAIL || segments.includes("..")) return path;
   const head = segments.slice(0, KEEP_HEAD).join("/");
   const tail = segments.slice(-KEEP_TAIL).join("/");
   const shortened = `${path.startsWith("/") ? "/" : ""}${head}/\u2026/${tail}${path.endsWith("/") ? "/" : ""}`;
