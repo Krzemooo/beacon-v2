@@ -96,9 +96,18 @@ step "enroll a machine with the install command from the panel"
 COMMAND=$(curl -fsS -b "$JAR" -X POST "$URL/api/enrollments" |
   python3 -c "import json,sys; print(json.load(sys.stdin)['command'])")
 echo "$COMMAND"
-HOME="$FAKE_HOME" sh -c "$COMMAND --machine smoke-machine"
+# With --omp too, so the image is shown to serve the omp extension; --omp-dir keeps it in the fake
+# home whatever OMP_PROFILE or PI_CODING_AGENT_DIR this shell has.
+HOME="$FAKE_HOME" sh -c "$COMMAND --machine smoke-machine --omp --omp-dir '$FAKE_HOME/.omp/agent'"
 grep -q "beacon-hook.sh Notification" "$FAKE_HOME/.claude/settings.json"
 test "$(stat -c %a "$FAKE_HOME/.beacon/token" 2>/dev/null || stat -f %Lp "$FAKE_HOME/.beacon/token")" = 600
+cmp -s reporter/beacon-omp.ts "$FAKE_HOME/.omp/agent/extensions/beacon.ts"
+grep -q '"Authorization": "!' "$FAKE_HOME/.omp/agent/mcp.json"
+# `if`, not `! grep`: set -e ignores a negated command.
+if grep -qF "$(cat "$FAKE_HOME/.beacon/token")" "$FAKE_HOME/.omp/agent/mcp.json"; then
+  echo "the machine token is in omp's mcp.json" >&2
+  exit 1
+fi
 
 step "a hook on the enrolled machine shows up on the board"
 echo '{"session_id":"enrolled-session","cwd":"/work/enrolled","tool_name":"Bash","tool_input":{"command":"make"}}' |
