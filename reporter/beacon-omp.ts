@@ -1,0 +1,1118 @@
+/**
+ * Beacon reporter for omp (oh-my-pi): turns omp's extension events into Beacon's hook events.
+ *
+ * omp has no shell hooks, so this extension does what Claude Code's settings.json does: it runs
+ * `~/.beacon/beacon-hook.sh <HookType>` with a Claude-Code-shaped JSON payload on stdin and
+ * `BEACON_TOOL=omp` in the child's environment. The reporter behind that script sends the event
+ * to Beacon. Install it as `~/.omp/agent/extensions/beacon.ts`.
+ *
+ * Rules this file keeps, all learned from omp's real behaviour:
+ * - Nothing may throw out of a handler: a throw in `tool_call` blocks the tool, and a late throw
+ *   outside a handler kills the whole omp session. Every handler is wrapped (`guard`), and the
+ *   only deferred work is the serial hook queue, which catches everything itself.
+ * - Handlers never wait for Beacon. Each event is queued per session and the hook runs in the
+ *   background, one at a time per session so that PreToolUse is reported before its PostToolUse.
+ *   Only `session_shutdown` waits (briefly) so that SessionEnd leaves before omp exits.
+ * - Only omp's main session reports. Subagents run in the same process, with their own session
+ *   ids, and would otherwise appear in Beacon as sessions of their own.
+ * - All state is keyed by omp's session id: one process can hold several sessions over time
+ *   (`/new`, fork, branch, resume) and module scope is shared by all of them and by subagents.
+ *
+ * Environment:
+ * - `BEACON_OMP=0` turns the extension off entirely.
+ * - `BEACON_OMP_HOOK` replaces the path of the hook script (default `~/.beacon/beacon-hook.sh`),
+ *   for tests and for trying a Beacon setup without touching `~/.beacon`.
+ *
+ * The file is self-contained on purpose: omp loads it as a single module, and anything it imported
+ * besides Bun and node builtins could be missing on the machine. The named exports exist only for
+ * the tests; omp calls the default export.
+ */
+
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+// --- Beacon's side: hook names and payload ------------------------------------------------------
+
+export type HookType =
+	| "SessionStart"
+	| "UserPromptSubmit"
+	| "PreToolUse"
+	| "PostToolUse"
+	| "PostToolUseFailure"
+	| "Notification"
+	| "PermissionRequest"
+	| "Stop"
+	| "StopFailure"
+	| "SessionEnd";
+
+/** A Claude-Code-shaped hook payload: the fields `beacon_reporter.py` reads, plus a few more. */
+export type Payload = Record<string, unknown> & {
+	session_id: string;
+	cwd: string;
+	hook_event_name: HookType;
+	beacon_timestamp: string;
+	transcript_path?: string;
+};
+
+export interface Emission {
+	hook: HookType;
+	payload: Payload;
+}
+
+/** What every handler reads from omp's `ctx` at the moment of the event. */
+export interface EventInfo {
+	sessionId: string;
+	cwd: string;
+	transcriptPath?: string;
+	timestamp: string;
+}
+
+// Size bounds. The reporter clips each message again (2000 to 8000 characters); these only keep a
+// pathological tool input or output from shipping megabytes through a pipe on every event.
+const TEXT_LIMIT = 4000;
+const PROMPT_LIMIT = 8000;
+const STOP_LIMIT = 8000;
+const MAX_ITEMS = 50;
+const MAX_DEPTH = 4;
+const CUT_MARKER = "…";
+
+// --- Small helpers for the untyped event objects ---------------------------------------------
+
+type Json = Record<string, unknown>;
+
+function isObject(value: unknown): value is Json {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function str(value: unknown): string | undefined {
+	return typeof value === "string" ? value : undefined;
+}
+
+export function clip(text: string, limit: number): string {
+	return text.length <= limit ? text : text.slice(0, limit - 1) + CUT_MARKER;
+}
+
+/** A copy of `value` small enough to send: long strings cut, long lists and deep nesting dropped. */
+export function bounded(value: unknown, depth = 0): unknown {
+	if (typeof value === "string") return clip(value, TEXT_LIMIT);
+	if (value === null || typeof value !== "object") {
+		return typeof value === "function" || typeof value === "symbol" || typeof value === "bigint"
+			? undefined
+			: value;
+	}
+	if (depth >= MAX_DEPTH) return undefined;
+	if (Array.isArray(value)) return value.slice(0, MAX_ITEMS).map((item) => bounded(item, depth + 1));
+	const out: Json = {};
+	for (const key of Object.keys(value).slice(0, MAX_ITEMS)) {
+		const item = bounded((value as Json)[key], depth + 1);
+		if (item !== undefined) out[key] = item;
+	}
+	return out;
+}
+
+/** The text blocks of an omp message `content` (a string or a list of blocks), joined. */
+export function contentText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content
+		.flatMap((block) => (isObject(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : []))
+		.join("");
+}
+
+/** omp session files end in `_<session uuid>.jsonl`; the id of a session we no longer hold. */
+export function sessionIdFromFile(file: unknown): string | undefined {
+	const match = str(file)?.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i);
+	return match?.[1];
+}
+
+// --- Translation: omp tools to Claude Code's names and input keys ----------------------------
+
+/** omp write/edit targets may be hashline headers (`[src/a.ts#1A2B]`); Beacon wants the path. */
+function plainPath(path: unknown): string | undefined {
+	const text = str(path);
+	if (text === undefined) return undefined;
+	const header = text.match(/^\[(.+)#[0-9A-Fa-f]{4}\]$/);
+	return header ? header[1] : text;
+}
+
+/** The edit target: omp derives `path`/`paths`; the hashline script's first header is a fallback. */
+function editPath(input: Json): string | undefined {
+	const paths = Array.isArray(input.paths) ? input.paths : [];
+	const fromScript = str(input.input)?.match(/^\[(.+)#[0-9A-Fa-f]{4}\]/)?.[1];
+	return plainPath(input.path) ?? plainPath(paths[0]) ?? fromScript;
+}
+
+function taskInput(input: Json): Json {
+	const tasks = (Array.isArray(input.tasks) ? input.tasks : []).filter(isObject);
+	const first = tasks[0] ?? {};
+	const name = str(first.name) ?? clip(str(first.task) ?? "", 60);
+	const more = tasks.length > 1 ? ` (+${tasks.length - 1} more)` : "";
+	const prompt = [str(input.context), ...tasks.map((task) => str(task.task))].filter(Boolean).join("\n\n");
+	return { description: name + more, prompt, subagent_type: str(first.agent) ?? "task" };
+}
+
+/** Claude's tool name for an omp tool; `mcpName` resolves omp's `mcp__<server>_<tool>` form. */
+export function claudeToolName(ompName: string, mcpName?: string): string {
+	switch (ompName) {
+		case "bash":
+			return "Bash";
+		case "read":
+			return "Read";
+		case "edit":
+		case "ast_edit":
+			return "Edit";
+		case "write":
+			return "Write";
+		case "grep":
+		case "ast_grep":
+			return "Grep";
+		case "glob":
+		case "find":
+			return "Glob";
+		case "web_search":
+			return "WebSearch";
+		case "task":
+			return "Task";
+		case "todo":
+			return "TodoWrite";
+		case "ask":
+			return "AskUserQuestion";
+		case "eval":
+			return "Eval";
+		case "wait":
+			return "Wait";
+		default:
+			return mcpName ?? ompName;
+	}
+}
+
+/** Claude's input keys for an omp tool's input (`read.path` -> `file_path`, ...), bounded. */
+export function claudeToolInput(ompName: string, rawInput: unknown): Json {
+	const input = isObject(rawInput) ? rawInput : {};
+	switch (ompName) {
+		case "bash": {
+			const out: Json = { command: str(input.command) ?? "" };
+			// omp's timeout is in seconds, Claude's in milliseconds.
+			if (typeof input.timeout === "number") out.timeout = input.timeout * 1000;
+			if (input.async === true) out.run_in_background = true;
+			return bounded(out) as Json;
+		}
+		case "read":
+			return bounded({ file_path: str(input.path) ?? "" }) as Json;
+		case "edit":
+		case "ast_edit":
+			return bounded({ file_path: editPath(input) ?? "" }) as Json;
+		case "write":
+			return bounded({ file_path: plainPath(input.path) ?? "", content: str(input.content) ?? "" }) as Json;
+		case "grep": {
+			const out: Json = { pattern: str(input.pattern) ?? "" };
+			if (str(input.path)) out.path = input.path;
+			return bounded(out) as Json;
+		}
+		case "ast_grep":
+			return bounded({ pattern: str(input.pattern) ?? JSON.stringify(bounded(input)) }) as Json;
+		case "glob":
+			// omp keeps the glob pattern in `path`.
+			return bounded({ pattern: str(input.path) ?? "" }) as Json;
+		case "find":
+			return bounded({ pattern: str(input.query) ?? str(input.pattern) ?? str(input.path) ?? "" }) as Json;
+		case "web_search":
+			return bounded({ query: str(input.query) ?? "" }) as Json;
+		case "task":
+			return bounded(taskInput(input)) as Json;
+		case "todo":
+			return bounded({ op: input.op, items: input.items }) as Json;
+		case "ask":
+			return bounded({ html: str(input.html) ?? "" }) as Json;
+		case "eval": {
+			const code = str(input.code) ?? "";
+			// `description` is the key Beacon's board shows for a tool without a command or path.
+			const description = str(input.title) ?? code.split("\n", 1)[0];
+			return bounded({ language: input.language, code, description }) as Json;
+		}
+		default:
+			return bounded(input) as Json;
+	}
+}
+
+/** What a successful tool returned, in Claude's shape where one exists. Bounded. */
+export function claudeToolResponse(ompName: string, content: unknown, details: unknown): unknown {
+	const text = clip(contentText(content), TEXT_LIMIT);
+	const info = isObject(details) ? details : {};
+	switch (ompName) {
+		case "bash":
+			return { stdout: text, stderr: "", interrupted: false };
+		case "edit":
+			// omp's edit input is a hashline script; the replaced text only exists in the result.
+			if (str(info.oldText) !== undefined || str(info.newText) !== undefined) {
+				return bounded({ filePath: info.path, oldString: info.oldText ?? "", newString: info.newText ?? "" });
+			}
+			return text;
+		case "todo": {
+			const phases = (Array.isArray(info.phases) ? info.phases : []).filter(isObject);
+			const todos = phases.flatMap((phase) => (Array.isArray(phase.tasks) ? phase.tasks : []).filter(isObject));
+			return bounded({ todos: todos.map((task) => ({ content: task.content, status: task.status })) });
+		}
+		default:
+			return text;
+	}
+}
+
+/** Claude's `error_type` for a provider error, from the HTTP status omp records. */
+export function stopErrorType(message: Json): string {
+	const status = typeof message.errorStatus === "number" ? message.errorStatus : 0;
+	if (status === 401 || status === 403) return "authentication_failed";
+	if (status === 402) return "billing_error";
+	if (status === 429) return "rate_limit";
+	if (status === 400 || status === 413) return "invalid_request";
+	if (status >= 500) return "server_error";
+	return "unknown";
+}
+
+// --- The state machine: omp events in, Beacon hook events out ---------------------------------
+
+/** What the tracker needs from omp beyond the event: resolving names that depend on the host. */
+export interface ToolHelpers {
+	/** `mcp__<server>__<tool>` for omp's `mcp__<server>_<tool>`, when omp knows the tool. */
+	mcpName(ompName: string): string | undefined;
+	/** The mounted tool a `bash` command merely invokes (`mcp__srv_tool "x"`), if any. */
+	wrappedTool(command: string): string | undefined;
+}
+
+interface ToolCall {
+	ompName: string;
+	name: string;
+	input: Json;
+	/** A call made from inside another call (an MCP tool run as a bash command, an eval cell). */
+	nested: boolean;
+	/** An outer `bash` call that only runs a mounted tool: its nested call is reported instead. */
+	wrapper: boolean;
+	nestedSeen: boolean;
+	resultSeen: boolean;
+}
+
+interface SessionState {
+	lastCwd: string;
+	startSent: boolean;
+	/** Raw prompt texts from `input` (rpc/TUI only), waiting for their `before_agent_start`. */
+	pendingInputs: string[];
+	calls: Map<string, ToolCall>;
+	/** Between `agent_start` and the run's final `agent_end`. */
+	runActive: boolean;
+	/** A `session_stop` fired during the current run. */
+	stoppedThisRun: boolean;
+	/** A Stop went out and no new run or prompt began since: late tool events are stale. */
+	stopSent: boolean;
+	/** The next `before_agent_start` is a stop-hook continuation, not a person's prompt. */
+	continuationPending: boolean;
+}
+
+// Bounds on what a long session accumulates.
+const MAX_CALLS = 256;
+const MAX_PENDING_INPUTS = 8;
+const MAX_ENDED = 64;
+
+const ABORT_TEXT = "[aborted]";
+
+function lastAssistant(messages: unknown): Json | undefined {
+	if (!Array.isArray(messages)) return undefined;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i];
+		if (isObject(message) && message.role === "assistant") return message;
+	}
+	return undefined;
+}
+
+/**
+ * Maps omp's extension events to Beacon hook events. Every method takes the event as omp sent it
+ * plus the session facts read from `ctx`, updates per-session state and returns what to report
+ * (possibly nothing). Pure apart from that state: no I/O, so each rule is testable on its own.
+ */
+export class Tracker {
+	private readonly sessions = new Map<string, SessionState>();
+	/** Sessions that sent SessionEnd; later events for them (a tool unwinding after SIGTERM) are dropped. */
+	private readonly ended = new Set<string>();
+	/** The main session's current id, for the SessionEnd of a session omp switches away from. */
+	private currentId: string | undefined;
+
+	constructor(private readonly tools: ToolHelpers) {}
+
+	private state(info: EventInfo): SessionState {
+		let state = this.sessions.get(info.sessionId);
+		if (!state) {
+			state = {
+				lastCwd: info.cwd,
+				startSent: false,
+				pendingInputs: [],
+				calls: new Map(),
+				runActive: false,
+				stoppedThisRun: false,
+				stopSent: false,
+				continuationPending: false,
+			};
+			this.sessions.set(info.sessionId, state);
+		}
+		// `/move` changes the directory without an event; every event reports the current one.
+		state.lastCwd = info.cwd;
+		return state;
+	}
+
+	private live(info: EventInfo): SessionState | undefined {
+		return this.ended.has(info.sessionId) ? undefined : this.state(info);
+	}
+
+	private emit(hook: HookType, info: EventInfo, fields: Json = {}): Emission {
+		const payload: Payload = {
+			session_id: info.sessionId,
+			cwd: info.cwd,
+			hook_event_name: hook,
+			beacon_timestamp: info.timestamp,
+			...fields,
+		};
+		if (info.transcriptPath && payload.transcript_path === undefined) payload.transcript_path = info.transcriptPath;
+		return { hook, payload };
+	}
+
+	private start(info: EventInfo, source: string): Emission[] {
+		this.ended.delete(info.sessionId);
+		const state = this.state(info);
+		this.currentId = info.sessionId;
+		if (state.startSent) return [];
+		state.startSent = true;
+		return [this.emit("SessionStart", info, { source })];
+	}
+
+	private end(sessionId: string, info: EventInfo, reason: string, transcriptPath?: string): Emission[] {
+		if (this.ended.has(sessionId)) return [];
+		const state = this.sessions.get(sessionId);
+		this.sessions.delete(sessionId);
+		this.ended.add(sessionId);
+		if (this.ended.size > MAX_ENDED) this.ended.delete(this.ended.values().next().value as string);
+		if (this.currentId === sessionId) this.currentId = undefined;
+		const endInfo: EventInfo = {
+			sessionId,
+			cwd: state?.lastCwd ?? info.cwd,
+			timestamp: info.timestamp,
+			transcriptPath: sessionId === info.sessionId ? info.transcriptPath : transcriptPath,
+		};
+		return [this.emit("SessionEnd", endInfo, { reason })];
+	}
+
+	/** `session_start`: once per omp process; a resumed session (`-c`, `-r`) already has history. */
+	sessionStart(info: EventInfo, hasHistory: boolean): Emission[] {
+		return this.start(info, hasHistory ? "resume" : "startup");
+	}
+
+	/**
+	 * `session_switch` (`/new`, resume, fork without an entry) and `session_branch`: omp does not
+	 * fire `session_start` again, and the session it left gets no event of its own. `ctx` already
+	 * holds the new id; the old one is in `previousSessionFile`'s name, or in our own state.
+	 */
+	sessionSwitch(info: EventInfo, event: Json): Emission[] {
+		const previousFile = str(event.previousSessionFile);
+		const previous = sessionIdFromFile(previousFile) ?? this.currentId;
+		const reason = str(event.reason);
+		const out: Emission[] = [];
+		if (previous && previous !== info.sessionId) {
+			out.push(...this.end(previous, info, reason === "new" ? "clear" : "other", previousFile));
+		}
+		out.push(...this.start(info, reason === "new" ? "startup" : "resume"));
+		return out;
+	}
+
+	/** `session_clear`: same session id and file, so nothing to report; stale raw prompts go. */
+	sessionClear(info: EventInfo): Emission[] {
+		const state = this.live(info);
+		if (state) state.pendingInputs = [];
+		return [];
+	}
+
+	/**
+	 * `input` (rpc and TUI only): the raw text before omp expands `@file` mentions. It also fires
+	 * for local slash commands that start no prompt (`/model`, `/move`), so a slash command still
+	 * waiting when the next input arrives was one of those and is dropped.
+	 */
+	input(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		const text = str(event.text)?.trim();
+		if (!state || !text) return [];
+		state.pendingInputs = state.pendingInputs.filter((pending) => !pending.startsWith("/"));
+		state.pendingInputs.push(text);
+		if (state.pendingInputs.length > MAX_PENDING_INPUTS) state.pendingInputs.shift();
+		return [];
+	}
+
+	/** `before_agent_start`: a prompt, or a steer/follow-up batch dequeued inside a live run. */
+	beforeAgentStart(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		if (!state || event.reason === "revive") return [];
+		const raw = state.pendingInputs.join("\n\n");
+		state.pendingInputs = [];
+		if (state.continuationPending) {
+			// The prompt is text a stop hook injected, not something a person asked.
+			state.continuationPending = false;
+			return [];
+		}
+		state.stopSent = false;
+		const prompt = raw || str(event.prompt) || "";
+		return [this.emit("UserPromptSubmit", info, { prompt: clip(prompt, PROMPT_LIMIT) })];
+	}
+
+	/** `agent_start`: a run begins (also for retries, continuations and async-job wake turns). */
+	agentStart(info: EventInfo): Emission[] {
+		const state = this.live(info);
+		if (!state) return [];
+		state.runActive = true;
+		state.stoppedThisRun = false;
+		state.stopSent = false;
+		state.continuationPending = false;
+		return [];
+	}
+
+	/** `session_stop`: the session settled. A provider error is a StopFailure. */
+	sessionStop(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		if (!state) return [];
+		state.stoppedThisRun = true;
+		state.stopSent = true;
+		const message = isObject(event.last_assistant_message) ? event.last_assistant_message : {};
+		const fields: Json = {};
+		const file = str(event.session_file);
+		if (file) fields.transcript_path = file;
+		if (message.stopReason === "error") {
+			fields.error_type = stopErrorType(message);
+			fields.error_details = clip(str(message.errorMessage) ?? "", TEXT_LIMIT);
+			return [this.emit("StopFailure", info, fields)];
+		}
+		fields.last_assistant_message = clip(contentText(message.content), STOP_LIMIT);
+		fields.stop_hook_active = event.stop_hook_active === true;
+		return [this.emit("Stop", info, fields)];
+	}
+
+	/**
+	 * `agent_end`: a run ended. With `willContinue` another run follows (a retry, a stop-hook
+	 * continuation, or a wake once a background job ends): nothing to report. A final `agent_end`
+	 * without a `session_stop` in its run is a run omp ended without settling (user abort): Beacon
+	 * would otherwise show it working forever, so it gets the Stop that omp never sent.
+	 */
+	agentEnd(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		if (!state || !state.runActive) return [];
+		state.runActive = false;
+		if (event.willContinue === true) {
+			if (state.stoppedThisRun) state.continuationPending = true;
+			return [];
+		}
+		if (state.stoppedThisRun) return [];
+		state.stopSent = true;
+		const message = lastAssistant(event.messages) ?? {};
+		if (message.stopReason === "error") {
+			return [
+				this.emit("StopFailure", info, {
+					error_type: stopErrorType(message),
+					error_details: clip(str(message.errorMessage) ?? "", TEXT_LIMIT),
+				}),
+			];
+		}
+		// An aborted message often has no text yet; omp's reason ("Interrupted by user") says more.
+		const text = contentText(message.content) || str(message.errorMessage) || "";
+		return [this.emit("Stop", info, { last_assistant_message: clip(text, STOP_LIMIT), stop_hook_active: false })];
+	}
+
+	private remember(state: SessionState, id: string, call: ToolCall): void {
+		state.calls.set(id, call);
+		if (state.calls.size > MAX_CALLS) state.calls.delete(state.calls.keys().next().value as string);
+	}
+
+	private toolFields(call: ToolCall, id: string): Json {
+		return { tool_name: call.name, tool_input: call.input, tool_use_id: id };
+	}
+
+	/**
+	 * `tool_call`: fires at argument preparation, before approval and execution. A `bash` call that
+	 * only runs a mounted tool (an MCP tool is called as `mcp__srv_tool "x"`) is not reported:
+	 * omp fires a nested `tool_call` for the tool itself, which is.
+	 */
+	toolCall(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		const id = str(event.toolCallId);
+		const ompName = str(event.toolName);
+		if (!state || !id || !ompName) return [];
+		const parent = str(event.parentToolCallId);
+		const command = isObject(event.input) ? str(event.input.command) : undefined;
+		const call: ToolCall = {
+			ompName,
+			name: claudeToolName(ompName, this.tools.mcpName(ompName)),
+			input: claudeToolInput(ompName, event.input),
+			nested: parent !== undefined,
+			wrapper: ompName === "bash" && command !== undefined && this.tools.wrappedTool(command) !== undefined,
+			nestedSeen: false,
+			resultSeen: false,
+		};
+		this.remember(state, id, call);
+		if (parent) {
+			const outer = state.calls.get(parent);
+			if (outer) outer.nestedSeen = true;
+		}
+		if (call.wrapper || state.stopSent) return [];
+		return [this.emit("PreToolUse", info, this.toolFields(call, id))];
+	}
+
+	/** `tool_execution_start` of `ask`: the agent waits for the user, and no other event says so. */
+	toolExecutionStart(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		if (!state || event.toolName !== "ask" || state.stopSent) return [];
+		return [
+			this.emit("Notification", info, {
+				message: "omp is waiting for your answer",
+				notification_type: "elicitation_dialog",
+			}),
+		];
+	}
+
+	/** `tool_approval_requested`: carries no input, so it comes from the call's `tool_call`. */
+	toolApprovalRequested(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		const id = str(event.toolCallId);
+		if (!state || !id) return [];
+		const ompName = str(event.toolName) ?? "";
+		const call = state.calls.get(id);
+		const fields: Json = {
+			tool_name: call?.name ?? claudeToolName(ompName, this.tools.mcpName(ompName)),
+			tool_input: call?.input ?? {},
+			tool_use_id: id,
+		};
+		const mode = str(event.approvalMode);
+		if (mode) fields.permission_mode = mode;
+		return [this.emit("PermissionRequest", info, fields)];
+	}
+
+	private failure(info: EventInfo, call: ToolCall, id: string, content: unknown): Emission {
+		const text = clip(contentText(content), TEXT_LIMIT);
+		return this.emit("PostToolUseFailure", info, {
+			...this.toolFields(call, id),
+			tool_response: text,
+			error: text,
+			is_interrupt: text.trim() === ABORT_TEXT,
+		});
+	}
+
+	/** `tool_result`: the tool ran (successfully or not). */
+	toolResult(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		const id = str(event.toolCallId);
+		const call = id ? state?.calls.get(id) : undefined;
+		// No `tool_call` in this session: a result unwinding after `/new` moved the session on.
+		if (!state || !id || !call) return [];
+		call.resultSeen = true;
+		if (call.nested) state.calls.delete(id);
+		if (state.stopSent) return [];
+		const details = isObject(event.details) ? event.details : {};
+		const server = str(details.serverName);
+		const tool = str(details.mcpToolName);
+		if (server && tool) call.name = `mcp__${server}__${tool}`;
+		const out: Emission[] = [];
+		if (call.wrapper) {
+			// The nested call was reported in its place; if there was none after all, report the bash.
+			if (call.nestedSeen) return [];
+			out.push(this.emit("PreToolUse", info, this.toolFields(call, id)));
+		}
+		if (event.isError === true) {
+			out.push(this.failure(info, call, id, event.content));
+		} else {
+			out.push(
+				this.emit("PostToolUse", info, {
+					...this.toolFields(call, id),
+					tool_response: claudeToolResponse(call.ompName, event.content, event.details),
+				}),
+			);
+		}
+		return out;
+	}
+
+	/**
+	 * `tool_execution_end`: a call that was denied at approval or blocked by an extension ends here
+	 * with `isError` and never produces a `tool_result`; without this Beacon would show it running.
+	 */
+	toolExecutionEnd(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		const id = str(event.toolCallId);
+		const call = id ? state?.calls.get(id) : undefined;
+		if (!state || !id || !call) return [];
+		state.calls.delete(id);
+		if (call.resultSeen || event.isError !== true || state.stopSent) return [];
+		const result = isObject(event.result) ? event.result : {};
+		return [this.failure(info, call, id, result.content)];
+	}
+
+	/** `auto_retry_start`: a provider error; omp retries on its own. */
+	autoRetryStart(info: EventInfo, event: Json): Emission[] {
+		const state = this.live(info);
+		if (!state) return [];
+		const attempt = typeof event.attempt === "number" ? event.attempt : "?";
+		const max = typeof event.maxAttempts === "number" ? event.maxAttempts : "?";
+		const error = str(event.errorMessage) ?? "";
+		return [
+			this.emit("Notification", info, {
+				message: clip(`omp is retrying after a provider error (attempt ${attempt} of ${max}): ${error}`, TEXT_LIMIT),
+				notification_type: "auto_retry",
+			}),
+		];
+	}
+
+	/** `session_shutdown`: the process is closing (exit, rpc stdin closed, SIGINT, SIGTERM). */
+	sessionShutdown(info: EventInfo): Emission[] {
+		return this.end(info.sessionId, info, "other");
+	}
+}
+
+// --- Transport: a serial queue per session that runs the hook script --------------------------
+
+/** Timers from omp's `ctx` (a throw in them is contained by omp), or a test's fake. */
+export interface Timers {
+	set(callback: () => void, ms: number): unknown;
+	clear(handle: unknown): void;
+}
+
+export interface Job {
+	sessionId: string;
+	hook: HookType;
+	payload: Payload;
+	timers: Timers;
+}
+
+// Under backlog these go first: the next tool event says the same thing ("working"), while a lost
+// SessionStart, prompt, Stop or SessionEnd would leave the board wrong.
+const DROPPABLE: Partial<Record<HookType, true>> = { PreToolUse: true, PostToolUse: true, PostToolUseFailure: true };
+
+/**
+ * Runs jobs one at a time, in order. Never rejects: `run` failures are swallowed so that nothing
+ * ever surfaces as an unhandled rejection, which would kill omp.
+ */
+export class HookQueue {
+	private readonly items: Job[] = [];
+	private running = false;
+	private waiters: Array<() => void> = [];
+	dropped = 0;
+
+	constructor(
+		private readonly run: (job: Job) => Promise<void>,
+		private readonly limit: number,
+	) {}
+
+	get pending(): number {
+		return this.items.length;
+	}
+
+	push(job: Job): void {
+		this.items.push(job);
+		if (this.items.length > this.limit) {
+			const oldest = this.items.findIndex((item) => DROPPABLE[item.hook]);
+			if (oldest >= 0) {
+				this.items.splice(oldest, 1);
+				this.dropped++;
+			}
+		}
+		if (!this.running) {
+			this.running = true;
+			this.drain().catch(() => undefined);
+		}
+	}
+
+	/** Drops every waiting tool event (at shutdown they are stale, and time is short). */
+	dropDroppable(): void {
+		for (let i = this.items.length - 1; i >= 0; i--) {
+			if (DROPPABLE[this.items[i].hook]) {
+				this.items.splice(i, 1);
+				this.dropped++;
+			}
+		}
+	}
+
+	/** Removes and returns the jobs that have not started. */
+	takePending(): Job[] {
+		return this.items.splice(0, this.items.length);
+	}
+
+	/** Resolves once the queue is empty and nothing runs. */
+	idle(): Promise<void> {
+		if (!this.running) return Promise.resolve();
+		const { promise, resolve } = Promise.withResolvers<void>();
+		this.waiters.push(resolve);
+		return promise;
+	}
+
+	private async drain(): Promise<void> {
+		while (this.items.length > 0) {
+			const job = this.items.shift() as Job;
+			try {
+				await this.run(job);
+			} catch {
+				// The runner already reports its own failures; the queue must keep going.
+			}
+		}
+		this.running = false;
+		const waiters = this.waiters;
+		this.waiters = [];
+		for (const resolve of waiters) resolve();
+	}
+}
+
+/** Beacon's answer, as `beacon_reporter.py` prints it after checking its shape. */
+export interface HookAnswer {
+	hookEventName: string;
+	additionalContext: string;
+}
+
+/** Beacon's answer from the hook's stdout, or undefined for no answer / anything else. */
+export function parseHookAnswer(stdout: string | undefined): HookAnswer | undefined {
+	const text = stdout?.trim();
+	if (!text) return undefined;
+	try {
+		const answer = JSON.parse(text);
+		const specific = isObject(answer) ? answer.hookSpecificOutput : undefined;
+		if (!isObject(specific)) return undefined;
+		const hookEventName = str(specific.hookEventName);
+		const additionalContext = str(specific.additionalContext);
+		return hookEventName && additionalContext ? { hookEventName, additionalContext } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+export interface TransportOptions {
+	hookPath: string;
+	/** A hook that runs longer is killed: Beacon must never pile up processes. */
+	timeoutMs: number;
+	log: (key: string, message: string) => void;
+}
+
+function childEnv(): Record<string, string | undefined> {
+	return { ...process.env, BEACON_TOOL: "omp" };
+}
+
+/**
+ * Runs the hook script once and returns what it printed. `Bun.spawn` and not `pi.exec`: the
+ * latter ignores `env`, and the reporter needs `BEACON_TOOL=omp`. Never throws.
+ */
+export async function runHook(job: Job, options: TransportOptions): Promise<string | undefined> {
+	if (!existsSync(options.hookPath)) {
+		options.log("missing", `Beacon hook not found at ${options.hookPath}; omp sessions are not reported`);
+		return undefined;
+	}
+	let proc;
+	try {
+		proc = Bun.spawn([options.hookPath, job.hook], {
+			stdin: new Blob([JSON.stringify(job.payload)]),
+			stdout: "pipe",
+			stderr: "ignore",
+			env: childEnv(),
+		});
+	} catch (error) {
+		options.log("spawn", `Beacon hook could not start: ${String(error)}`);
+		return undefined;
+	}
+	const child = proc;
+	const output = new Response(child.stdout).text().catch(() => "");
+	const timeout = Promise.withResolvers<undefined>();
+	const timer = job.timers.set(() => {
+		try {
+			child.kill("SIGKILL");
+		} catch {
+			// Already gone.
+		}
+		timeout.resolve(undefined);
+	}, options.timeoutMs);
+	try {
+		// A killed hook may leave its python child holding stdout open: stop waiting at the timeout.
+		return await Promise.race([child.exited.then(() => output), timeout.promise]);
+	} catch {
+		return undefined;
+	} finally {
+		job.timers.clear(timer);
+	}
+}
+
+/** Starts the hook and does not wait for it: the child outlives omp if omp exits first. */
+function spawnDetached(job: Job, options: TransportOptions): void {
+	if (!existsSync(options.hookPath)) return;
+	try {
+		const child = Bun.spawn([options.hookPath, job.hook], {
+			stdin: new Blob([JSON.stringify(job.payload)]),
+			stdout: "ignore",
+			stderr: "ignore",
+			env: childEnv(),
+		});
+		child.exited.catch(() => undefined);
+		child.unref();
+	} catch (error) {
+		options.log("spawn", `Beacon hook could not start: ${String(error)}`);
+	}
+}
+
+export interface DispatcherOptions extends TransportOptions {
+	queueLimit: number;
+	/** The longest `session_shutdown` waits for the queue; omp gives all shutdown handlers 2 s. */
+	shutdownMs: number;
+	/** What to do with Beacon's answer. Not acted on yet: a later change injects context into omp. */
+	onAnswer: (job: Job, answer: HookAnswer) => void;
+}
+
+/** One `HookQueue` per session id, so a slow hook in one session never holds up another. */
+export class Dispatcher {
+	private readonly queues = new Map<string, HookQueue>();
+
+	constructor(private readonly options: DispatcherOptions) {}
+
+	private async run(job: Job): Promise<void> {
+		const stdout = await runHook(job, this.options);
+		const answer = parseHookAnswer(stdout);
+		if (answer) this.options.onAnswer(job, answer);
+	}
+
+	send(job: Job): void {
+		let queue = this.queues.get(job.sessionId);
+		if (!queue) {
+			queue = new HookQueue((item) => this.run(item), this.options.queueLimit);
+			this.queues.set(job.sessionId, queue);
+		}
+		queue.push(job);
+		if (job.hook === "SessionEnd") {
+			// Nothing follows a SessionEnd; forget the queue once it is done.
+			const done = queue;
+			done.idle().then(() => {
+				if (this.queues.get(job.sessionId) === done && done.pending === 0) this.queues.delete(job.sessionId);
+			});
+		}
+	}
+
+	queue(sessionId: string): HookQueue | undefined {
+		return this.queues.get(sessionId);
+	}
+
+	/**
+	 * At shutdown: drop waiting tool events, wait for the rest up to `shutdownMs`, then start what
+	 * still waits without waiting for it (a detached child finishes after omp exits). Never rejects.
+	 */
+	async flush(): Promise<void> {
+		const queues = [...this.queues.values()];
+		for (const queue of queues) queue.dropDroppable();
+		// A raw timer on purpose: omp clears ctx timers on `session_shutdown`. Its callback only
+		// resolves a promise and cannot throw.
+		const deadline = Promise.withResolvers<void>();
+		const timer = setTimeout(deadline.resolve, this.options.shutdownMs);
+		try {
+			await Promise.race([Promise.all(queues.map((queue) => queue.idle())), deadline.promise]);
+		} finally {
+			clearTimeout(timer);
+		}
+		for (const queue of queues) {
+			for (const job of queue.takePending()) spawnDetached(job, this.options);
+		}
+	}
+}
+
+// --- omp wiring ----------------------------------------------------------------------------
+
+/** The parts of omp's `ExtensionAPI` this file uses, typed locally so it loads without omp's types. */
+export interface PiLike {
+	on(event: string, handler: (event: unknown, ctx: unknown) => unknown): void;
+	logger?: { warn?: (message: string) => void };
+	getAllTools?: () => unknown;
+	/** omp's package exports; `toolCommandCallName` is the parser omp uses to dispatch tool commands. */
+	pi?: { toolCommandCallName?: (call: { name: string; arguments: Json }) => unknown };
+}
+
+interface CtxLike {
+	agent?: { kind?: string };
+	cwd?: string;
+	sessionManager?: {
+		getSessionId?: () => string;
+		getSessionFile?: () => string | undefined;
+		getBranch?: () => unknown;
+	};
+	setTimeout?: (callback: () => void, ms: number) => unknown;
+	clearTimer?: (handle: unknown) => void;
+}
+
+function eventInfo(ctx: CtxLike): EventInfo | undefined {
+	const sessionId = ctx.sessionManager?.getSessionId?.();
+	if (!sessionId) return undefined;
+	const info: EventInfo = { sessionId, cwd: ctx.cwd ?? "", timestamp: new Date().toISOString() };
+	const file = ctx.sessionManager?.getSessionFile?.();
+	if (file) info.transcriptPath = file;
+	return info;
+}
+
+function hasHistory(ctx: CtxLike): boolean {
+	try {
+		const branch = ctx.sessionManager?.getBranch?.();
+		return Array.isArray(branch) && branch.some((entry) => isObject(entry) && entry.type === "message");
+	} catch {
+		return false;
+	}
+}
+
+/** Timers for deferred work: omp's own (contained, unref'd); a guarded raw timer only without them. */
+function ctxTimers(ctx: CtxLike): Timers {
+	if (typeof ctx.setTimeout === "function" && typeof ctx.clearTimer === "function") {
+		const set = ctx.setTimeout.bind(ctx);
+		const clear = ctx.clearTimer.bind(ctx);
+		return { set: (callback, ms) => set(callback, ms), clear: (handle) => clear(handle) };
+	}
+	return {
+		set: (callback, ms) => {
+			const handle: unknown = setTimeout(() => {
+				try {
+					callback();
+				} catch {
+					// Never let a timer throw: outside a handler that would end the omp session.
+				}
+			}, ms);
+			// Bun's timers can be unref'd: this one must not keep omp alive.
+			if (isObject(handle) && typeof handle.unref === "function") handle.unref();
+			return handle;
+		},
+		clear: (handle) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+	};
+}
+
+/** Resolves names that depend on the running omp; any failure means "no special name". */
+export function hostTools(pi: PiLike): ToolHelpers {
+	const mcpNames = new Map<string, string>();
+	return {
+		mcpName(ompName) {
+			if (!ompName.startsWith("mcp__")) return undefined;
+			const cached = mcpNames.get(ompName);
+			if (cached) return cached;
+			try {
+				const tools = pi.getAllTools?.();
+				const tool = Array.isArray(tools) ? tools.find((t) => isObject(t) && t.name === ompName) : undefined;
+				const server = isObject(tool) ? str(tool.mcpServerName) : undefined;
+				const name = isObject(tool) ? str(tool.mcpToolName) : undefined;
+				if (!server || !name) return undefined;
+				const claude = `mcp__${server}__${name}`;
+				mcpNames.set(ompName, claude);
+				return claude;
+			} catch {
+				return undefined;
+			}
+		},
+		wrappedTool(command) {
+			// omp's own parser, so "is this bash call only a tool command?" is decided exactly as
+			// omp decides whether to dispatch it. Without it, nothing is skipped: a bash call is
+			// then reported as well as its nested call, which is better than losing either.
+			try {
+				const name = pi.pi?.toolCommandCallName?.({ name: "bash", arguments: { command } });
+				return typeof name === "string" && name ? name : undefined;
+			} catch {
+				return undefined;
+			}
+		},
+	};
+}
+
+export interface ReporterOptions {
+	hookPath: string;
+	timeoutMs: number;
+	queueLimit: number;
+	shutdownMs: number;
+	onAnswer?: DispatcherOptions["onAnswer"];
+}
+
+export function defaultOptions(env: Record<string, string | undefined> = process.env): ReporterOptions {
+	return {
+		hookPath: env.BEACON_OMP_HOOK || join(homedir(), ".beacon", "beacon-hook.sh"),
+		timeoutMs: 5000,
+		queueLimit: 64,
+		shutdownMs: 1500,
+	};
+}
+
+type Handler = (tracker: Tracker, info: EventInfo, event: Json, ctx: CtxLike) => Emission[];
+
+// omp event -> the tracker rule for it. `session_shutdown` is wired separately: it waits.
+const HANDLERS: Record<string, Handler> = {
+	session_start: (t, info, _e, ctx) => t.sessionStart(info, hasHistory(ctx)),
+	session_switch: (t, info, e) => t.sessionSwitch(info, e),
+	session_branch: (t, info, e) => t.sessionSwitch(info, e),
+	session_clear: (t, info) => t.sessionClear(info),
+	input: (t, info, e) => t.input(info, e),
+	before_agent_start: (t, info, e) => t.beforeAgentStart(info, e),
+	agent_start: (t, info) => t.agentStart(info),
+	agent_end: (t, info, e) => t.agentEnd(info, e),
+	session_stop: (t, info, e) => t.sessionStop(info, e),
+	tool_call: (t, info, e) => t.toolCall(info, e),
+	tool_execution_start: (t, info, e) => t.toolExecutionStart(info, e),
+	tool_approval_requested: (t, info, e) => t.toolApprovalRequested(info, e),
+	tool_result: (t, info, e) => t.toolResult(info, e),
+	tool_execution_end: (t, info, e) => t.toolExecutionEnd(info, e),
+	auto_retry_start: (t, info, e) => t.autoRetryStart(info, e),
+};
+
+/** Wires the reporter into `pi`. The default export calls this with the real options. */
+export function register(pi: PiLike, options: ReporterOptions): { tracker: Tracker; dispatcher: Dispatcher } {
+	const logged = new Set<string>();
+	const log = (key: string, message: string): void => {
+		if (logged.has(key)) return;
+		logged.add(key);
+		try {
+			pi.logger?.warn?.(`[beacon] ${message}`);
+		} catch {
+			// Logging is best effort.
+		}
+	};
+	const tracker = new Tracker(hostTools(pi));
+	const dispatcher = new Dispatcher({
+		...options,
+		log,
+		onAnswer: options.onAnswer ?? (() => undefined),
+	});
+
+	/** Runs one tracker rule for an event of the main session; true when it was the main session. */
+	const handle = (event: unknown, rawCtx: unknown, rule: Handler): boolean => {
+		const ctx: CtxLike = isObject(rawCtx) ? rawCtx : {};
+		if (ctx.agent?.kind !== "main") return false;
+		const info = eventInfo(ctx);
+		if (!info) return true;
+		const emissions = rule(tracker, info, isObject(event) ? event : {}, ctx);
+		const timers = ctxTimers(ctx);
+		for (const { hook, payload } of emissions) {
+			dispatcher.send({ sessionId: payload.session_id, hook, payload, timers });
+		}
+		return true;
+	};
+
+	for (const [name, rule] of Object.entries(HANDLERS)) {
+		pi.on(name, (event, ctx) => {
+			// Never throw and never return anything: omp reads a `tool_call` result as a decision.
+			try {
+				handle(event, ctx, rule);
+			} catch (error) {
+				log(`handler:${name}`, `${name} handler failed: ${String(error)}`);
+			}
+			return undefined;
+		});
+	}
+
+	pi.on("session_shutdown", async (event, rawCtx) => {
+		try {
+			if (handle(event, rawCtx, (t, info) => t.sessionShutdown(info))) await dispatcher.flush();
+		} catch (error) {
+			log("handler:session_shutdown", `session_shutdown handler failed: ${String(error)}`);
+		}
+		return undefined;
+	});
+
+	return { tracker, dispatcher };
+}
+
+export default function beacon(pi: PiLike): void {
+	if (process.env.BEACON_OMP === "0") return;
+	try {
+		register(pi, defaultOptions());
+	} catch {
+		// A broken reporter must never stop omp from starting.
+	}
+}

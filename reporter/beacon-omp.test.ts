@@ -1,0 +1,752 @@
+// Tests for the omp extension: `bun test reporter/beacon-omp.test.ts`.
+//
+// The state machine and the translation are tested as pure functions; the transport and the
+// wiring run against fake `pi`/`ctx` objects and a fake hook script that records what it gets.
+
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import beacon, {
+	type Emission,
+	type EventInfo,
+	type HookAnswer,
+	HookQueue,
+	type Job,
+	type PiLike,
+	type ReporterOptions,
+	type Timers,
+	Tracker,
+	bounded,
+	claudeToolInput,
+	claudeToolName,
+	claudeToolResponse,
+	defaultOptions,
+	parseHookAnswer,
+	register,
+	sessionIdFromFile,
+} from "./beacon-omp";
+
+const ID = "01a238e4-778b-7165-9c92-2e57221395bb";
+const NEW_ID = "01a238e7-a6d0-741b-9e39-21f2417be26c";
+
+function info(overrides: Partial<EventInfo> = {}): EventInfo {
+	return { sessionId: ID, cwd: "/work/project", timestamp: "2026-01-01T12:00:00.000Z", ...overrides };
+}
+
+function tracker(wrapped: string[] = []): Tracker {
+	return new Tracker({
+		mcpName: (name) => (name === "mcp__srv_shout" ? "mcp__srv__shout" : undefined),
+		wrappedTool: (command) => wrapped.find((name) => command.startsWith(name)),
+	});
+}
+
+const hooks = (emissions: Emission[]) => emissions.map((e) => e.hook);
+
+function assistant(text: string, extra: Record<string, unknown> = {}) {
+	return { role: "assistant", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text }], ...extra };
+}
+
+/** A tracker inside a run of the session `ID`. */
+function inRun(wrapped: string[] = []): Tracker {
+	const t = tracker(wrapped);
+	t.sessionStart(info(), false);
+	t.beforeAgentStart(info(), { reason: "prompt", prompt: "go" });
+	t.agentStart(info());
+	return t;
+}
+
+describe("translation", () => {
+	test("tool names follow Claude Code's, unknown tools pass through", () => {
+		expect(claudeToolName("bash")).toBe("Bash");
+		expect(claudeToolName("read")).toBe("Read");
+		expect(claudeToolName("edit")).toBe("Edit");
+		expect(claudeToolName("write")).toBe("Write");
+		expect(claudeToolName("grep")).toBe("Grep");
+		expect(claudeToolName("glob")).toBe("Glob");
+		expect(claudeToolName("task")).toBe("Task");
+		expect(claudeToolName("web_search")).toBe("WebSearch");
+		expect(claudeToolName("todo")).toBe("TodoWrite");
+		expect(claudeToolName("mcp__srv_shout", "mcp__srv__shout")).toBe("mcp__srv__shout");
+		expect(claudeToolName("something_new")).toBe("something_new");
+	});
+
+	test("input keys follow Claude Code's", () => {
+		expect(claudeToolInput("bash", { command: "ls", timeout: 5, async: true })).toEqual({
+			command: "ls",
+			timeout: 5000,
+			run_in_background: true,
+		});
+		expect(claudeToolInput("read", { path: "a.txt:10-20" })).toEqual({ file_path: "a.txt:10-20" });
+		expect(claudeToolInput("edit", { input: "[a.txt#5BF9]\nPUT 1.=1:\n+x", path: "a.txt", paths: ["a.txt"] })).toEqual({
+			file_path: "a.txt",
+		});
+		expect(claudeToolInput("edit", { input: "[src/b.ts#1A2B]\nPUT 1.=1:\n+x" })).toEqual({ file_path: "src/b.ts" });
+		expect(claudeToolInput("write", { path: "[c.txt#00FF]", content: "hi" })).toEqual({ file_path: "c.txt", content: "hi" });
+		expect(claudeToolInput("grep", { pattern: "beta", path: "src" })).toEqual({ pattern: "beta", path: "src" });
+		expect(claudeToolInput("glob", { path: "*.txt" })).toEqual({ pattern: "*.txt" });
+		expect(claudeToolInput("web_search", { query: "bun" })).toEqual({ query: "bun" });
+		expect(claudeToolInput("mcp__srv_shout", { text: "hi" })).toEqual({ text: "hi" });
+		const task = claudeToolInput("task", {
+			context: "# Goal",
+			tasks: [{ agent: "explore", task: "Count the lines of notes.txt" }, { task: "Second" }],
+		});
+		expect(task.subagent_type).toBe("explore");
+		expect(task.description).toBe("Count the lines of notes.txt (+1 more)");
+		expect(task.prompt).toBe("# Goal\n\nCount the lines of notes.txt\n\nSecond");
+	});
+
+	test("large inputs and outputs are bounded", () => {
+		const big = "x".repeat(100_000);
+		const input = claudeToolInput("write", { path: "a", content: big });
+		expect(String(input.content).length).toBeLessThan(5000);
+		expect(String(input.content).endsWith("…")).toBe(true);
+		const response = claudeToolResponse("read", [{ type: "text", text: big }], {});
+		expect(String(response).length).toBeLessThan(5000);
+		const wide = bounded({ list: Array.from({ length: 500 }, (_, i) => i), deep: { a: { b: { c: { d: { e: 1 } } } } } }) as {
+			list: number[];
+			deep: unknown;
+		};
+		expect(wide.list.length).toBe(50);
+		expect(JSON.stringify(wide.deep)).not.toContain('"e"');
+	});
+
+	test("edit results carry the old and new text, todo results the list", () => {
+		expect(
+			claudeToolResponse("edit", [{ type: "text", text: "ok" }], { path: "/w/a.txt", oldText: "hello", newText: "bye" }),
+		).toEqual({ filePath: "/w/a.txt", oldString: "hello", newString: "bye" });
+		expect(
+			claudeToolResponse("todo", [], { phases: [{ name: "p", tasks: [{ content: "alpha", status: "pending", x: 1 }] }] }),
+		).toEqual({ todos: [{ content: "alpha", status: "pending" }] });
+	});
+
+	test("the previous session id comes from the session file name", () => {
+		expect(sessionIdFromFile(`/s/2026-12-02T22-37-15-344Z_${NEW_ID}.jsonl`)).toBe(NEW_ID);
+		expect(sessionIdFromFile("/s/other.jsonl")).toBeUndefined();
+		expect(sessionIdFromFile(undefined)).toBeUndefined();
+	});
+
+	test("Beacon's answer is parsed, anything else is ignored", () => {
+		const answer = '{"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "note"}}\n';
+		expect(parseHookAnswer(answer)).toEqual({ hookEventName: "Stop", additionalContext: "note" });
+		expect(parseHookAnswer("")).toBeUndefined();
+		expect(parseHookAnswer("not json")).toBeUndefined();
+		expect(parseHookAnswer('{"hookSpecificOutput": {"hookEventName": "Stop"}}')).toBeUndefined();
+	});
+});
+
+describe("session lifecycle", () => {
+	test("session_start is a SessionStart, startup or resume, once", () => {
+		const t = tracker();
+		const [start] = t.sessionStart(info({ transcriptPath: "/s/x.jsonl" }), false);
+		expect(start.payload).toEqual({
+			session_id: ID,
+			cwd: "/work/project",
+			hook_event_name: "SessionStart",
+			beacon_timestamp: "2026-01-01T12:00:00.000Z",
+			transcript_path: "/s/x.jsonl",
+			source: "startup",
+		});
+		expect(t.sessionStart(info(), false)).toEqual([]);
+		expect(tracker().sessionStart(info(), true)[0].payload.source).toBe("resume");
+	});
+
+	test("/new ends the previous session (id from the file) and starts the new one", () => {
+		const t = tracker();
+		t.sessionStart(info({ cwd: "/old" }), false);
+		const out = t.sessionSwitch(info({ sessionId: NEW_ID, cwd: "/new" }), {
+			reason: "new",
+			previousSessionFile: `/s/2026_${ID}.jsonl`,
+		});
+		expect(hooks(out)).toEqual(["SessionEnd", "SessionStart"]);
+		expect(out[0].payload.session_id).toBe(ID);
+		expect(out[0].payload.cwd).toBe("/old");
+		expect(out[0].payload.transcript_path).toBe(`/s/2026_${ID}.jsonl`);
+		expect(out[1].payload.session_id).toBe(NEW_ID);
+		expect(out[1].payload.source).toBe("startup");
+	});
+
+	test("a branch without a usable file name ends the session the tracker last saw", () => {
+		const t = tracker();
+		t.sessionStart(info(), false);
+		const out = t.sessionSwitch(info({ sessionId: NEW_ID }), { reason: "branch", previousSessionFile: "" });
+		expect(out.map((e) => [e.hook, e.payload.session_id])).toEqual([
+			["SessionEnd", ID],
+			["SessionStart", NEW_ID],
+		]);
+		expect(out[1].payload.source).toBe("resume");
+	});
+
+	test("switching back to an ended session starts it again", () => {
+		const t = tracker();
+		t.sessionStart(info(), false);
+		t.sessionSwitch(info({ sessionId: NEW_ID }), { reason: "new", previousSessionFile: `/s/_${ID}.jsonl` });
+		const back = t.sessionSwitch(info(), { reason: "resume", previousSessionFile: `/s/_${NEW_ID}.jsonl` });
+		expect(back.map((e) => [e.hook, e.payload.session_id])).toEqual([
+			["SessionEnd", NEW_ID],
+			["SessionStart", ID],
+		]);
+	});
+
+	test("session_clear reports nothing", () => {
+		const t = tracker();
+		t.sessionStart(info(), false);
+		expect(t.sessionClear(info())).toEqual([]);
+	});
+
+	test("shutdown is a SessionEnd, and nothing of that session is reported after it", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "bash", toolCallId: "c1", input: { command: "sleep 9" } });
+		expect(hooks(t.sessionShutdown(info()))).toEqual(["SessionEnd"]);
+		// SIGTERM: omp runs session_shutdown first, then the tool unwinds.
+		expect(t.toolResult(info(), { toolCallId: "c1", content: [{ type: "text", text: "[aborted]" }], isError: true })).toEqual([]);
+		expect(t.agentEnd(info(), { messages: [assistant("", { stopReason: "aborted" })] })).toEqual([]);
+		expect(t.sessionShutdown(info())).toEqual([]);
+	});
+
+	test("cwd is read at every event (/move changes it silently)", () => {
+		const t = inRun();
+		const [pre] = t.toolCall(info({ cwd: "/moved" }), { toolName: "read", toolCallId: "c1", input: { path: "a" } });
+		expect(pre.payload.cwd).toBe("/moved");
+		expect(t.sessionShutdown(info({ cwd: "/moved" }))[0].payload.cwd).toBe("/moved");
+	});
+});
+
+describe("prompts", () => {
+	test("before_agent_start is a UserPromptSubmit with the expanded prompt in print mode", () => {
+		const t = tracker();
+		const [out] = t.beforeAgentStart(info(), { reason: "prompt", prompt: "Reply PONG" });
+		expect(out.hook).toBe("UserPromptSubmit");
+		expect(out.payload.prompt).toBe("Reply PONG");
+	});
+
+	test("the raw input text wins over the expanded prompt", () => {
+		const t = tracker();
+		t.input(info(), { text: "summarise @notes.txt", source: "rpc" });
+		const [out] = t.beforeAgentStart(info(), { reason: "prompt", prompt: '<file name="/w/notes.txt">\nalpha\n</file>\nsummarise' });
+		expect(out.payload.prompt).toBe("summarise @notes.txt");
+		// Consumed: the next prompt without an input of its own uses its own text.
+		expect(t.beforeAgentStart(info(), { reason: "prompt", prompt: "next" })[0].payload.prompt).toBe("next");
+	});
+
+	test("a slash command that started no prompt is not taken for the next prompt", () => {
+		const t = tracker();
+		t.input(info(), { text: "/model" });
+		t.input(info(), { text: "fix the bug" });
+		expect(t.beforeAgentStart(info(), { reason: "prompt", prompt: "fix the bug" })[0].payload.prompt).toBe("fix the bug");
+	});
+
+	test("a steer batch reports every queued text", () => {
+		const t = inRun();
+		t.input(info(), { text: "first" });
+		t.input(info(), { text: "second" });
+		expect(t.beforeAgentStart(info(), { reason: "prompt", prompt: "x" })[0].payload.prompt).toBe("first\n\nsecond");
+	});
+
+	test("revive and stop-hook continuations are not prompts", () => {
+		const t = inRun();
+		expect(t.beforeAgentStart(info(), { reason: "revive", prompt: "" })).toEqual([]);
+		expect(hooks(t.sessionStop(info(), { last_assistant_message: assistant("done") }))).toEqual(["Stop"]);
+		t.agentEnd(info(), { willContinue: true, messages: [] });
+		expect(t.beforeAgentStart(info(), { reason: "prompt", prompt: "injected context" })).toEqual([]);
+		t.agentStart(info());
+		// The continuation run reports its tools and its own Stop.
+		expect(hooks(t.toolCall(info(), { toolName: "read", toolCallId: "c1", input: { path: "a" } }))).toEqual(["PreToolUse"]);
+		expect(hooks(t.sessionStop(info(), { last_assistant_message: assistant("again"), stop_hook_active: true }))).toEqual([
+			"Stop",
+		]);
+		expect(t.agentEnd(info(), { messages: [] })).toEqual([]);
+		// The next real prompt is reported again.
+		expect(hooks(t.beforeAgentStart(info(), { reason: "prompt", prompt: "more" }))).toEqual(["UserPromptSubmit"]);
+	});
+});
+
+describe("tools", () => {
+	test("tool_call is PreToolUse and tool_result PostToolUse, with Claude's names", () => {
+		const t = inRun();
+		const [pre] = t.toolCall(info(), { toolName: "bash", toolCallId: "c1", input: { command: "echo hi" } });
+		expect(pre.payload).toMatchObject({
+			hook_event_name: "PreToolUse",
+			tool_name: "Bash",
+			tool_input: { command: "echo hi" },
+			tool_use_id: "c1",
+		});
+		const [post] = t.toolResult(info(), {
+			toolName: "bash",
+			toolCallId: "c1",
+			input: { command: "echo hi" },
+			content: [{ type: "text", text: "hi\n" }],
+			isError: false,
+		});
+		expect(post.payload).toMatchObject({
+			hook_event_name: "PostToolUse",
+			tool_name: "Bash",
+			tool_input: { command: "echo hi" },
+			tool_response: { stdout: "hi\n" },
+		});
+		expect(t.toolExecutionEnd(info(), { toolCallId: "c1", toolName: "bash", isError: false })).toEqual([]);
+	});
+
+	test("a failed tool is PostToolUseFailure with its error text", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "read", toolCallId: "c1", input: { path: "missing.txt" } });
+		const [out] = t.toolResult(info(), {
+			toolCallId: "c1",
+			content: [{ type: "text", text: "Path 'missing.txt' not found" }],
+			isError: true,
+		});
+		expect(out.payload).toMatchObject({
+			hook_event_name: "PostToolUseFailure",
+			tool_name: "Read",
+			tool_input: { file_path: "missing.txt" },
+			tool_response: "Path 'missing.txt' not found",
+			is_interrupt: false,
+		});
+		// tool_execution_end{isError} after a tool_result adds nothing.
+		expect(t.toolExecutionEnd(info(), { toolCallId: "c1", isError: true, result: {} })).toEqual([]);
+	});
+
+	test("an aborted tool is an interrupt", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "bash", toolCallId: "c1", input: { command: "sleep 40" } });
+		const [out] = t.toolResult(info(), { toolCallId: "c1", content: [{ type: "text", text: "[aborted]" }], isError: true });
+		expect(out.payload.is_interrupt).toBe(true);
+	});
+
+	test("an approval denial: PermissionRequest with the call's input, then a failure from tool_execution_end", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "bash", toolCallId: "c1", input: { command: "rm x" } });
+		const [ask] = t.toolApprovalRequested(info(), {
+			toolName: "bash",
+			toolCallId: "c1",
+			approvalMode: "always-ask",
+			sessionId: ID,
+		});
+		expect(ask.payload).toMatchObject({
+			hook_event_name: "PermissionRequest",
+			tool_name: "Bash",
+			tool_input: { command: "rm x" },
+			permission_mode: "always-ask",
+		});
+		const [end] = t.toolExecutionEnd(info(), {
+			toolCallId: "c1",
+			toolName: "bash",
+			isError: true,
+			result: { content: [{ type: "text", text: "Tool call denied by user: bash" }] },
+		});
+		expect(end.payload).toMatchObject({
+			hook_event_name: "PostToolUseFailure",
+			tool_name: "Bash",
+			tool_response: "Tool call denied by user: bash",
+		});
+	});
+
+	test("an MCP tool run through bash is reported once, under Claude's MCP name", () => {
+		const t = inRun(["mcp__srv_shout"]);
+		expect(t.toolCall(info(), { toolName: "bash", toolCallId: "b1", input: { command: 'mcp__srv_shout "hi"' } })).toEqual([]);
+		const [pre] = t.toolCall(info(), {
+			toolName: "mcp__srv_shout",
+			toolCallId: "b1:cmd:0",
+			parentToolCallId: "b1",
+			input: { text: "hi" },
+		});
+		expect(pre.payload).toMatchObject({ tool_name: "mcp__srv__shout", tool_input: { text: "hi" } });
+		const [post] = t.toolResult(info(), {
+			toolName: "mcp__srv_shout",
+			toolCallId: "b1:cmd:0",
+			parentToolCallId: "b1",
+			content: [{ type: "text", text: "HI" }],
+			details: { serverName: "srv", mcpToolName: "shout" },
+			isError: false,
+		});
+		expect(post.payload).toMatchObject({ hook_event_name: "PostToolUse", tool_name: "mcp__srv__shout" });
+		expect(t.toolResult(info(), { toolName: "bash", toolCallId: "b1", content: [], isError: false })).toEqual([]);
+		expect(t.toolExecutionEnd(info(), { toolCallId: "b1", toolName: "bash", isError: false })).toEqual([]);
+	});
+
+	test("a skipped bash wrapper that ran no nested tool is reported as Bash at its result", () => {
+		const t = inRun(["mcp__srv_shout"]);
+		t.toolCall(info(), { toolName: "bash", toolCallId: "b1", input: { command: "mcp__srv_shout" } });
+		const out = t.toolResult(info(), { toolCallId: "b1", content: [{ type: "text", text: "no such tool" }], isError: true });
+		expect(out.map((e) => [e.hook, e.payload.tool_name])).toEqual([
+			["PreToolUse", "Bash"],
+			["PostToolUseFailure", "Bash"],
+		]);
+	});
+
+	test("ask waits for the user: a Notification", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "ask", toolCallId: "a1", input: { html: "<form></form>" } });
+		const [note] = t.toolExecutionStart(info(), { toolName: "ask", toolCallId: "a1", args: {} });
+		expect(note.hook).toBe("Notification");
+		expect(typeof note.payload.message).toBe("string");
+		expect(t.toolExecutionStart(info(), { toolName: "bash", toolCallId: "c2", args: {} })).toEqual([]);
+	});
+
+	test("auto_retry_start is a Notification", () => {
+		const t = inRun();
+		const [note] = t.autoRetryStart(info(), { attempt: 1, maxAttempts: 10, errorMessage: "connection refused" });
+		expect(note.hook).toBe("Notification");
+		expect(String(note.payload.message)).toContain("connection refused");
+	});
+
+	test("a tool event for a call this session never saw is ignored (a run unwinding after /new)", () => {
+		const t = inRun();
+		expect(t.toolResult(info(), { toolCallId: "zz", content: [], isError: true })).toEqual([]);
+		expect(t.toolExecutionEnd(info(), { toolCallId: "zz", isError: true })).toEqual([]);
+	});
+});
+
+describe("stop", () => {
+	test("session_stop is a Stop with the assistant's text; its agent_end adds nothing", () => {
+		const t = inRun();
+		const [stop] = t.sessionStop(info(), {
+			last_assistant_message: assistant("PONG", { stopReason: "stop" }),
+			stop_hook_active: false,
+			session_file: "/s/f.jsonl",
+		});
+		expect(stop.payload).toMatchObject({
+			hook_event_name: "Stop",
+			last_assistant_message: "PONG",
+			stop_hook_active: false,
+			transcript_path: "/s/f.jsonl",
+		});
+		expect(t.agentEnd(info(), { messages: [assistant("PONG")] })).toEqual([]);
+	});
+
+	test("a provider error is a StopFailure with Claude's error type", () => {
+		const t = inRun();
+		const [out] = t.sessionStop(info(), {
+			last_assistant_message: { role: "assistant", content: [], stopReason: "error", errorStatus: 401, errorMessage: "401 invalid x-api-key" },
+		});
+		expect(out.payload).toMatchObject({ hook_event_name: "StopFailure", error_type: "authentication_failed" });
+	});
+
+	test("an aborted run (no session_stop) gets a Stop, once", () => {
+		const t = inRun();
+		const [stop] = t.agentEnd(info(), {
+			messages: [assistant("", { stopReason: "aborted", errorMessage: "Interrupted by user" })],
+		});
+		expect(stop.payload).toMatchObject({ hook_event_name: "Stop", last_assistant_message: "Interrupted by user" });
+		expect(t.agentEnd(info(), { messages: [] })).toEqual([]);
+	});
+
+	test("retries and async waits do not stop the session", () => {
+		const t = inRun();
+		expect(t.agentEnd(info(), { willContinue: true, messages: [] })).toEqual([]);
+		t.agentStart(info());
+		expect(t.agentEnd(info(), { willContinue: true, awaitingAsyncWork: true, messages: [] })).toEqual([]);
+		// The wake turn has no before_agent_start.
+		t.agentStart(info());
+		expect(hooks(t.sessionStop(info(), { last_assistant_message: assistant("bg done") }))).toEqual(["Stop"]);
+		expect(t.agentEnd(info(), { messages: [] })).toEqual([]);
+	});
+
+	test("nothing of a run is reported after its Stop", () => {
+		const t = inRun();
+		t.toolCall(info(), { toolName: "bash", toolCallId: "c1", input: { command: "x" } });
+		t.agentEnd(info(), { messages: [assistant("", { stopReason: "aborted" })] });
+		expect(t.toolResult(info(), { toolCallId: "c1", content: [], isError: true })).toEqual([]);
+		expect(t.toolCall(info(), { toolName: "bash", toolCallId: "c2", input: { command: "y" } })).toEqual([]);
+		// A new prompt opens the next run.
+		expect(hooks(t.beforeAgentStart(info(), { reason: "prompt", prompt: "again" }))).toEqual(["UserPromptSubmit"]);
+	});
+
+	test("agent_end in a session with no run (the new id after /new mid-run) is ignored", () => {
+		const t = inRun();
+		t.sessionSwitch(info({ sessionId: NEW_ID }), { reason: "new", previousSessionFile: `/s/_${ID}.jsonl` });
+		expect(t.agentEnd(info({ sessionId: NEW_ID }), { messages: [assistant("", { stopReason: "aborted" })] })).toEqual([]);
+	});
+});
+
+// --- transport ------------------------------------------------------------------------------
+
+function job(hook: Job["hook"], n = 0): Job {
+	return {
+		sessionId: ID,
+		hook,
+		payload: { session_id: ID, cwd: "/w", hook_event_name: hook, beacon_timestamp: "t", n },
+		timers: realTimers,
+	};
+}
+
+const realTimers: Timers = {
+	set: (callback, ms) => setTimeout(callback, ms),
+	clear: (handle) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+};
+
+describe("queue", () => {
+	test("runs jobs one at a time in order and keeps going after a failure", async () => {
+		const seen: string[] = [];
+		let active = 0;
+		const queue = new HookQueue(async (item) => {
+			active++;
+			expect(active).toBe(1);
+			await Promise.resolve(); // give a second job the chance to start if the queue allowed it
+			seen.push(`${item.hook}${item.payload.n}`);
+			active--;
+			if (item.payload.n === 1) throw new Error("boom");
+		}, 10);
+		queue.push(job("PreToolUse", 1));
+		queue.push(job("PostToolUse", 2));
+		queue.push(job("Stop", 3));
+		await queue.idle();
+		expect(seen).toEqual(["PreToolUse1", "PostToolUse2", "Stop3"]);
+	});
+
+	test("when it backs up, the oldest tool events go and the rest stay", async () => {
+		const gate = Promise.withResolvers<void>();
+		const seen: string[] = [];
+		const queue = new HookQueue(async (item) => {
+			await gate.promise;
+			seen.push(`${item.hook}${item.payload.n}`);
+		}, 3);
+		queue.push(job("SessionStart", 0)); // starts running at once
+		queue.push(job("UserPromptSubmit", 1));
+		queue.push(job("PreToolUse", 2));
+		queue.push(job("PostToolUse", 3));
+		queue.push(job("Stop", 4)); // over the limit: PreToolUse2 goes
+		queue.push(job("SessionEnd", 5)); // PostToolUse3 goes
+		queue.push(job("UserPromptSubmit", 6)); // nothing droppable left: kept
+		gate.resolve();
+		await queue.idle();
+		expect(seen).toEqual(["SessionStart0", "UserPromptSubmit1", "Stop4", "SessionEnd5", "UserPromptSubmit6"]);
+		expect(queue.dropped).toBe(2);
+	});
+});
+
+// --- wiring with a fake omp and a fake hook script --------------------------------------------
+
+let dir: string;
+
+beforeAll(() => {
+	dir = mkdtempSync(join(tmpdir(), "beacon-omp-test-"));
+});
+
+afterAll(() => {
+	rmSync(dir, { recursive: true, force: true });
+});
+
+let scripts = 0;
+
+/** A fake beacon-hook.sh: appends `<hook>\t<BEACON_TOOL>\t<payload>` to its log, then runs `tail`. */
+function fakeHook(tail = ""): { path: string; log: string } {
+	scripts++;
+	const path = join(dir, `hook-${scripts}.sh`);
+	const log = join(dir, `log-${scripts}`);
+	writeFileSync(
+		path,
+		`#!/bin/sh\npayload="$(cat)"\nprintf '%s\\t%s\\t%s\\n' "$1" "$BEACON_TOOL" "$payload" >> '${log}'\n${tail}\n`,
+	);
+	chmodSync(path, 0o755);
+	return { path, log };
+}
+
+interface Recorded {
+	hook: string;
+	tool: string;
+	payload: Record<string, unknown>;
+}
+
+function recorded(log: string): Recorded[] {
+	if (!existsSync(log)) return [];
+	return readFileSync(log, "utf8")
+		.trim()
+		.split("\n")
+		.filter(Boolean)
+		.map((line) => {
+			const [hook, tool, ...rest] = line.split("\t");
+			return { hook, tool, payload: JSON.parse(rest.join("\t")) };
+		});
+}
+
+async function until(check: () => boolean): Promise<void> {
+	// Polls for a side effect of a detached child; the 10 s bound only stops a broken test.
+	for (let i = 0; i < 1000 && !check(); i++) await Bun.sleep(10);
+}
+
+type Handler = (event: unknown, ctx: unknown) => unknown;
+
+function fakePi(extra: Partial<PiLike> = {}) {
+	const handlers = new Map<string, Handler>();
+	const warnings: string[] = [];
+	const pi: PiLike = {
+		on: (event, handler) => {
+			handlers.set(event, handler);
+		},
+		logger: { warn: (message) => warnings.push(message) },
+		getAllTools: () => [{ name: "mcp__srv_shout", mcpServerName: "srv", mcpToolName: "shout" }],
+		pi: { toolCommandCallName: (call) => (String(call.arguments.command).startsWith("mcp__") ? "mcp__srv_shout" : undefined) },
+		...extra,
+	};
+	const fire = (event: string, payload: Record<string, unknown> = {}, ctx: unknown = mainCtx()) =>
+		handlers.get(event)?.({ type: event, ...payload }, ctx);
+	return { pi, handlers, warnings, fire };
+}
+
+function mainCtx(kind = "main", sessionId = ID) {
+	return {
+		agent: { kind, id: kind === "main" ? "Main" : "Sub", name: kind, depth: kind === "main" ? 0 : 1 },
+		cwd: "/work/project",
+		sessionManager: {
+			getSessionId: () => sessionId,
+			getSessionFile: () => `/sessions/x_${sessionId}.jsonl`,
+			getBranch: () => [],
+		},
+		setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms),
+		clearTimer: (handle: unknown) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+	};
+}
+
+function options(hookPath: string, overrides: Partial<ReporterOptions> = {}): ReporterOptions {
+	return { hookPath, timeoutMs: 5000, queueLimit: 64, shutdownMs: 1500, ...overrides };
+}
+
+describe("wiring", () => {
+	test("events reach the hook script in order, as omp, with Claude's payload", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path));
+		fire("session_start");
+		fire("before_agent_start", { reason: "prompt", prompt: "hi", systemPrompt: ["secret system prompt"] });
+		fire("agent_start");
+		fire("tool_call", { toolName: "bash", toolCallId: "c1", input: { command: "echo hi" } });
+		fire("tool_result", { toolName: "bash", toolCallId: "c1", content: [{ type: "text", text: "hi" }], isError: false });
+		fire("session_stop", { last_assistant_message: assistant("done"), messages: [assistant("done")] });
+		fire("agent_end", { messages: [assistant("done")] });
+		await dispatcher.queue(ID)?.idle();
+		const got = recorded(hook.log);
+		expect(got.map((r) => r.hook)).toEqual(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"]);
+		expect(new Set(got.map((r) => r.tool))).toEqual(new Set(["omp"]));
+		expect(got.every((r) => r.payload.session_id === ID && r.payload.cwd === "/work/project")).toBe(true);
+		expect(got[0].payload.transcript_path).toBe(`/sessions/x_${ID}.jsonl`);
+		expect(Number.isNaN(Date.parse(String(got[0].payload.beacon_timestamp)))).toBe(false);
+		expect(JSON.stringify(got)).not.toContain("secret system prompt");
+	});
+
+	test("subagents report nothing", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path));
+		const sub = mainCtx("sub", NEW_ID);
+		fire("session_start", {}, sub);
+		fire("before_agent_start", { reason: "prompt", prompt: "task" }, sub);
+		fire("tool_call", { toolName: "read", toolCallId: "s1", input: { path: "a" } }, sub);
+		await fire("session_shutdown", {}, sub);
+		expect(dispatcher.queue(NEW_ID)).toBeUndefined();
+		expect(recorded(hook.log)).toEqual([]);
+	});
+
+	test("handlers never throw and never return a decision, whatever fails underneath", async () => {
+		const hook = fakeHook();
+		const { pi, fire, warnings } = fakePi({
+			getAllTools: () => {
+				throw new Error("tools gone");
+			},
+			pi: {
+				toolCommandCallName: () => {
+					throw new Error("parser gone");
+				},
+			},
+		});
+		const { dispatcher } = register(pi, options(hook.path));
+		const broken = {
+			...mainCtx(),
+			sessionManager: {
+				getSessionId: () => {
+					throw new Error("no session");
+				},
+			},
+		};
+		for (const event of ["session_start", "tool_call", "tool_result", "agent_end", "session_stop"]) {
+			expect(fire(event, { toolName: "bash", toolCallId: "c1", input: { command: "x" } }, broken)).toBeUndefined();
+		}
+		expect(await fire("session_shutdown", {}, broken)).toBeUndefined();
+		expect(warnings.length).toBeGreaterThan(0);
+		// Throwing helpers only cost the special names: the call is still reported.
+		fire("agent_start");
+		expect(fire("tool_call", { toolName: "mcp__srv_shout", toolCallId: "c2", input: { text: "x" } })).toBeUndefined();
+		await dispatcher.queue(ID)?.idle();
+		expect(recorded(hook.log).map((r) => [r.hook, r.payload.tool_name])).toEqual([["PreToolUse", "mcp__srv_shout"]]);
+	});
+
+	test("a missing hook script is a silent no-op, logged once", async () => {
+		const { pi, fire, warnings } = fakePi();
+		const { dispatcher } = register(pi, options(join(dir, "does-not-exist.sh")));
+		fire("session_start");
+		fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		await dispatcher.queue(ID)?.idle();
+		expect(await fire("session_shutdown")).toBeUndefined();
+		expect(warnings.length).toBe(1);
+	});
+
+	test("a hook script that cannot run is a silent no-op", async () => {
+		const path = join(dir, "not-executable.sh");
+		writeFileSync(path, "#!/bin/sh\nexit 0\n");
+		chmodSync(path, 0o644);
+		const { pi, fire, warnings } = fakePi();
+		const { dispatcher } = register(pi, options(path));
+		fire("session_start");
+		await dispatcher.queue(ID)?.idle();
+		expect(warnings.length).toBe(1);
+	});
+
+	test("a hung hook is killed at the timeout and the queue goes on", async () => {
+		const marker = join(dir, "hung-hook-done");
+		const hook = fakeHook(`[ "$1" = SessionStart ] && sleep 5 && touch '${marker}'`);
+		const { pi, fire } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { timeoutMs: 100 }));
+		fire("session_start");
+		fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		await dispatcher.queue(ID)?.idle();
+		// The prompt went through while the hung hook never finished.
+		expect(recorded(hook.log).map((r) => r.hook)).toContain("UserPromptSubmit");
+		expect(existsSync(marker)).toBe(false);
+	});
+
+	test("shutdown waits only so long, then starts SessionEnd without waiting", async () => {
+		const marker = join(dir, "slow-stop-done");
+		const hook = fakeHook(`[ "$1" = Stop ] && sleep 3 && touch '${marker}'`);
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { shutdownMs: 100 }));
+		fire("session_start");
+		fire("agent_start");
+		fire("tool_call", { toolName: "bash", toolCallId: "c1", input: { command: "x" } });
+		fire("session_stop", { last_assistant_message: assistant("done") });
+		fire("tool_call", { toolName: "bash", toolCallId: "c2", input: { command: "y" } });
+		await fire("session_shutdown");
+		// Returned while the Stop hook was still running.
+		expect(existsSync(marker)).toBe(false);
+		await until(() => recorded(hook.log).some((r) => r.hook === "SessionEnd"));
+		const got = recorded(hook.log).map((r) => r.hook);
+		expect(got).toContain("SessionEnd");
+		expect(got).toContain("Stop");
+	});
+
+	test("Beacon's answer is parsed and handed to the answer seam", async () => {
+		const answer = JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "hello" } });
+		const hook = fakeHook(`printf '%s' '${answer}'`);
+		const { pi, fire } = fakePi();
+		const answers: HookAnswer[] = [];
+		const { dispatcher } = register(pi, { ...options(hook.path), onAnswer: (_job, a) => answers.push(a) });
+		fire("session_start");
+		await dispatcher.queue(ID)?.idle();
+		expect(answers).toEqual([{ hookEventName: "SessionStart", additionalContext: "hello" }]);
+	});
+
+	test("BEACON_OMP=0 turns the extension off; BEACON_OMP_HOOK moves the script", () => {
+		const { pi, handlers } = fakePi();
+		const saved = process.env.BEACON_OMP;
+		process.env.BEACON_OMP = "0";
+		try {
+			beacon(pi);
+		} finally {
+			if (saved === undefined) delete process.env.BEACON_OMP;
+			else process.env.BEACON_OMP = saved;
+		}
+		expect(handlers.size).toBe(0);
+		expect(defaultOptions({ BEACON_OMP_HOOK: "/x/hook.sh" }).hookPath).toBe("/x/hook.sh");
+		expect(defaultOptions({}).hookPath.endsWith(join(".beacon", "beacon-hook.sh"))).toBe(true);
+	});
+});
