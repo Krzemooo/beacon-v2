@@ -55,8 +55,10 @@ done
 
 # One KEY=value line from the env file, read literally: a password may contain $ or !, so the
 # file is never sourced. Surrounding quotes are dropped; a missing key gives an empty string.
+# A carriage return (a file saved with Windows line ends) is dropped too, as compose does:
+# otherwise `KEY=` followed by one would count as set here and as empty in compose.
 get_env() {
-  { grep -E "^$1=" "$env_file" || true; } | tail -n 1 | cut -d= -f2- |
+  { grep -E "^$1=" "$env_file" || true; } | tail -n 1 | cut -d= -f2- | tr -d '\r' |
     sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
 }
 
