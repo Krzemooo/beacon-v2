@@ -1,10 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { ApiError, type SessionDetail, type SessionEvent } from "../api/client";
+import { ApiError, type SessionDetail } from "../api/client";
 import { ArrowRightIcon } from "../components/icons";
 import { QuarantineButton } from "../components/QuarantineButton";
-import { MessageLine } from "../components/sessions/MessageLine";
+import { EventTimeline } from "../components/sessions/EventTimeline";
+import { LastMessage } from "../components/sessions/LastMessage";
 import { AckButton, TaskChip, whereLabel } from "../components/sessions/SessionBits";
 import { StatusPill } from "../components/StatusPill";
 import { useProjects, useSessions } from "../queries";
@@ -73,6 +74,11 @@ function Detail({ session: s }: { session: SessionDetail }) {
     }
   }, [listedAt, shownAt, s.session_id, queryClient]);
 
+  // The page knows which hook sent the last message only through the newest
+  // event; use it when it is the same text.
+  const newest = s.recent_events[0];
+  const lastHook = newest && newest.message === s.last_message ? newest.hook_event_name : null;
+
   return (
     <section className="session-page">
       <BackLink />
@@ -95,7 +101,7 @@ function Detail({ session: s }: { session: SessionDetail }) {
           <h3 className="card-title">Last message</h3>
         </div>
         <div className="session-body">
-          <MessageLine status={s.status} message={s.last_message} />
+          <LastMessage status={s.status} message={s.last_message} hook={lastHook} cwd={s.cwd} />
           {task && <TaskChip task={task} />}
         </div>
       </div>
@@ -146,36 +152,7 @@ function Detail({ session: s }: { session: SessionDetail }) {
         </dl>
       </div>
 
-      <div className="card board-card">
-        <div className="card-header board-head">
-          <div>
-            <h3 className="card-title">Recent events</h3>
-            <p className="meta">Newest first · message text is reported by the session</p>
-          </div>
-        </div>
-        {s.recent_events.length === 0 ? (
-          <p className="empty">This session has not sent an event yet.</p>
-        ) : (
-          <ol className="event-list" aria-label="Recent events">
-            {s.recent_events.map((event) => (
-              <EventItem key={event.event_id} event={event} now={now} />
-            ))}
-          </ol>
-        )}
-      </div>
+      <EventTimeline events={s.recent_events} cwd={s.cwd} />
     </section>
-  );
-}
-
-function EventItem({ event, now }: { event: SessionEvent; now: number }) {
-  return (
-    <li className={`event st-${event.status}`}>
-      <StatusPill status={event.status} />
-      <time className="seen mono" dateTime={event.received_at}>
-        {ago(event.received_at, now)} ago
-      </time>
-      <MessageLine status={event.status} message={event.message} />
-      {event.hook_event_name && <span className="hook mono">{event.hook_event_name}</span>}
-    </li>
   );
 }

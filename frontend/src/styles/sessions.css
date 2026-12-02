@@ -409,28 +409,187 @@ td.row-actions > * + * {
   margin: 0;
   padding: 0.25rem 1.25rem 1.25rem;
 }
+/* The last message in full: lead (chip, verb), formatted text, raw text on request. */
+.last-message {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: start;
+}
+.last-lead {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.raw-text summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+.raw-text pre {
+  max-height: 16rem;
+  margin: 0.5rem 0 0;
+  padding: 0.6rem 0.75rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* A path: the directory is background, the file name is the point. */
+.path-dir {
+  color: var(--muted);
+}
+.path-name {
+  font-weight: 650;
+}
+
+/* Markdown a message carried, as elements the panel made. Newlines in a
+   paragraph are the message's own line breaks. */
+.md {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.md p {
+  margin: 0;
+  white-space: pre-line;
+}
+.md ul,
+.md ol {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.md pre {
+  margin: 0;
+  padding: 0.5rem 0.65rem;
+  overflow-x: auto;
+  white-space: pre;
+  font-family: var(--mono);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.md .table-wrap {
+  margin: 0;
+  overflow-x: auto;
+}
+
+/* --- Recent events: a timeline, one row per step -------------------------------- */
 .event-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.event {
+.step {
   display: grid;
-  grid-template-columns: 6.5rem 5rem minmax(0, 1fr) auto;
-  align-items: center;
+  /* time, state mark and chip share the height of the content's first line, so
+     they sit on it however tall the content grows. */
+  --step-line: calc(1.45 * 0.875rem);
+  grid-template-columns: 5rem 1.25rem 8.5rem minmax(0, 1fr);
+  align-items: start;
   gap: 0.75rem;
   padding: 0.6rem 1.25rem;
   border-top: 1px solid var(--line-soft);
 }
-.event .seen {
-  margin: 0;
-}
-.hook {
+.step-time {
+  line-height: var(--step-line);
   color: var(--muted);
 }
+.step-state {
+  display: inline-flex;
+  align-items: center;
+  height: var(--step-line);
+  color: var(--muted);
+}
+.step-done .step-state {
+  color: var(--done);
+}
+.step-running .step-state {
+  color: var(--working);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+.step-waiting .step-state {
+  color: var(--waiting);
+}
+.step-failed .step-state {
+  color: var(--error);
+}
+@media (prefers-reduced-motion: reduce) {
+  .step-running .step-state {
+    animation: none;
+  }
+}
+.step .chip-tool-call {
+  justify-self: start;
+  align-self: start;
+  height: var(--step-line);
+  padding-block: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.step-content {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+.step-content p {
+  margin: 0;
+}
+.step-line {
+  overflow-wrap: anywhere;
+}
+/* The trailing "…" of a message the server cut. */
+.cut {
+  color: var(--muted);
+  cursor: help;
+}
+.last-cut {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.step-where {
+  display: block;
+}
+.step-more {
+  justify-self: start;
+}
+.cmd,
+.cmd-full {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cmd-prompt {
+  color: var(--muted);
+  user-select: none;
+}
+.cmd-full {
+  max-height: 16rem;
+  padding: 0.5rem 0.65rem;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.step-prose blockquote {
+  margin: 0;
+  padding-left: 0.75rem;
+  border-left: 2px solid var(--line-strong);
+}
+/* About three lines of text; the button below opens the rest. */
+.prose-clamped {
+  max-height: 4.75em;
+  overflow: hidden;
+}
 @media (max-width: 700px) {
-  .event {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: start;
+  .step {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .step-content {
+    grid-column: 1 / -1;
   }
 }

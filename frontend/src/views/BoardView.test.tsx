@@ -137,6 +137,50 @@ test("a row shows its tool, what the session wants to run and the task it holds"
   );
 });
 
+test("a row shows the command without the set and cd noise, and the whole text in the tooltip", async () => {
+  const message = "Bash: set -euo pipefail\ncd /home/dev/beacon && uv run pytest -q";
+  routes({
+    "GET /api/sessions": () => json(200, [waiting("s1", "2026-11-21T12:08:00Z", { last_message: message })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("wants to run", { exact: false })).closest("tr")!;
+
+  expect(within(row).getByText("uv run pytest -q")).toBeInTheDocument();
+  expect(row).not.toHaveTextContent("set -euo pipefail");
+  expect(row.querySelector(".msg")).toHaveAttribute("title", message);
+  // Needs you shows the same line, cleaned the same way.
+  expect(within(await needsYou()).getByText("uv run pytest -q")).toBeInTheDocument();
+});
+
+test("a row shows a file as its directory, muted, and its name", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [session({ last_message: "Read: /home/dev/beacon/src/lib/format.ts", cwd: "/home/dev/beacon" })]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("format.ts")).closest("tr")!;
+
+  expect(within(row).getByText("src/lib/")).toBeInTheDocument();
+  expect(within(row).getByText("Read")).toBeInTheDocument();
+});
+
+test("a finished answer in a row is plain text: no markdown marks, a table as cells", async () => {
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [
+        session({ status: "idle", last_message: "**Done** with `x`\n\n| Co | Wynik |\n|---|---|\n| a | b |" }),
+      ]),
+  });
+  renderWithProviders("/sessions");
+
+  const row = (await within(await monitor()).findByText("Finished")).closest("tr")!;
+
+  expect(row.querySelector(".msg-text")).toHaveTextContent("Done with x \u21b5 Co \u00b7 Wynik \u21b5 a \u00b7 b");
+  expect(row.querySelector(".msg-text")).not.toHaveTextContent(/[*`|]/);
+});
+
 test("a session's own words are text, never markup", async () => {
   routes({
     "GET /api/sessions": () =>
