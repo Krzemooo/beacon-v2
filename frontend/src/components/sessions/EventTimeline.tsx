@@ -1,4 +1,4 @@
-import { useState, type ComponentType } from "react";
+import { useRef, useState, type ComponentType } from "react";
 import type { SessionEvent } from "../../api/client";
 import {
   collapseToolPairs,
@@ -51,6 +51,13 @@ const SHOWN_LABELS: Record<Shown, string> = {
  */
 export function EventTimeline({ events, cwd }: { events: SessionEvent[]; cwd: string | null }) {
   const [shown, setShown] = useState<Shown>("important");
+  const allButton = useRef<HTMLButtonElement>(null);
+  // The "Show all events" link disappears with the empty state it sits in; focus moves to the
+  // toggle's "All events" button, which stays, so a keyboard user is not dropped to the page top.
+  const showAllFromEmpty = () => {
+    setShown("all");
+    allButton.current?.focus();
+  };
   const steps = collapseToolPairs(events);
   // Filtered after the pairs are collapsed, so "steps" counts what a tool call really was.
   const listed = shown === "important" ? steps.filter((step) => isTurnHook(step.hook_event_name)) : steps;
@@ -70,6 +77,7 @@ export function EventTimeline({ events, cwd }: { events: SessionEvent[]; cwd: st
           {(Object.keys(SHOWN_LABELS) as Shown[]).map((choice) => (
             <button
               key={choice}
+              ref={choice === "all" ? allButton : undefined}
               type="button"
               aria-pressed={shown === choice}
               onClick={() => setShown(choice)}
@@ -84,7 +92,7 @@ export function EventTimeline({ events, cwd }: { events: SessionEvent[]; cwd: st
       ) : listed.length === 0 ? (
         <p className="empty">
           No prompts or answers yet.{" "}
-          <button type="button" className="btn-link" onClick={() => setShown("all")}>
+          <button type="button" className="btn-link" onClick={showAllFromEmpty}>
             Show all events
           </button>
         </p>

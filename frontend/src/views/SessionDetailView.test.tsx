@@ -681,3 +681,15 @@ test("a session with no message at all says there is none yet", async () => {
 
   expect(within(await lastMessageCard()).getByText("No message yet")).toBeInTheDocument();
 });
+
+test("showing every event from the empty state keeps the keyboard focus on the toggle", async () => {
+  pageWith([event({ hook_event_name: "PreToolUse", message: "Bash: ls" })]);
+  const link = await screen.findByRole("button", { name: "Show all events" });
+
+  link.focus();
+  await userEvent.keyboard("{Enter}");
+
+  // The link is gone with the empty state; focus must not fall back to the page body.
+  expect(await steps()).toHaveLength(1);
+  expect(modeButton("All events")).toHaveFocus();
+});
