@@ -833,6 +833,15 @@
     background: radial-gradient(circle, var(--accent) 0 40%, var(--bg) 45%);
     border-color: var(--accent);
   }
+  /* Windows high contrast replaces the colours above, so the accent fill and the check
+     mark would vanish and a checked box would look unchecked: use the system's own
+     drawing there, which always shows the state. */
+  @media (forced-colors: active) {
+    input[type="checkbox"],
+    input[type="radio"] {
+      appearance: auto;
+    }
+  }
   fieldset {
     border: 1px solid var(--line);
     border-radius: var(--radius-sm);
