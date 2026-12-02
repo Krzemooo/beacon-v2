@@ -34,6 +34,12 @@ Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
     BEACON_DIRECTIVES=1         accept task briefs from Beacon's board
     BEACON_PERMISSIONS=1        let Beacon auto-allow a permission prompt for
                                 a tool the current task was granted
+    BEACON_TOOL                 which agent this is (default: claude-code); the
+                                extension that reports omp sessions sets omp
+    BEACON_OMP_CONTEXT=0        omp only: do not accept context from Beacon
+                                (default: on)
+    BEACON_OMP_DIRECTIVES=1     omp only: accept task briefs from Beacon's board
+                                (default: off; omp never gets permission answers)
     BEACON_GIT=0                do not send the git remote, branch and HEAD
                                 (default: sent, so Beacon can group sessions
                                 by repository)
@@ -52,6 +58,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -62,7 +69,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +88,9 @@ INGEST_SECRET = os.environ.get("BEACON_INGEST_SECRET", "")
 INGEST_TOKEN_TTL_SECONDS = 300
 TRANSCRIPT_ENABLED = os.environ.get("BEACON_TRANSCRIPT", "") == "1"
 GIT_ENABLED = os.environ.get("BEACON_GIT", "1") != "0"
+DEFAULT_TOOL = "claude-code"
+# The server accepts any 1-64 character name; this is the subset the reporter will send.
+TOOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 CACHE_FILE = Path(os.environ.get("BEACON_CACHE_FILE", str(DEFAULT_TARGET_DIR / "cache.json")))
 
 
@@ -205,7 +215,11 @@ def _turn_text(message: dict[str, Any]) -> str:
 
 
 def read_transcript(path: str | None) -> list[dict[str, str]] | None:
-    """The last few prose turns of a Claude Code transcript (JSONL), or None.
+    """The last few prose turns of a Claude Code or omp transcript (JSONL), or None.
+
+    Claude Code writes ``{"type": "user" | "assistant", "message": {...}}``; omp writes
+    ``{"type": "message", "message": {"role": ...}}`` and also uses the role ``toolResult``,
+    which is not a turn.
 
     Only the tail of the file is read: transcripts reach several megabytes.
     """
@@ -228,14 +242,16 @@ def read_transcript(path: str | None) -> list[dict[str, str]] | None:
             entry = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant", "message"):
             continue
         message = entry.get("message")
         if not isinstance(message, dict):
             continue
+        role = str(message.get("role") or entry["type"])
+        if role not in ("user", "assistant"):
+            continue
         text = _turn_text(message)
         if text:
-            role = str(message.get("role") or entry["type"])
             turns.append({"role": role, "text": text[:TRANSCRIPT_CHARS]})
     return turns[-TRANSCRIPT_TURNS:] or None
 
@@ -428,12 +444,46 @@ def _request(
         return response.status, response.read()
 
 
+def reporting_tool(env: Any = None) -> str:
+    """The agent this run reports for: ``BEACON_TOOL`` if it is a valid name, else Claude Code."""
+    env = os.environ if env is None else env
+    name = env.get("BEACON_TOOL") or ""
+    return name if TOOL_NAME.fullmatch(name) else DEFAULT_TOOL
+
+
+# An agent that cannot run a hook script at the moment of the event (omp's extension queues them)
+# may say when the event happened. The value is untrusted, so only a plausible one is used.
+TIMESTAMP_MAX_AHEAD = timedelta(hours=24)
+TIMESTAMP_MAX_AGE = timedelta(days=7)
+
+
+def event_timestamp(payload: dict[str, Any], now: datetime | None = None) -> str:
+    """``beacon_timestamp`` from the payload as an ISO-8601 UTC string when it is a valid,
+    timezone-aware datetime within the last 7 days and the next 24 hours; otherwise now."""
+    now = now or datetime.now(timezone.utc)
+    value = payload.get("beacon_timestamp")
+    if isinstance(value, str):
+        # Python 3.9's fromisoformat does not know the "Z" suffix that JavaScript writes.
+        text = value.strip()
+        if text[-1:] in ("Z", "z"):
+            text = text[:-1] + "+00:00"
+        try:
+            moment = datetime.fromisoformat(text)
+            if moment.tzinfo is not None and moment.utcoffset() is not None:
+                moment = moment.astimezone(timezone.utc)
+                if now - TIMESTAMP_MAX_AGE <= moment <= now + TIMESTAMP_MAX_AHEAD:
+                    return moment.isoformat()
+        except (ValueError, OverflowError):
+            pass
+    return now.isoformat()
+
+
 def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     cwd = payload.get("cwd")
     event: dict[str, Any] = {
         "event_id": str(uuid.uuid4()),
         "machine": MACHINE,
-        "tool": "claude-code",
+        "tool": reporting_tool(),
         "session_id": str(payload.get("session_id") or "unknown"),
         "project": Path(cwd).name if cwd else None,
         "cwd": cwd,
@@ -442,7 +492,7 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         "tool_name": payload.get("tool_name") if hook_type == "PermissionRequest" else None,
         "message": build_message(hook_type, payload),
         "permission_mode": payload.get("permission_mode"),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": event_timestamp(payload),
     }
     if hook_type == "Stop":
         # True when this Stop follows a Stop hook that already kept the
@@ -493,9 +543,19 @@ def capabilities(env: Any = None) -> list[str]:
     ``context`` (notes and digests: text only) is on unless turned off;
     ``directives`` and ``permissions`` change what a session does, so they
     stay off until this machine's owner turns them on.
+
+    omp has switches of its own (``BEACON_OMP_CONTEXT``, ``BEACON_OMP_DIRECTIVES``) because
+    ~/.beacon/env holds Claude Code's; omp never gets ``permissions``, it keeps its own
+    approval modes.
     """
     env = os.environ if env is None else env
     caps = []
+    if reporting_tool(env) == "omp":
+        if _switch(env, "BEACON_OMP_CONTEXT", True):
+            caps.append("context")
+        if _switch(env, "BEACON_OMP_DIRECTIVES", False):
+            caps.append("directives")
+        return caps
     legacy = _switch(env, "BEACON_LEDGER_DIGEST", True)
     if _switch(env, "BEACON_HOOK_CONTEXT", legacy):
         caps.append("context")
