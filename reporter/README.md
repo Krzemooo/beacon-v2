@@ -72,6 +72,29 @@ Revoke the machine in the panel as well.
 | `BEACON_PERMISSIONS=1` | let Beacon auto-allow a permission prompt for a tool the current task was granted (off by default) |
 | `BEACON_TLS_ALLOW_LEGACY_CA=1` | accept a private CA without `keyUsage` |
 
+## Other agents (omp)
+
+The reporter also serves other agents that can pipe a Claude-Code-shaped hook payload into
+`beacon-hook.sh`; omp (oh-my-pi) is the first. Three things differ, all through the environment of
+the process that runs the hook:
+
+- `BEACON_TOOL=omp` makes the events carry `"tool": "omp"` instead of `"claude-code"`. The name is
+  1 to 64 characters of `A-Z a-z 0-9 . _ -`; anything else is ignored and the events say
+  `claude-code`.
+- omp has its own switches, because `~/.beacon/env` holds Claude Code's: `BEACON_OMP_CONTEXT=0`
+  turns off notes and digests (on by default) and `BEACON_OMP_DIRECTIVES=1` accepts task briefs
+  from the board (off by default). The Claude Code switches are not read for omp. omp never sends
+  the `permissions` capability and Beacon never answers its permission prompts: omp keeps its own
+  approval modes.
+- The payload may carry `beacon_timestamp`, the moment the event happened, as an ISO-8601 time with
+  a timezone (`2026-01-01T12:00:00.123Z` or `+01:00`). The reporter uses it as the event's
+  timestamp only when it parses, has a timezone, and is at most 24 hours ahead of or 7 days behind
+  the clock; any other value is ignored and the timestamp is the moment the reporter ran. This
+  matters for an agent that queues its hooks and reports them late.
+
+`BEACON_TRANSCRIPT=1` also reads omp's session file (`transcript_path`), keeping only its user and
+assistant prose turns.
+
 ## What each hook says
 
 Every event carries one piece of text for the board (`message`):
