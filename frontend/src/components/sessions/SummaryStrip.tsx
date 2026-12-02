@@ -26,11 +26,11 @@ import {
 } from "../icons";
 
 // The three statuses that can need you, with the same icon the status pill uses.
-const NEED_ICONS: Partial<Record<SessionStatus, ComponentType>> = {
+const NEED_ICONS = {
   waiting: PauseIcon,
   error: XIcon,
   done: CheckIcon,
-};
+} satisfies Partial<Record<SessionStatus, ComponentType>>;
 
 /**
  * Five tiles: who needs you, how many sessions in which state, how many
@@ -89,7 +89,7 @@ function NeedsYouTile({ sessions, now }: { sessions: SessionSummary[]; now: numb
         <>
           <p className="kpi-chips">
             {(["waiting", "error", "done"] as const).map((status) => {
-              const Icon = NEED_ICONS[status]!;
+              const Icon = NEED_ICONS[status];
               return (
                 counts[status] > 0 && (
                   <span key={status} className={`pill pill-${status}`}>
