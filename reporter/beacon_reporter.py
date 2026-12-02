@@ -87,6 +87,9 @@ LEDGER_CLI_FILES = ("beacon_log.py", "beacon-log.sh")
 OMP_EXTENSION_SOURCE = "beacon-omp.ts"
 OMP_EXTENSION_TARGET = "beacon.ts"
 OMP_MCP_SERVER = "beacon"
+# omp's own rule for a profile name; omp refuses to start with any other ("Invalid OMP profile").
+OMP_PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+OMP_RESERVED_NAME = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
 
 BEACON_URL = os.environ.get("BEACON_URL", "http://127.0.0.1:8000")
 MACHINE = os.environ.get("BEACON_MACHINE", "") or socket.gethostname()
@@ -249,7 +252,7 @@ def read_transcript(path: str | None) -> list[dict[str, str]] | None:
     for line in raw.splitlines():
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError
             continue
         if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant", "message"):
             continue
@@ -916,19 +919,25 @@ def omp_agent_dir(explicit: str | None = None, env: Any = None) -> Path:
     ``default`` or empty is the default profile): a named profile lives in
     ``<root>/profiles/<name>/agent``, the default profile in ``<root>/agent``, and only the default
     profile honours ``PI_CODING_AGENT_DIR``. ``<root>`` is ``~/.omp`` unless ``PI_CONFIG_DIR``
-    names another directory under the home. XDG relocation only moves omp's data, state and
-    cache, not this directory.
+    names another directory, which omp always takes as relative to the home. XDG relocation only
+    moves omp's data, state and cache, not this directory.
     """
     if explicit:
         return Path(explicit).expanduser()
     env = os.environ if env is None else env
-    root = HOME / (env.get("PI_CONFIG_DIR") or ".omp")
+    # omp joins PI_CONFIG_DIR to the home even when it is absolute (Node's path.join); Path's
+    # `/` would let an absolute value replace the home instead.
+    root = HOME / (env.get("PI_CONFIG_DIR") or ".omp").lstrip("/")
     profile = env["OMP_PROFILE"] if "OMP_PROFILE" in env else env.get("PI_PROFILE", "")
     profile = profile.strip()
     if profile and profile != "default":
-        # The name becomes a path component: nothing that climbs out of <root>/profiles.
-        if profile in (".", "..") or "/" in profile or "\\" in profile or "\0" in profile:
-            raise InstallError(f"{profile!r} is not a usable omp profile name; pass --omp-dir.")
+        # omp's rule also keeps the name one path component inside <root>/profiles.
+        if (
+            not OMP_PROFILE_NAME.fullmatch(profile)
+            or profile.endswith(".")
+            or OMP_RESERVED_NAME.fullmatch(profile)
+        ):
+            raise InstallError(f"{profile!r} is not a profile name omp accepts; pass --omp-dir.")
         return root / "profiles" / profile / "agent"
     if env.get("PI_CODING_AGENT_DIR"):
         return Path(env["PI_CODING_AGENT_DIR"]).expanduser()
@@ -994,7 +1003,18 @@ def _json_indent(path: Path) -> str | int:
     return 2
 
 
-def omp_preflight(source_dir: Path, omp_dir: Path, token_file: Path) -> None:
+def _check_writable_dir(directory: Path) -> None:
+    """Raise unless ``directory`` is, or can be created as, a directory this user can write in."""
+    existing = directory
+    while not os.path.lexists(existing):
+        existing = existing.parent
+    if not existing.is_dir() or not os.access(existing, os.W_OK | os.X_OK):
+        raise InstallError(
+            f"{existing} is not a directory this user can write to, and omp's files go there."
+        )
+
+
+def omp_preflight(source_dir: Path, target_dir: Path, omp_dir: Path) -> None:
     """Everything that can make the omp part fail, checked before the install changes anything
     (the enrollment token is single use, so failing after it would cost a new one)."""
     if not (source_dir / OMP_EXTENSION_SOURCE).is_file():
@@ -1002,15 +1022,24 @@ def omp_preflight(source_dir: Path, omp_dir: Path, token_file: Path) -> None:
             f"{OMP_EXTENSION_SOURCE} is not available: this Beacon server is older than its omp "
             "support. Update Beacon, or install without --omp."
         )
-    _omp_mcp_state(omp_dir / "mcp.json", token_file)
+    # The extension always runs ~/.beacon/beacon-hook.sh; installed anywhere else, omp would
+    # report nothing.
+    if target_dir.resolve() != DEFAULT_TARGET_DIR.resolve():
+        raise InstallError(
+            f"--omp needs the default --target-dir ({DEFAULT_TARGET_DIR}): omp's extension runs "
+            "the hook script from there."
+        )
+    _omp_mcp_state(omp_dir / "mcp.json", omp_token_path(target_dir))
+    _check_writable_dir(omp_dir)
+    _check_writable_dir(omp_dir / "extensions")
 
 
 def install_omp(source_dir: Path, target_dir: Path, omp_dir: Path, beacon_url: str) -> list[str]:
     """Install the extension and the MCP entry; the lines to print."""
+    source = source_dir / OMP_EXTENSION_SOURCE
     known = target_dir / OMP_EXTENSION_SOURCE
     previous = known.read_bytes() if known.is_file() else None
-    copy_into(source_dir / OMP_EXTENSION_SOURCE, known)
-    wanted = known.read_bytes()
+    wanted = source.read_bytes()
 
     lines = []
     extension = omp_dir / "extensions" / OMP_EXTENSION_TARGET
@@ -1022,10 +1051,13 @@ def install_omp(source_dir: Path, target_dir: Path, omp_dir: Path, beacon_url: s
         # somebody's own file under our name, so it is kept next to it.
         saved = backup(extension) if current is not None and current != previous else None
         extension.parent.mkdir(parents=True, exist_ok=True)
-        _replace_with_copy(known, extension, 0o644)
+        _replace_with_copy(source, extension, 0o644)
         lines.append(f"omp: extension installed as {extension} (copy of {known}).")
         if saved:
             lines.append(f"omp: the file that was there is kept as {saved}")
+    # The copy uninstall compares with changes only now: if the line above failed, the old copy
+    # still matches the extension that is installed.
+    copy_into(source, known)
 
     token_file = omp_token_path(target_dir)
     mcp_path = omp_dir / "mcp.json"
@@ -1109,7 +1141,7 @@ def cmd_install(args: argparse.Namespace) -> None:
     source_dir = Path(__file__).resolve().parent
     omp_dir = omp_agent_dir(args.omp_dir) if args.omp else None
     if omp_dir:
-        omp_preflight(source_dir, omp_dir, omp_token_path(target_dir))
+        omp_preflight(source_dir, target_dir, omp_dir)
 
     # 0700: the token lives here, which is why settings.json never holds it.
     target_dir.mkdir(parents=True, exist_ok=True)

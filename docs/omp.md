@@ -79,9 +79,11 @@ Then **start a new omp session**: omp loads extensions when it starts.
 
 The install refuses, before it changes anything or uses up the enrollment token, if `mcp.json` is
 not valid JSON (the installer reads strict JSON, so comments count as invalid), if its
-`mcpServers` is not an object, or if it already has a `beacon` server that this installer did not write. A Beacon
-that is older than omp support does not offer `beacon-omp.ts`; `--omp` then says so, and a plain
-install keeps working.
+`mcpServers` is not an object, if it already has a `beacon` server that this installer did not
+write, or if omp's agent directory or its `extensions` directory cannot be written. `--omp` also
+needs the reporter in `~/.beacon` (not another `--target-dir`), because the extension runs the
+hook script from there. A Beacon that is older than omp support does not offer `beacon-omp.ts`;
+`--omp` then says so, and a plain install keeps working.
 
 ### Where omp keeps its files
 
@@ -93,7 +95,7 @@ omp's own rules:
 | nothing | `~/.omp/agent` |
 | `PI_CODING_AGENT_DIR=/path` in the environment of the install | that path (only in the default profile, as in omp) |
 | `OMP_PROFILE=work` (or the older `PI_PROFILE`) | `~/.omp/profiles/work/agent` |
-| `PI_CONFIG_DIR=.other` | `~/.other/agent`, and `~/.other/profiles/<name>/agent` for a profile |
+| `PI_CONFIG_DIR=.other` | `~/.other/agent`, and `~/.other/profiles/<name>/agent` for a profile (omp takes the value as relative to your home even when it starts with `/`) |
 | `--omp-dir /path` after the token | exactly that path; it beats everything above |
 
 The install configures **one** agent directory, the one it resolves when it runs. A profile you

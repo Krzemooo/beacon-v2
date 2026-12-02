@@ -323,6 +323,11 @@ def test_the_existing_file_is_backed_up_before_it_changes(machine: Machine) -> N
         pytest.param(
             '{"mcpServers": {"beacon": {"type": "stdio", "command": "mine"}}}', id="foreign-beacon"
         ),
+        pytest.param(
+            '{"mcpServers": {"beacon": {"type": "http", "url": "https://other.invalid/mcp", '
+            '"headers": {"Authorization": "Bearer their-own"}}}}',
+            id="foreign-beacon-same-shape",
+        ),
     ],
 )
 def test_a_file_that_cannot_be_merged_safely_is_refused_and_nothing_changes(
@@ -359,6 +364,84 @@ def test_omp_from_a_server_without_the_extension_is_refused_before_anything_chan
     assert not machine.omp.exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+@pytest.mark.parametrize(
+    "case", ["agent-dir-read-only", "extensions-read-only", "extensions-a-file"]
+)
+def test_an_omp_directory_that_cannot_be_written_is_refused_before_anything_changes(
+    machine: Machine, case: str
+) -> None:
+    machine.omp.mkdir()
+    extensions = machine.omp / "extensions"
+    locked = None
+    if case == "extensions-a-file":
+        extensions.write_text("not a directory")
+    else:
+        locked = machine.omp
+        if case == "extensions-read-only":
+            extensions.mkdir()
+            locked = extensions
+        locked.chmod(0o555)
+    try:
+        done = machine.install("--omp")
+    finally:
+        if locked is not None:
+            locked.chmod(0o755)
+
+    assert done.returncode == 1
+    assert str(machine.omp) in done.stderr
+    assert machine.server.enrollments == []  # type: ignore[attr-defined]
+    assert not machine.beacon.exists()
+
+
+def test_omp_with_another_target_directory_is_refused_before_anything_changes(
+    machine: Machine,
+) -> None:
+    # The extension always runs ~/.beacon/beacon-hook.sh: installed elsewhere, omp would report
+    # nothing while the install said it would.
+    elsewhere = machine.home / "elsewhere"
+
+    done = machine.install("--target-dir", str(elsewhere), "--omp")
+
+    assert done.returncode == 1
+    assert "--target-dir" in done.stderr
+    assert machine.server.enrollments == []  # type: ignore[attr-defined]
+    assert not elsewhere.exists()
+    assert not machine.omp.exists()
+
+
+def test_the_default_target_directory_spelled_out_is_accepted_with_omp(machine: Machine) -> None:
+    done = machine.install("--target-dir", f"{machine.home}/./.beacon/", "--omp")
+
+    assert done.returncode == 0, done.stderr
+    assert _extension(machine).read_text() == EXTENSION_V1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_an_extension_that_could_not_be_replaced_is_still_recognised_by_uninstall(
+    reporter: ModuleType, tmp_path: Path
+) -> None:
+    download = tmp_path / "download"
+    download.mkdir()
+    (download / EXTENSION).write_text(EXTENSION_V2)
+    kept = tmp_path / "beacon"
+    kept.mkdir()
+    (kept / EXTENSION).write_text(EXTENSION_V1)
+    extensions = tmp_path / "omp" / "extensions"
+    extensions.mkdir(parents=True)
+    (extensions / "beacon.ts").write_text(EXTENSION_V1)
+
+    extensions.chmod(0o555)  # the update of the installed copy fails
+    try:
+        with pytest.raises(PermissionError):
+            reporter.install_omp(download, kept, tmp_path / "omp", "https://beacon.example")
+    finally:
+        extensions.chmod(0o755)
+    reporter.uninstall_omp(kept, tmp_path / "omp")
+
+    assert not (extensions / "beacon.ts").exists()
+
+
 # --- the header command ---------------------------------------------------------
 
 
@@ -368,7 +451,10 @@ def _header_command(reporter: ModuleType, token_file: Path) -> str:
     return str(value[1:])
 
 
-@pytest.mark.parametrize("directory", ["plain", "with space", "it's quoted", "dollar$HOME `x`"])
+@pytest.mark.parametrize(
+    "directory",
+    ["plain", "with space", "it's quoted", "dollar$HOME `x`", "new\nline", "ünïcode ✓"],
+)
 def test_the_header_command_prints_exactly_the_bearer_header(
     reporter: ModuleType, tmp_path: Path, directory: str
 ) -> None:
@@ -456,9 +542,24 @@ def test_uninstall_leaves_an_extension_and_a_server_that_were_changed(machine: M
     assert (machine.omp / "mcp.json").read_text() == before
 
 
-def test_uninstall_leaves_a_foreign_server_of_the_same_name(machine: Machine) -> None:
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"type": "http", "url": "https://other.invalid/mcp"}, id="other-keys"),
+        # The same three keys as ours, but not this machine's header command.
+        pytest.param(
+            {
+                "type": "http",
+                "url": "https://other.invalid/mcp",
+                "headers": {"Authorization": "!printf 'Bearer %s' \"$THEIR_TOKEN\""},
+            },
+            id="same-shape",
+        ),
+    ],
+)
+def test_uninstall_leaves_a_foreign_server_of_the_same_name(machine: Machine, entry: dict) -> None:
     machine.omp.mkdir()
-    foreign = '{"mcpServers": {"beacon": {"type": "http", "url": "https://other.invalid/mcp"}}}'
+    foreign = json.dumps({"mcpServers": {"beacon": entry}})
     (machine.omp / "mcp.json").write_text(foreign)
 
     done = machine.run("uninstall", "--omp-dir", str(machine.omp))
@@ -497,7 +598,12 @@ def test_a_broken_mcp_file_does_not_stop_the_rest_of_the_uninstall(machine: Mach
         pytest.param({}, "home/.omp/agent", id="default"),
         pytest.param({"PI_CODING_AGENT_DIR": "~/elsewhere"}, "home/elsewhere", id="agent-dir"),
         pytest.param({"PI_CONFIG_DIR": ".omp-work"}, "home/.omp-work/agent", id="config-dir"),
+        # omp joins PI_CONFIG_DIR to the home directory even when it is absolute.
+        pytest.param({"PI_CONFIG_DIR": "/abs/.o"}, "home/abs/.o/agent", id="absolute-config-dir"),
         pytest.param({"OMP_PROFILE": "work"}, "home/.omp/profiles/work/agent", id="profile"),
+        pytest.param(
+            {"OMP_PROFILE": " w-2.x_y "}, "home/.omp/profiles/w-2.x_y/agent", id="trimmed"
+        ),
         pytest.param({"PI_PROFILE": "work"}, "home/.omp/profiles/work/agent", id="legacy-profile"),
         pytest.param(
             {"OMP_PROFILE": "work", "PI_PROFILE": "other"},
@@ -535,10 +641,12 @@ def test_an_explicit_directory_wins_over_the_environment(
     assert where == tmp_path / "mine"
 
 
-@pytest.mark.parametrize("name", ["..", "a/b", "a\\b", "."])
-def test_a_profile_name_cannot_leave_the_profiles_directory(
-    reporter: ModuleType, name: str
-) -> None:
+# Everything omp itself refuses ("Invalid OMP profile"), which includes every name that is not a
+# single path component.
+@pytest.mark.parametrize(
+    "name", ["..", "a/b", "a\\b", ".", "Work", "a.", "-a", "a b", "nul", "com1.txt", "a" * 65]
+)
+def test_a_profile_name_omp_refuses_is_refused(reporter: ModuleType, name: str) -> None:
     with pytest.raises(reporter.InstallError):
         reporter.omp_agent_dir(None, {"OMP_PROFILE": name})
 
