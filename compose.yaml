@@ -101,6 +101,33 @@ services:
   # Optional: Arize Phoenix, which stores and shows the LLM calls your model proxy traces.
   # Off unless you ask for it:  docker compose --profile tracing up -d
   # Setup, keys and privacy notes: docs/observability.md
+  #
+  # Compose reads every service of the file, even one whose profile is off, so a required-variable
+  # check (`:?`) in these two would stop a plain `docker compose up`. Instead the tracing secrets
+  # default to empty and phoenix-db-init refuses to go on without them, so Phoenix never starts.
+
+  # Runs before every Phoenix start, then exits: checks the tracing secrets, and gives Phoenix a
+  # Postgres role of its own (`phoenix`) that can use only the `phoenix` schema, never Beacon's
+  # tables. It connects as Beacon's superuser; the script is docker/phoenix-db-init.sql.
+  phoenix-db-init:
+    profiles: ["tracing"]
+    image: pgvector/pgvector:pg17
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-beacon}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-beacon}
+      PHOENIX_DB_PASSWORD: ${PHOENIX_DB_PASSWORD:-}
+      PHOENIX_ADMIN_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:-}
+      PHOENIX_SECRET: ${PHOENIX_SECRET:-}
+    volumes:
+      - ./docker/phoenix-db-init.sql:/phoenix-db-init.sql:ro
+    command: ["psql", "--no-psqlrc", "--quiet", "--file=/phoenix-db-init.sql"]
+
   phoenix:
     profiles: ["tracing"]
     # Pinned: a tracing store should not change under the data in it.
@@ -109,17 +136,18 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      phoenix-db-init:
+        condition: service_completed_successfully
     environment:
-      # Beacon's own Postgres server, in a schema of its own: no second database container.
-      PHOENIX_SQL_DATABASE_URL: postgresql://${POSTGRES_USER:-beacon}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-beacon}
-      PHOENIX_SQL_DATABASE_SCHEMA: phoenix
-      # Compose reads every service of the file, even one whose profile is off, so a required-variable
-      # check here would stop a plain `docker compose up`. Instead these default to empty, and Phoenix
-      # itself refuses to start without a secret (so the profile fails closed).
+      # Beacon's own Postgres server, as the role phoenix-db-init made: no second database
+      # container. The password goes into this URL, so use a hex one (openssl rand -hex 32).
+      # No PHOENIX_SQL_DATABASE_SCHEMA: the role's search_path puts Phoenix in the `phoenix`
+      # schema (docker/phoenix-db-init.sql says why).
+      PHOENIX_SQL_DATABASE_URL: postgresql://phoenix:${PHOENIX_DB_PASSWORD:-}@db:5432/${POSTGRES_DB:-beacon}
       PHOENIX_SECRET: ${PHOENIX_SECRET:-}
-      # The built-in admin's first password. Phoenix's own default, "admin", would let anyone on the network
-      # reset the admin account, so unless you set one it is the (long, random) PHOENIX_SECRET.
-      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:-${PHOENIX_SECRET:-}}
+      # The built-in admin's first password, required. Phoenix's own default, "admin", would let
+      # anyone on the network reset the admin account.
+      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:-}
       # Traces hold prompt text: keep them for a limited time, and send nothing to Arize.
       PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: ${PHOENIX_RETENTION_DAYS:-30}
       PHOENIX_TELEMETRY_ENABLED: "false"

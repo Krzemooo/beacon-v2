@@ -10,8 +10,8 @@ Without the settings below nothing changes: no Phoenix, no extra traffic, no tab
 tab then says tracing is off.
 
 Code: `backend/src/beacon/llm/` (the Phoenix client and the span reader), `api/llm.py` (the
-endpoints), the panel's `views/audit/LlmCallsTab.tsx`. Setup files: the `tracing` profile in `compose.yaml` and
-`docker/phoenix-keys.sh`.
+endpoints), the panel's `views/audit/LlmCallsTab.tsx`. Setup files: the `tracing` profile in `compose.yaml`,
+`docker/phoenix-db-init.sql` and `docker/phoenix-keys.sh`.
 
 ```mermaid
 flowchart LR
@@ -43,23 +43,29 @@ response.
 Phoenix is an optional compose service (`profile: tracing`), so one file still starts
 everything, and a plain `docker compose up -d` is unchanged.
 
-1. In `.env` set `PHOENIX_SECRET` (generate it with `openssl rand -hex 32`). Phoenix signs its
-   login tokens with it and will not start without it. The built-in admin (`admin@localhost`) gets
-   `PHOENIX_ADMIN_PASSWORD` as its first password, or `PHOENIX_SECRET` when you leave that unset;
-   never Phoenix's own default, which would let anyone on the network take the admin account.
-   Avoid `$` in either value, compose reads it.
+1. Create the three secrets the profile needs: `docker/phoenix-keys.sh --init-secrets`. It writes
+   whichever of these is not in `.env` yet (each one `openssl rand -hex 32`), never changes one
+   that is set, and prints none of them:
 
-   ```
-   PHOENIX_SECRET=...
-   ```
+   | Variable | What it is |
+   |---|---|
+   | `PHOENIX_SECRET` | Phoenix signs its login tokens with it. |
+   | `PHOENIX_DB_PASSWORD` | The password of Phoenix's own Postgres role (next section). It goes into a URL, so keep to hex. |
+   | `PHOENIX_ADMIN_PASSWORD` | The first password of the built-in admin (`admin@localhost`). |
 
-2. Start it: `docker compose --profile tracing up -d`. Phoenix uses Beacon's Postgres server in a
-   schema of its own (`phoenix`), keeps traces for 30 days (`PHOENIX_RETENTION_DAYS`), sends no
-   usage data to Arize and asks for a login. The UI, the REST API and the trace collector are one
-   port, `6006` (`PHOENIX_PORT`).
+   You can also set them by hand (avoid `$`: compose reads it). The profile refuses to start
+   Phoenix when one is missing, when the admin password is Phoenix's own default (`admin`, which
+   would let anyone on the network take the admin account) or the same as one of the other two,
+   or when the database password has a character other than letters, digits, `.`, `_`, `~`, `-`.
+2. Start it: `docker compose --profile tracing up -d`. First a one-shot service,
+   `phoenix-db-init`, checks the secrets and prepares Phoenix's database role; then Phoenix
+   starts. It uses Beacon's Postgres server in a schema of its own (`phoenix`), keeps traces for
+   30 days (`PHOENIX_RETENTION_DAYS`), sends no usage data to Arize and asks for a login. The UI,
+   the REST API and the trace collector are one port, `6006` (`PHOENIX_PORT`). If Phoenix does not
+   start, `docker compose logs phoenix-db-init` says why.
 3. Create the keys: `docker/phoenix-keys.sh`. It logs in as the built-in admin
-   (`admin@localhost`, with the first password above), creates a read-only user and a key for it, creates a
-   key for exporting traces, and writes both into `.env` without printing them:
+   (`admin@localhost`, with `PHOENIX_ADMIN_PASSWORD`), creates a read-only user and a key for it,
+   creates a key for exporting traces, and writes both into `.env` without printing them:
    `BEACON_PHOENIX_API_KEY` (Beacon reads with it) and `PHOENIX_EXPORT_API_KEY` (your proxy
    exports with it). Run it in your own terminal. Running it again **rotates** both keys: the
    old ones stop working, which is also how you replace a leaked one.
@@ -74,11 +80,42 @@ everything, and a plain `docker compose up -d` is unchanged.
 5. Point the proxy at Phoenix (next section).
 
 The first time you sign in to Phoenix's own page, it asks the built-in admin to choose a new
-password (that is Phoenix's rule for a password that came from configuration). Do it before
-you rely on that login; the API keys do not depend on it.
+password (that is Phoenix's rule for a password that came from configuration). Put the new one
+in `PHOENIX_ADMIN_PASSWORD` too: `docker/phoenix-keys.sh` logs in with it. The keys it made
+keep working either way.
 
 Phoenix on another machine works the same way without the profile: set `BEACON_PHOENIX_URL` to
 its address and use keys you created there.
+
+### Phoenix's database role
+
+Phoenix does not connect as Beacon's database user (a superuser). `phoenix-db-init`
+(`docker/phoenix-db-init.sql`) gives it a role of its own, `phoenix`: it can log in, owns the
+`phoenix` schema and everything in it, and nothing more. It cannot read or change Beacon's
+tables, create tables outside its schema, create schemas, roles or databases, or read password
+hashes. The service runs before every start of the profile and changes nothing when all is in
+place, except the role's password: change `PHOENIX_DB_PASSWORD` and run
+`docker compose --profile tracing up -d` again to rotate it.
+
+Phoenix finds its schema through the role's `search_path` instead of its
+`PHOENIX_SQL_DATABASE_SCHEMA` setting. With that setting Phoenix creates its schema on every
+start, which needs the right to create schemas in Beacon's whole database; the role does not
+get that right.
+
+### Moving an existing install to its own role
+
+An install that ran the profile before this change has Phoenix's tables in the `phoenix` schema,
+owned by Beacon's database user. To move it:
+
+1. `docker/phoenix-keys.sh --init-secrets` (adds `PHOENIX_DB_PASSWORD` and, unless you set
+   one, `PHOENIX_ADMIN_PASSWORD`; `PHOENIX_SECRET` stays).
+2. `docker compose --profile tracing up -d`. `phoenix-db-init` creates the role and hands it the
+   schema and everything in it; Phoenix restarts as that role and keeps its traces, projects,
+   users and keys. The keys in `.env` keep working.
+3. If the admin's password is not `PHOENIX_ADMIN_PASSWORD` (for example, it is still
+   `PHOENIX_SECRET`, which the old setup used when no admin password was set), sign in to Phoenix
+   with the current one and change it to `PHOENIX_ADMIN_PASSWORD`. Until then
+   `docker/phoenix-keys.sh` cannot log in; nothing else depends on it.
 
 ## Exporting from LiteLLM
 
@@ -143,9 +180,15 @@ to the trace store:
 
 - Phoenix idles at about 470 MiB of memory, more than the rest of the compose stack together,
   and its image is about 1.4 GB. It runs on arm64 and amd64.
-- It shares Beacon's Postgres server. A very high trace volume would compete with Beacon for
-  that server; the alternative is a Phoenix of its own (leave the profile off and set
-  `BEACON_PHOENIX_URL`), or SQLite on a volume.
+- It shares Beacon's Postgres server and database, as its own role (`phoenix`). That role cannot
+  read or change Beacon's tables or create roles or databases. It can still connect to Beacon's
+  database, and Postgres has no permission for what comes with that: it can `LISTEN` on Beacon's
+  live-update channel, whose messages carry session summaries; `NOTIFY` on Beacon's channels,
+  which puts made-up live updates in open panels and closes machine agents' connections; and
+  hold the advisory locks Beacon's ledger and AI chat take. A fully separate Phoenix needs a
+  database of its own, a possible later step.
+- A very high trace volume would compete with Beacon for that server; the alternative is a
+  Phoenix of its own (leave the profile off and set `BEACON_PHOENIX_URL`), or SQLite on a volume.
 - The image tag is pinned (`22.1.0`). Move it on purpose: a new Phoenix version migrates its
   schema, so back up the database first.
 - Phoenix is under the Elastic License 2.0: free to self-host and to use, not to offer as a
