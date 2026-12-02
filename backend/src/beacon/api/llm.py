@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from beacon.api.deps import CurrentUser
 from beacon.errors import BadGateway, Conflict, NotFound, Unprocessable
-from beacon.llm.masking import mask_call, mask_detail
+from beacon.llm.masking import mask_calls, mask_detail
 from beacon.llm.phoenix import InvalidCursor, PhoenixClient, PhoenixError
 from beacon.llm.spans import SPAN_ID_PATTERN, CallStatus
 
@@ -129,8 +129,11 @@ async def list_calls(
         raise Unprocessable(exc.reason) from None
     except PhoenixError:
         raise BadGateway(UPSTREAM_FAILED) from None
+    # A hundred calls whose fields each end in "…" take a while to scan (the
+    # scanner then looks for a cut secret): not on the event loop either.
+    calls = await run_in_threadpool(mask_calls, page.calls)
     return LlmCallPage(
-        calls=[LlmCall.model_validate(mask_call(call)) for call in page.calls],
+        calls=[LlmCall.model_validate(call) for call in calls],
         next_cursor=page.next_cursor,
     )
 
