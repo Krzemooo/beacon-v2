@@ -8,29 +8,39 @@
  *
  * Rules this file keeps, all learned from omp's real behaviour:
  * - Nothing may throw out of a handler: a throw in `tool_call` blocks the tool, and a late throw
- *   outside a handler kills the whole omp session. Every handler is wrapped (`guard`), and the
+ *   outside a handler kills the whole omp session. Every handler catches everything, and the
  *   only deferred work is the serial hook queue, which catches everything itself.
- * - Handlers never wait for Beacon. Each event is queued per session and the hook runs in the
- *   background, one at a time per session so that PreToolUse is reported before its PostToolUse.
- *   Only `session_shutdown` waits (briefly) so that SessionEnd leaves before omp exits.
+ * - Each event is queued per session and the hook runs in the background, one at a time per
+ *   session so that PreToolUse is reported before its PostToolUse. Only three handlers wait, each
+ *   for at most `answerWaitMs` (or `shutdownMs`): `before_agent_start` and `session_stop` for
+ *   Beacon's answer (only when the reporter will ask for one), `session_shutdown` so that
+ *   SessionEnd leaves before omp exits.
  * - Only omp's main session reports. Subagents run in the same process, with their own session
  *   ids, and would otherwise appear in Beacon as sessions of their own.
  * - All state is keyed by omp's session id: one process can hold several sessions over time
  *   (`/new`, fork, branch, resume) and module scope is shared by all of them and by subagents.
  *
- * Environment:
- * - `BEACON_OMP=0` turns the extension off entirely.
+ * Beacon's answers (context for the model, already fenced by Beacon as untrusted data) go into
+ * the session only through the channels omp was seen to deliver: a `before_agent_start` message
+ * (UserPromptSubmit), a `session_stop` continuation (Stop) and `sendMessage` with `nextTurn`
+ * (SessionStart, and any answer that came too late). The text is never printed or executed here.
+ *
+ * Environment (also read from `~/.beacon/env`, which the hook sources over omp's environment):
+ * - `BEACON_OMP=0` turns the extension off entirely (read when omp starts).
+ * - `BEACON_OMP_CONTEXT`, `BEACON_OMP_DIRECTIVES`: what the reporter lets Beacon answer; the
+ *   extension reads them only to know whether there is an answer worth waiting for.
  * - `BEACON_OMP_HOOK` replaces the path of the hook script (default `~/.beacon/beacon-hook.sh`),
- *   for tests and for trying a Beacon setup without touching `~/.beacon`.
+ *   for tests and for trying a Beacon setup without touching `~/.beacon`; only from omp's
+ *   environment.
  *
  * The file is self-contained on purpose: omp loads it as a single module, and anything it imported
  * besides Bun and node builtins could be missing on the machine. The named exports exist only for
  * the tests; omp calls the default export.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 // --- Beacon's side: hook names and payload ------------------------------------------------------
 
@@ -355,7 +365,14 @@ export class Tracker {
 		}
 		// `/move` changes the directory without an event; every event reports the current one.
 		state.lastCwd = info.cwd;
+		// omp's ctx already names the new session in the events after a switch.
+		this.currentId = info.sessionId;
 		return state;
+	}
+
+	/** True while `sessionId` is the main session's live session: an answer for it may be injected. */
+	isCurrent(sessionId: string): boolean {
+		return this.currentId === sessionId && !this.ended.has(sessionId);
 	}
 
 	private live(info: EventInfo): SessionState | undefined {
@@ -680,6 +697,8 @@ export interface Job {
 	hook: HookType;
 	payload: Payload;
 	timers: Timers;
+	/** Set when a handler waits for this job: called once with Beacon's answer, or undefined. */
+	done?: (answer: HookAnswer | undefined) => void;
 }
 
 // Under backlog these go first: the next tool event says the same thing ("working"), while a lost
@@ -855,8 +874,19 @@ export interface DispatcherOptions extends TransportOptions {
 	queueLimit: number;
 	/** The longest `session_shutdown` waits for the queue; omp gives all shutdown handlers 2 s. */
 	shutdownMs: number;
-	/** What to do with Beacon's answer. Not acted on yet: a later change injects context into omp. */
+	/** What to do with an answer nobody waits for (SessionStart's, or one that came too late). */
 	onAnswer: (job: Job, answer: HookAnswer) => void;
+}
+
+// The hooks Beacon may answer for omp, and the most text it sends (the reporter refuses more).
+const ANSWER_HOOKS: Partial<Record<HookType, true>> = { SessionStart: true, UserPromptSubmit: true, Stop: true };
+const MAX_ANSWER_CHARS = 10_000;
+
+/** The answer if it is one for this job's hook and of an acceptable size, else undefined. */
+export function answerFor(hook: HookType, answer: HookAnswer | undefined): HookAnswer | undefined {
+	if (!answer || answer.hookEventName !== hook || !ANSWER_HOOKS[hook]) return undefined;
+	const text = answer.additionalContext;
+	return text.trim() && text.length <= MAX_ANSWER_CHARS ? answer : undefined;
 }
 
 /** One `HookQueue` per session id, so a slow hook in one session never holds up another. */
@@ -866,9 +896,14 @@ export class Dispatcher {
 	constructor(private readonly options: DispatcherOptions) {}
 
 	private async run(job: Job): Promise<void> {
-		const stdout = await runHook(job, this.options);
-		const answer = parseHookAnswer(stdout);
-		if (answer) this.options.onAnswer(job, answer);
+		let answer: HookAnswer | undefined;
+		try {
+			answer = answerFor(job.hook, parseHookAnswer(await runHook(job, this.options)));
+		} finally {
+			// A waiting handler learns at once that there is no answer, instead of at its deadline.
+			if (job.done) job.done(answer);
+			else if (answer) this.options.onAnswer(job, answer);
+		}
 	}
 
 	send(job: Job): void {
@@ -920,6 +955,8 @@ export interface PiLike {
 	on(event: string, handler: (event: unknown, ctx: unknown) => unknown): void;
 	logger?: { warn?: (message: string) => void };
 	getAllTools?: () => unknown;
+	/** Adds a message to the session; available once omp has started the session. */
+	sendMessage?: (message: Json, options: Json) => unknown;
 	/** omp's package exports; `toolCommandCallName` is the parser omp uses to dispatch tool commands. */
 	pi?: { toolCommandCallName?: (call: { name: string; arguments: Json }) => unknown };
 }
@@ -1018,31 +1055,89 @@ export interface ReporterOptions {
 	timeoutMs: number;
 	queueLimit: number;
 	shutdownMs: number;
-	onAnswer?: DispatcherOptions["onAnswer"];
+	/** The longest `before_agent_start` and `session_stop` wait for Beacon's answer. */
+	answerWaitMs: number;
+	/** The `BEACON_OMP*` switches as the hook will see them, read again at each use. */
+	switches: () => Switches;
 }
 
-export function defaultOptions(env: Record<string, string | undefined> = process.env): ReporterOptions {
+export type Switches = Record<string, string | undefined>;
+
+/**
+ * The `BEACON_OMP*` lines of an env file in the form `~/.beacon/env` uses (`KEY=value`,
+ * optionally `export` and quotes). Nothing is expanded or executed: the extension only needs to
+ * know the same switches the reporter will see after `beacon-hook.sh` sources that file.
+ */
+export function parseEnvSwitches(text: string): Switches {
+	const out: Switches = {};
+	for (const line of text.split("\n")) {
+		const match = line.match(/^\s*(?:export\s+)?(BEACON_OMP[A-Z_]*)=(.*)$/);
+		if (!match) continue;
+		let value = match[2].trim();
+		const quoted = value.match(/^(["'])(.*)\1$/);
+		if (quoted) value = quoted[2];
+		out[match[1]] = value;
+	}
+	return out;
+}
+
+/**
+ * The switches the reporter will see: omp's environment, overridden by the env file, because
+ * `beacon-hook.sh` sources that file (`BEACON_ENV_FILE`, else `env` next to the hook) over it.
+ */
+export function readSwitches(env: Switches, hookPath: string): Switches {
+	const own: Switches = {};
+	for (const key of Object.keys(env)) if (key.startsWith("BEACON_OMP")) own[key] = env[key];
+	try {
+		const file = env.BEACON_ENV_FILE || join(dirname(hookPath), "env");
+		return { ...own, ...parseEnvSwitches(readFileSync(file, "utf8")) };
+	} catch {
+		return own;
+	}
+}
+
+/** The reporter's `_switch`: unset or empty means the default; on only for 1/true/yes/on. */
+function switchOn(switches: Switches, name: string, fallback: boolean): boolean {
+	const value = switches[name];
+	if (value === undefined || value === "") return fallback;
+	return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
+}
+
+/** What the reporter will offer Beacon for omp (`X-Beacon-Hook-Output`); never `permissions`. */
+export function capabilities(switches: Switches): string[] {
+	const caps: string[] = [];
+	if (switchOn(switches, "BEACON_OMP_CONTEXT", true)) caps.push("context");
+	if (switchOn(switches, "BEACON_OMP_DIRECTIVES", false)) caps.push("directives");
+	return caps;
+}
+
+export function defaultOptions(env: Switches = process.env): ReporterOptions {
+	const hookPath = env.BEACON_OMP_HOOK || join(homedir(), ".beacon", "beacon-hook.sh");
 	return {
-		hookPath: env.BEACON_OMP_HOOK || join(homedir(), ".beacon", "beacon-hook.sh"),
+		hookPath,
 		timeoutMs: 5000,
 		queueLimit: 64,
 		shutdownMs: 1500,
+		answerWaitMs: 1500,
+		switches: () => readSwitches(env, hookPath),
 	};
 }
 
+/** The `customType` of every message this extension adds to an omp session. */
+export const CUSTOM_TYPE = "beacon";
+
 type Handler = (tracker: Tracker, info: EventInfo, event: Json, ctx: CtxLike) => Emission[];
 
-// omp event -> the tracker rule for it. `session_shutdown` is wired separately: it waits.
+// omp event -> the tracker rule for it. `before_agent_start`, `session_stop` and
+// `session_shutdown` are wired separately: they may wait.
 const HANDLERS: Record<string, Handler> = {
 	session_start: (t, info, _e, ctx) => t.sessionStart(info, hasHistory(ctx)),
 	session_switch: (t, info, e) => t.sessionSwitch(info, e),
 	session_branch: (t, info, e) => t.sessionSwitch(info, e),
 	session_clear: (t, info) => t.sessionClear(info),
 	input: (t, info, e) => t.input(info, e),
-	before_agent_start: (t, info, e) => t.beforeAgentStart(info, e),
 	agent_start: (t, info) => t.agentStart(info),
 	agent_end: (t, info, e) => t.agentEnd(info, e),
-	session_stop: (t, info, e) => t.sessionStop(info, e),
 	tool_call: (t, info, e) => t.toolCall(info, e),
 	tool_execution_start: (t, info, e) => t.toolExecutionStart(info, e),
 	tool_approval_requested: (t, info, e) => t.toolApprovalRequested(info, e),
@@ -1050,6 +1145,11 @@ const HANDLERS: Record<string, Handler> = {
 	tool_execution_end: (t, info, e) => t.toolExecutionEnd(info, e),
 	auto_retry_start: (t, info, e) => t.autoRetryStart(info, e),
 };
+
+interface WaitedAnswer {
+	sessionId: string;
+	answer: HookAnswer | undefined;
+}
 
 /** Wires the reporter into `pi`. The default export calls this with the real options. */
 export function register(pi: PiLike, options: ReporterOptions): { tracker: Tracker; dispatcher: Dispatcher } {
@@ -1064,24 +1164,85 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		}
 	};
 	const tracker = new Tracker(hostTools(pi));
-	const dispatcher = new Dispatcher({
-		...options,
-		log,
-		onAnswer: options.onAnswer ?? (() => undefined),
-	});
 
-	/** Runs one tracker rule for an event of the main session; true when it was the main session. */
-	const handle = (event: unknown, rawCtx: unknown, rule: Handler): boolean => {
+	// Whether the human sees what Beacon added. A task brief (or its withdrawal) only ever comes
+	// when this machine accepts directives, and changes what the session works on: it is shown.
+	// With context only, the answer is notes and a digest for the model, and stays out of sight.
+	const display = (): boolean => capabilities(options.switches()).includes("directives");
+
+	/**
+	 * The channel for an answer that arrives while nothing waits for it (SessionStart's, or a
+	 * prompt's or Stop's that missed its deadline: Beacon has already handed out a brief by then,
+	 * so dropping it would lose it). `nextTurn` without `triggerTurn` is the channel omp was seen
+	 * to deliver safely at any time: into the next model request, starting no turn.
+	 */
+	const deliverLater = (job: Job, answer: HookAnswer): void => {
+		if (!tracker.isCurrent(job.sessionId)) return; // the session was replaced or has ended
+		try {
+			const sent: unknown = pi.sendMessage?.(
+				{ customType: CUSTOM_TYPE, content: answer.additionalContext, display: display() },
+				{ deliverAs: "nextTurn" },
+			);
+			// Never leave a rejection unhandled: outside a handler it would end the omp session.
+			Promise.resolve(sent).catch((error) => log("send", `Beacon's answer was not delivered: ${String(error)}`));
+		} catch (error) {
+			log("send", `Beacon's answer was not delivered: ${String(error)}`);
+		}
+	};
+	const dispatcher = new Dispatcher({ ...options, log, onAnswer: deliverLater });
+
+	/** Makes `job` report its answer to the returned promise, which settles by `answerWaitMs`. */
+	const waitFor = (job: Job): Promise<WaitedAnswer> => {
+		const { promise, resolve } = Promise.withResolvers<WaitedAnswer>();
+		let waiting = true;
+		const timer = job.timers.set(() => {
+			waiting = false;
+			resolve({ sessionId: job.sessionId, answer: undefined });
+		}, options.answerWaitMs);
+		job.done = (answer) => {
+			if (!waiting) {
+				if (answer) deliverLater(job, answer);
+				return;
+			}
+			waiting = false;
+			job.timers.clear(timer);
+			resolve({ sessionId: job.sessionId, answer });
+		};
+		return promise;
+	};
+
+	/**
+	 * Runs one tracker rule for an event of the main session and queues what it reports. With
+	 * `wait`, the job of that hook also gets a waiter, but only when the reporter will ask Beacon
+	 * for an answer at all (no capability, no answer: then nothing waits). `main` is false for
+	 * other sessions, which never report.
+	 */
+	const handle = (
+		event: unknown,
+		rawCtx: unknown,
+		rule: Handler,
+		wait?: HookType,
+	): { main: boolean; answer?: Promise<WaitedAnswer> } => {
 		const ctx: CtxLike = isObject(rawCtx) ? rawCtx : {};
-		if (ctx.agent?.kind !== "main") return false;
+		if (ctx.agent?.kind !== "main") return { main: false };
 		const info = eventInfo(ctx);
-		if (!info) return true;
+		if (!info) return { main: true };
 		const emissions = rule(tracker, info, isObject(event) ? event : {}, ctx);
 		const timers = ctxTimers(ctx);
+		let answer: Promise<WaitedAnswer> | undefined;
 		for (const { hook, payload } of emissions) {
-			dispatcher.send({ sessionId: payload.session_id, hook, payload, timers });
+			const job: Job = { sessionId: payload.session_id, hook, payload, timers };
+			if (hook === wait && capabilities(options.switches()).length > 0) answer = waitFor(job);
+			dispatcher.send(job);
 		}
-		return true;
+		return { main: true, answer };
+	};
+
+	/** The answer a handler waited for, if it still belongs to the live session. */
+	const freshAnswer = async (pending: Promise<WaitedAnswer> | undefined): Promise<HookAnswer | undefined> => {
+		if (!pending) return undefined;
+		const { sessionId, answer } = await pending;
+		return answer && tracker.isCurrent(sessionId) ? answer : undefined;
 	};
 
 	for (const [name, rule] of Object.entries(HANDLERS)) {
@@ -1096,9 +1257,35 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		});
 	}
 
+	// The model request for a prompt is built right after this handler returns, so Beacon's answer
+	// (a withdrawn task) is awaited, briefly, and goes in as a message of that same prompt.
+	pi.on("before_agent_start", async (event, ctx) => {
+		try {
+			const { answer } = handle(event, ctx, (t, info, e) => t.beforeAgentStart(info, e), "UserPromptSubmit");
+			const fresh = await freshAnswer(answer);
+			if (fresh) return { message: { customType: CUSTOM_TYPE, content: fresh.additionalContext, display: display() } };
+		} catch (error) {
+			log("handler:before_agent_start", `before_agent_start handler failed: ${String(error)}`);
+		}
+		return undefined;
+	});
+
+	// A Stop answer (a task brief, or a note on what to record) keeps the session going for one
+	// more run; omp runs it and ends that run with its own `session_stop` (stop_hook_active true).
+	pi.on("session_stop", async (event, ctx) => {
+		try {
+			const { answer } = handle(event, ctx, (t, info, e) => t.sessionStop(info, e), "Stop");
+			const fresh = await freshAnswer(answer);
+			if (fresh) return { continue: true, additionalContext: fresh.additionalContext };
+		} catch (error) {
+			log("handler:session_stop", `session_stop handler failed: ${String(error)}`);
+		}
+		return undefined;
+	});
+
 	pi.on("session_shutdown", async (event, rawCtx) => {
 		try {
-			if (handle(event, rawCtx, (t, info) => t.sessionShutdown(info))) await dispatcher.flush();
+			if (handle(event, rawCtx, (t, info) => t.sessionShutdown(info)).main) await dispatcher.flush();
 		} catch (error) {
 			log("handler:session_shutdown", `session_shutdown handler failed: ${String(error)}`);
 		}
@@ -1109,9 +1296,11 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 }
 
 export default function beacon(pi: PiLike): void {
-	if (process.env.BEACON_OMP === "0") return;
 	try {
-		register(pi, defaultOptions());
+		const options = defaultOptions();
+		// The same switch the reporter would see, so `BEACON_OMP=0` in ~/.beacon/env works too.
+		if (!switchOn(options.switches(), "BEACON_OMP", true)) return;
+		register(pi, options);
 	} catch {
 		// A broken reporter must never stop omp from starting.
 	}

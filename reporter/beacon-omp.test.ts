@@ -11,19 +11,22 @@ import { join } from "node:path";
 import beacon, {
 	type Emission,
 	type EventInfo,
-	type HookAnswer,
 	HookQueue,
 	type Job,
 	type PiLike,
 	type ReporterOptions,
 	type Timers,
 	Tracker,
+	answerFor,
 	bounded,
+	capabilities,
 	claudeToolInput,
 	claudeToolName,
 	claudeToolResponse,
 	defaultOptions,
+	parseEnvSwitches,
 	parseHookAnswer,
+	readSwitches,
 	register,
 	sessionIdFromFile,
 } from "./beacon-omp";
@@ -571,18 +574,22 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 function fakePi(extra: Partial<PiLike> = {}) {
 	const handlers = new Map<string, Handler>();
 	const warnings: string[] = [];
+	const sent: Array<{ message: Record<string, unknown>; options: Record<string, unknown> }> = [];
 	const pi: PiLike = {
 		on: (event, handler) => {
 			handlers.set(event, handler);
 		},
 		logger: { warn: (message) => warnings.push(message) },
 		getAllTools: () => [{ name: "mcp__srv_shout", mcpServerName: "srv", mcpToolName: "shout" }],
+		sendMessage: (message, options) => {
+			sent.push({ message, options });
+		},
 		pi: { toolCommandCallName: (call) => (String(call.arguments.command).startsWith("mcp__") ? "mcp__srv_shout" : undefined) },
 		...extra,
 	};
 	const fire = (event: string, payload: Record<string, unknown> = {}, ctx: unknown = mainCtx()) =>
 		handlers.get(event)?.({ type: event, ...payload }, ctx);
-	return { pi, handlers, warnings, fire };
+	return { pi, handlers, warnings, sent, fire };
 }
 
 function mainCtx(kind = "main", sessionId = ID) {
@@ -599,8 +606,17 @@ function mainCtx(kind = "main", sessionId = ID) {
 	};
 }
 
+/** Options for a test; by default the reporter would ask Beacon for nothing, so nothing waits. */
 function options(hookPath: string, overrides: Partial<ReporterOptions> = {}): ReporterOptions {
-	return { hookPath, timeoutMs: 5000, queueLimit: 64, shutdownMs: 1500, ...overrides };
+	return {
+		hookPath,
+		timeoutMs: 5000,
+		queueLimit: 64,
+		shutdownMs: 1500,
+		answerWaitMs: 5000,
+		switches: () => ({ BEACON_OMP_CONTEXT: "0" }),
+		...overrides,
+	};
 }
 
 describe("wiring", () => {
@@ -660,7 +676,7 @@ describe("wiring", () => {
 			},
 		};
 		for (const event of ["session_start", "tool_call", "tool_result", "agent_end", "session_stop"]) {
-			expect(fire(event, { toolName: "bash", toolCallId: "c1", input: { command: "x" } }, broken)).toBeUndefined();
+			expect(await fire(event, { toolName: "bash", toolCallId: "c1", input: { command: "x" } }, broken)).toBeUndefined();
 		}
 		expect(await fire("session_shutdown", {}, broken)).toBeUndefined();
 		expect(warnings.length).toBeGreaterThan(0);
@@ -693,16 +709,15 @@ describe("wiring", () => {
 	});
 
 	test("a hung hook is killed at the timeout and the queue goes on", async () => {
-		const marker = join(dir, "hung-hook-done");
-		const hook = fakeHook(`[ "$1" = SessionStart ] && sleep 5 && touch '${marker}'`);
+		// `exec`: the killed process is the sleep itself, so nothing outlives the test.
+		const hook = fakeHook(`[ "$1" = SessionStart ] && exec sleep 30`);
 		const { pi, fire } = fakePi();
-		const { dispatcher } = register(pi, options(hook.path, { timeoutMs: 100 }));
+		const { dispatcher } = register(pi, options(hook.path, { timeoutMs: 1000 }));
 		fire("session_start");
 		fire("before_agent_start", { reason: "prompt", prompt: "hi" });
 		await dispatcher.queue(ID)?.idle();
-		// The prompt went through while the hung hook never finished.
-		expect(recorded(hook.log).map((r) => r.hook)).toContain("UserPromptSubmit");
-		expect(existsSync(marker)).toBe(false);
+		// The prompt went through although the SessionStart hook never finished.
+		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["SessionStart", "UserPromptSubmit"]);
 	});
 
 	test("shutdown waits only so long, then starts SessionEnd without waiting", async () => {
@@ -718,35 +733,214 @@ describe("wiring", () => {
 		await fire("session_shutdown");
 		// Returned while the Stop hook was still running.
 		expect(existsSync(marker)).toBe(false);
-		await until(() => recorded(hook.log).some((r) => r.hook === "SessionEnd"));
+		// What had not started by the deadline was started detached, possibly the Stop as well.
+		const logged = (name: string) => recorded(hook.log).some((r) => r.hook === name);
+		await until(() => logged("SessionEnd") && logged("Stop"));
 		const got = recorded(hook.log).map((r) => r.hook);
 		expect(got).toContain("SessionEnd");
 		expect(got).toContain("Stop");
 	});
 
-	test("Beacon's answer is parsed and handed to the answer seam", async () => {
-		const answer = JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: "hello" } });
-		const hook = fakeHook(`printf '%s' '${answer}'`);
-		const { pi, fire } = fakePi();
-		const answers: HookAnswer[] = [];
-		const { dispatcher } = register(pi, { ...options(hook.path), onAnswer: (_job, a) => answers.push(a) });
-		fire("session_start");
-		await dispatcher.queue(ID)?.idle();
-		expect(answers).toEqual([{ hookEventName: "SessionStart", additionalContext: "hello" }]);
-	});
-
-	test("BEACON_OMP=0 turns the extension off; BEACON_OMP_HOOK moves the script", () => {
-		const { pi, handlers } = fakePi();
-		const saved = process.env.BEACON_OMP;
-		process.env.BEACON_OMP = "0";
+	test("BEACON_OMP=0 turns the extension off, from omp's environment or the env file", () => {
+		const saved = { off: process.env.BEACON_OMP, hook: process.env.BEACON_OMP_HOOK };
+		const restore = () => {
+			for (const [key, value] of [
+				["BEACON_OMP", saved.off],
+				["BEACON_OMP_HOOK", saved.hook],
+			] as const) {
+				if (value === undefined) delete process.env[key];
+				else process.env[key] = value;
+			}
+		};
+		const home = mkdtempSync(join(dir, "home-"));
 		try {
-			beacon(pi);
+			process.env.BEACON_OMP_HOOK = join(home, "beacon-hook.sh");
+			process.env.BEACON_OMP = "0";
+			const fromEnv = fakePi();
+			beacon(fromEnv.pi);
+			expect(fromEnv.handlers.size).toBe(0);
+
+			delete process.env.BEACON_OMP;
+			writeFileSync(join(home, "env"), "BEACON_URL=http://beacon.example\nBEACON_OMP=0\n");
+			const fromFile = fakePi();
+			beacon(fromFile.pi);
+			expect(fromFile.handlers.size).toBe(0);
+
+			writeFileSync(join(home, "env"), "BEACON_URL=http://beacon.example\n");
+			const on = fakePi();
+			beacon(on.pi);
+			expect(on.handlers.size).toBeGreaterThan(0);
 		} finally {
-			if (saved === undefined) delete process.env.BEACON_OMP;
-			else process.env.BEACON_OMP = saved;
+			restore();
 		}
-		expect(handlers.size).toBe(0);
 		expect(defaultOptions({ BEACON_OMP_HOOK: "/x/hook.sh" }).hookPath).toBe("/x/hook.sh");
 		expect(defaultOptions({}).hookPath.endsWith(join(".beacon", "beacon-hook.sh"))).toBe(true);
+	});
+});
+
+describe("switches", () => {
+	test("the env file is read the way beacon-hook.sh sources it, BEACON_OMP* only", () => {
+		expect(
+			parseEnvSwitches(
+				"BEACON_URL=http://x\nexport BEACON_OMP_DIRECTIVES='1'\nBEACON_OMP_CONTEXT=\"0\"\n# BEACON_OMP=0\nBEACON_OMP_X=$(rm -rf /)\n",
+			),
+		).toEqual({ BEACON_OMP_DIRECTIVES: "1", BEACON_OMP_CONTEXT: "0", BEACON_OMP_X: "$(rm -rf /)" });
+		const home = mkdtempSync(join(dir, "switches-"));
+		writeFileSync(join(home, "env"), "BEACON_OMP_CONTEXT=0\n");
+		const hook = join(home, "beacon-hook.sh");
+		// The file wins over omp's environment, as it does for the hook that sources it.
+		expect(readSwitches({ BEACON_OMP_CONTEXT: "1", BEACON_OMP_DIRECTIVES: "1", HOME: "/h" }, hook)).toEqual({
+			BEACON_OMP_CONTEXT: "0",
+			BEACON_OMP_DIRECTIVES: "1",
+		});
+		expect(readSwitches({ BEACON_ENV_FILE: join(home, "nope") }, hook)).toEqual({});
+	});
+
+	test("capabilities match the reporter's: context on by default, directives off, never permissions", () => {
+		expect(capabilities({})).toEqual(["context"]);
+		expect(capabilities({ BEACON_OMP_CONTEXT: "0" })).toEqual([]);
+		expect(capabilities({ BEACON_OMP_CONTEXT: "", BEACON_OMP_DIRECTIVES: " Yes " })).toEqual(["context", "directives"]);
+		expect(capabilities({ BEACON_OMP_CONTEXT: "maybe", BEACON_PERMISSIONS: "1" })).toEqual([]);
+	});
+
+	test("only a sized answer for the job's own hook counts", () => {
+		const note = (hookEventName: string, additionalContext = "note") => ({ hookEventName, additionalContext });
+		expect(answerFor("Stop", note("Stop"))).toEqual(note("Stop"));
+		expect(answerFor("Stop", note("SessionStart"))).toBeUndefined();
+		expect(answerFor("PreToolUse", note("PreToolUse"))).toBeUndefined();
+		expect(answerFor("Stop", note("Stop", "  "))).toBeUndefined();
+		expect(answerFor("Stop", note("Stop", "x".repeat(10_001)))).toBeUndefined();
+	});
+});
+
+describe("Beacon's answers", () => {
+	/** A hook that answers SessionStart, UserPromptSubmit and Stop with `note for <hook>`, after `gate`. */
+	function answeringHook(gate = ""): { path: string; log: string; open: () => void } {
+		const gateFile = gate ? join(dir, `gate-${++scripts}`) : "";
+		const wait = gate ? `[ "$1" = ${gate} ] && while [ ! -f '${gateFile}' ]; do sleep 0.02; done` : "";
+		const hook = fakeHook(
+			`${wait}\ncase "$1" in SessionStart|UserPromptSubmit|Stop) ` +
+				`printf '{"hookSpecificOutput": {"hookEventName": "%s", "additionalContext": "note for %s"}}' "$1" "$1";; esac`,
+		);
+		return { ...hook, open: () => writeFileSync(gateFile, "") };
+	}
+
+	const contextOnly = () => ({});
+	const withDirectives = () => ({ BEACON_OMP_DIRECTIVES: "1" });
+
+	test("a prompt's answer is awaited and becomes a message of that prompt", async () => {
+		const hook = answeringHook();
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { switches: withDirectives }));
+		fire("session_start");
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		// A machine that takes task briefs shows what Beacon added.
+		expect(result).toEqual({ message: { customType: "beacon", content: "note for UserPromptSubmit", display: true } });
+	});
+
+	test("with context only, the added message is not shown", async () => {
+		const hook = answeringHook();
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { switches: contextOnly }));
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		expect(result).toEqual({ message: { customType: "beacon", content: "note for UserPromptSubmit", display: false } });
+	});
+
+	test("with both switches off nothing waits, even for a slow hook", async () => {
+		const hook = answeringHook("UserPromptSubmit");
+		const { pi, fire } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { switches: () => ({ BEACON_OMP_CONTEXT: "0" }) }));
+		// The hook is still blocked at its gate when the handler has already returned.
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "hi" })).toBeUndefined();
+		expect(await fire("session_stop", { last_assistant_message: assistant("done") })).toBeUndefined();
+		hook.open();
+		await dispatcher.queue(ID)?.idle();
+		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["UserPromptSubmit", "Stop"]);
+	});
+
+	test("a prompt goes on without the answer at the deadline; the late answer comes on the next turn", async () => {
+		const hook = answeringHook("UserPromptSubmit");
+		const { pi, fire, sent } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly, answerWaitMs: 50 }));
+		fire("session_start");
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "hi" })).toBeUndefined();
+		hook.open();
+		await dispatcher.queue(ID)?.idle();
+		expect(sent.map((s) => [s.message.content, s.options.deliverAs])).toEqual([
+			["note for SessionStart", "nextTurn"],
+			["note for UserPromptSubmit", "nextTurn"],
+		]);
+	});
+
+	test("a Stop answer continues the session once; the next Stop tells Beacon it was a continuation", async () => {
+		// Like Beacon's loop guard: no answer for a Stop that follows a continuation.
+		const hook = fakeHook(
+			`case "$payload" in *'"stop_hook_active":false'*) printf '{"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "keep going"}}';; esac`,
+		);
+		const { pi, fire } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly }));
+		fire("agent_start");
+		const first = await fire("session_stop", { last_assistant_message: assistant("done"), stop_hook_active: false });
+		expect(first).toEqual({ continue: true, additionalContext: "keep going" });
+		fire("agent_end", { willContinue: true, messages: [] });
+		// omp's continuation prompt is the injected text: not a prompt of the user, no answer awaited.
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "keep going" })).toBeUndefined();
+		fire("agent_start");
+		const second = await fire("session_stop", { last_assistant_message: assistant("done again"), stop_hook_active: true });
+		expect(second).toBeUndefined();
+		fire("agent_end", { messages: [] });
+		await dispatcher.queue(ID)?.idle();
+		const stops = recorded(hook.log).filter((r) => r.hook === "Stop");
+		expect(stops.map((r) => r.payload.stop_hook_active)).toEqual([false, true]);
+		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["Stop", "Stop"]);
+	});
+
+	test("the SessionStart answer is added for the next turn, without starting one", async () => {
+		const hook = answeringHook();
+		const { pi, fire, sent } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly }));
+		fire("session_start");
+		await dispatcher.queue(ID)?.idle();
+		expect(sent).toEqual([
+			{
+				message: { customType: "beacon", content: "note for SessionStart", display: false },
+				options: { deliverAs: "nextTurn" },
+			},
+		]);
+	});
+
+	test("an answer for a session that was replaced in the meantime is dropped", async () => {
+		const hook = answeringHook("SessionStart");
+		const { pi, fire, sent } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly }));
+		fire("session_start");
+		const prompt = fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		fire("session_switch", { reason: "new", previousSessionFile: `/s/_${ID}.jsonl` }, mainCtx("main", NEW_ID));
+		hook.open();
+		await dispatcher.queue(ID)?.idle();
+		await dispatcher.queue(NEW_ID)?.idle();
+		// Neither the old session's SessionStart answer nor its prompt's answer reaches the new one.
+		expect(await prompt).toBeUndefined();
+		expect(sent.map((s) => s.message.content)).toEqual(["note for SessionStart"]);
+	});
+
+	test("subagents never wait", async () => {
+		const hook = answeringHook("UserPromptSubmit");
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { switches: withDirectives }));
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "task" }, mainCtx("sub", NEW_ID))).toBeUndefined();
+		expect(recorded(hook.log)).toEqual([]);
+	});
+
+	test("a failing sendMessage costs the answer, never the session", async () => {
+		const hook = answeringHook();
+		const { pi, fire, warnings } = fakePi({
+			sendMessage: () => Promise.reject(new Error("session closed")),
+		});
+		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly }));
+		fire("session_start");
+		await dispatcher.queue(ID)?.idle();
+		await until(() => warnings.length > 0);
+		expect(warnings.length).toBe(1);
 	});
 });
