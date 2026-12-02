@@ -120,6 +120,21 @@ def redact_text(text: str, limit: int) -> str:
     return cut(clean, limit)
 
 
+def scan_cost(text: str) -> int:
+    """About what ``redact_text(text, ...)`` costs, counted in characters scanned once.
+
+    The text is scanned once; a text that ends in the cut marker also has its tail scanned
+    once per filler (``withhold_cut_tail``), so its cost grows with the tail, not the text.
+    For a caller that must bound the work on untrusted text of any shape.
+    """
+    if not text.endswith(CUT_MARKER):
+        return len(text)
+    body = text[: -len(CUT_MARKER)]
+    tail = len(body) - _tail_start(body)
+    fillers = 2 * (TAIL_FILL + 1)  # the two forms of _tail_fillers, each length
+    return len(text) + fillers * (tail + TAIL_FILL)
+
+
 def redact_turns(turns: list[Any]) -> list[Any]:
     """A stored transcript (``[{"role": ..., "text": ...}, ...]``) with every
     turn's text redacted. Anything that is not such a turn is left as it is."""
