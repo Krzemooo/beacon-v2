@@ -752,7 +752,7 @@ The full list, with pull request numbers, non-goals and open questions: [`ROADMA
 | Panel | React 19, TypeScript, Vite, React Router, TanStack Query, Vitest; API types generated from the OpenAPI schema | [`frontend/`](frontend/) |
 | Reporter | One Python script, standard library only, Python 3.9+ | [`reporter/`](reporter/README.md) |
 | Machine agent | Python 3.11+, one dependency (`websockets`) | [`agent/`](agent/README.md) |
-| Tooling | [uv](https://docs.astral.sh/uv/), ruff, mypy, pytest with [testcontainers](https://testcontainers.com/), ESLint, Docker Compose, GitHub Actions | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| Tooling | [uv](https://docs.astral.sh/uv/), ruff, mypy, pytest with [testcontainers](https://testcontainers.com/), ESLint, Docker Compose, GitHub Actions | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`agent.yml`](.github/workflows/agent.yml) |
 
 ## Repository layout
 
