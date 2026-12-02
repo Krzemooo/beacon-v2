@@ -87,6 +87,9 @@ LEDGER_CLI_FILES = ("beacon_log.py", "beacon-log.sh")
 OMP_EXTENSION_SOURCE = "beacon-omp.ts"
 OMP_EXTENSION_TARGET = "beacon.ts"
 OMP_MCP_SERVER = "beacon"
+# omp's own rule for a profile name; omp refuses to start with any other ("Invalid OMP profile").
+OMP_PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+OMP_RESERVED_NAME = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
 
 BEACON_URL = os.environ.get("BEACON_URL", "http://127.0.0.1:8000")
 MACHINE = os.environ.get("BEACON_MACHINE", "") or socket.gethostname()
@@ -916,19 +919,25 @@ def omp_agent_dir(explicit: str | None = None, env: Any = None) -> Path:
     ``default`` or empty is the default profile): a named profile lives in
     ``<root>/profiles/<name>/agent``, the default profile in ``<root>/agent``, and only the default
     profile honours ``PI_CODING_AGENT_DIR``. ``<root>`` is ``~/.omp`` unless ``PI_CONFIG_DIR``
-    names another directory under the home. XDG relocation only moves omp's data, state and
-    cache, not this directory.
+    names another directory, which omp always takes as relative to the home. XDG relocation only
+    moves omp's data, state and cache, not this directory.
     """
     if explicit:
         return Path(explicit).expanduser()
     env = os.environ if env is None else env
-    root = HOME / (env.get("PI_CONFIG_DIR") or ".omp")
+    # omp joins PI_CONFIG_DIR to the home even when it is absolute (Node's path.join); Path's
+    # `/` would let an absolute value replace the home instead.
+    root = HOME / (env.get("PI_CONFIG_DIR") or ".omp").lstrip("/")
     profile = env["OMP_PROFILE"] if "OMP_PROFILE" in env else env.get("PI_PROFILE", "")
     profile = profile.strip()
     if profile and profile != "default":
-        # The name becomes a path component: nothing that climbs out of <root>/profiles.
-        if profile in (".", "..") or "/" in profile or "\\" in profile or "\0" in profile:
-            raise InstallError(f"{profile!r} is not a usable omp profile name; pass --omp-dir.")
+        # omp's rule also keeps the name one path component inside <root>/profiles.
+        if (
+            not OMP_PROFILE_NAME.fullmatch(profile)
+            or profile.endswith(".")
+            or OMP_RESERVED_NAME.fullmatch(profile)
+        ):
+            raise InstallError(f"{profile!r} is not a profile name omp accepts; pass --omp-dir.")
         return root / "profiles" / profile / "agent"
     if env.get("PI_CODING_AGENT_DIR"):
         return Path(env["PI_CODING_AGENT_DIR"]).expanduser()

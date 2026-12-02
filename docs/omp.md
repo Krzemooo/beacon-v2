@@ -95,7 +95,7 @@ omp's own rules:
 | nothing | `~/.omp/agent` |
 | `PI_CODING_AGENT_DIR=/path` in the environment of the install | that path (only in the default profile, as in omp) |
 | `OMP_PROFILE=work` (or the older `PI_PROFILE`) | `~/.omp/profiles/work/agent` |
-| `PI_CONFIG_DIR=.other` | `~/.other/agent`, and `~/.other/profiles/<name>/agent` for a profile |
+| `PI_CONFIG_DIR=.other` | `~/.other/agent`, and `~/.other/profiles/<name>/agent` for a profile (omp takes the value as relative to your home even when it starts with `/`) |
 | `--omp-dir /path` after the token | exactly that path; it beats everything above |
 
 The install configures **one** agent directory, the one it resolves when it runs. A profile you

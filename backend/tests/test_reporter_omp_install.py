@@ -545,7 +545,12 @@ def test_a_broken_mcp_file_does_not_stop_the_rest_of_the_uninstall(machine: Mach
         pytest.param({}, "home/.omp/agent", id="default"),
         pytest.param({"PI_CODING_AGENT_DIR": "~/elsewhere"}, "home/elsewhere", id="agent-dir"),
         pytest.param({"PI_CONFIG_DIR": ".omp-work"}, "home/.omp-work/agent", id="config-dir"),
+        # omp joins PI_CONFIG_DIR to the home directory even when it is absolute.
+        pytest.param({"PI_CONFIG_DIR": "/abs/.o"}, "home/abs/.o/agent", id="absolute-config-dir"),
         pytest.param({"OMP_PROFILE": "work"}, "home/.omp/profiles/work/agent", id="profile"),
+        pytest.param(
+            {"OMP_PROFILE": " w-2.x_y "}, "home/.omp/profiles/w-2.x_y/agent", id="trimmed"
+        ),
         pytest.param({"PI_PROFILE": "work"}, "home/.omp/profiles/work/agent", id="legacy-profile"),
         pytest.param(
             {"OMP_PROFILE": "work", "PI_PROFILE": "other"},
@@ -583,10 +588,12 @@ def test_an_explicit_directory_wins_over_the_environment(
     assert where == tmp_path / "mine"
 
 
-@pytest.mark.parametrize("name", ["..", "a/b", "a\\b", "."])
-def test_a_profile_name_cannot_leave_the_profiles_directory(
-    reporter: ModuleType, name: str
-) -> None:
+# Everything omp itself refuses ("Invalid OMP profile"), which includes every name that is not a
+# single path component.
+@pytest.mark.parametrize(
+    "name", ["..", "a/b", "a\\b", ".", "Work", "a.", "-a", "a b", "nul", "com1.txt", "a" * 65]
+)
+def test_a_profile_name_omp_refuses_is_refused(reporter: ModuleType, name: str) -> None:
     with pytest.raises(reporter.InstallError):
         reporter.omp_agent_dir(None, {"OMP_PROFILE": name})
 
