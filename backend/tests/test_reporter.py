@@ -254,6 +254,19 @@ def test_transcript_tail_reads_omp_session_files(reporter: ModuleType, tmp_path:
     ]
 
 
+def test_a_line_nested_too_deep_is_skipped_like_any_unreadable_line(
+    reporter: ModuleType, tmp_path: Path
+) -> None:
+    # json.loads raises RecursionError, not ValueError, on deep nesting; uncaught, it would drop
+    # the whole event, not just the transcript.
+    deep = '{"type": "message", "x": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    turn = {"type": "message", "message": {"role": "user", "content": "still here"}}
+    path = tmp_path / "deep.jsonl"
+    path.write_text(deep + "\n" + json.dumps(turn) + "\n")
+
+    assert reporter.read_transcript(str(path)) == [{"role": "user", "text": "still here"}]
+
+
 def test_install_then_uninstall_leaves_settings_unchanged(
     reporter: ModuleType, tmp_path: Path
 ) -> None:

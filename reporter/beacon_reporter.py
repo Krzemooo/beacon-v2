@@ -252,7 +252,7 @@ def read_transcript(path: str | None) -> list[dict[str, str]] | None:
     for line in raw.splitlines():
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError
             continue
         if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant", "message"):
             continue
