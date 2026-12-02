@@ -4,7 +4,14 @@ import { createElement } from "react";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { vi } from "vitest";
-import type { Assignment, Project, SessionSummary, TaskDetail } from "../api/client";
+import type {
+  Assignment,
+  Health,
+  MachineSummary,
+  Project,
+  SessionSummary,
+  TaskDetail,
+} from "../api/client";
 import type { LedgerEntry } from "../api/ledger";
 import { panelRoutes } from "../routes";
 
@@ -138,6 +145,32 @@ export function lease(overrides: Partial<Assignment> = {}): Assignment {
     outcome: null,
     lease_expires_at: "2026-11-21T12:15:00Z",
     brief_pending: true,
+    ...overrides,
+  };
+}
+
+export function machine(overrides: Partial<MachineSummary> = {}): MachineSummary {
+  return {
+    machine_id: "m1",
+    name: "studio",
+    hostname: "studio.local",
+    enrolled_at: "2026-11-21T10:00:00Z",
+    last_seen_at: null,
+    revoked_at: null,
+    audience: "cloud",
+    agent: { enabled: false, available: true, state: "not_installed" },
+    ...overrides,
+  };
+}
+
+/** GET /api/health of a healthy backend whose worker was never seen. */
+export function health(overrides: Partial<Health> = {}): Health {
+  return {
+    status: "ok",
+    database: "ok",
+    version: "2.0.0.dev0",
+    worker_seen_at: null,
+    stale_after_seconds: 900,
     ...overrides,
   };
 }

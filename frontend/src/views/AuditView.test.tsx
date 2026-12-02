@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { AuditRow } from "../api/client";
@@ -44,4 +44,36 @@ test("loads older rows with before_id until a short page", async () => {
   expect(await screen.findByText("action.49")).toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledWith("/api/audit?limit=50&before_id=51", expect.anything());
   expect(screen.queryByRole("button", { name: "Load older" })).not.toBeInTheDocument();
+});
+
+test("the log says it is loading", () => {
+  routeFetch({ "GET /api/audit?limit=50": () => new Promise<Response>(() => undefined) });
+  renderWithProviders("/audit");
+  expect(screen.getByText("Loading…")).toBeInTheDocument();
+  expect(screen.queryByText(/Nothing has been recorded/)).toBeNull();
+});
+
+test("a failed load shows the error and no empty sentence", async () => {
+  routeFetch({ "GET /api/audit?limit=50": () => json(500, { detail: "database is down" }) });
+  renderWithProviders("/audit");
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+  expect(screen.queryByText(/Nothing has been recorded/)).toBeNull();
+});
+
+test("a row shows its time, actor, action and outcome as words", async () => {
+  routeFetch({
+    "GET /api/audit?limit=50": () =>
+      json(200, [
+        row(2),
+        { ...row(1), outcome: "denied", actor_kind: "anonymous", actor_id: "192.0.2.1" },
+      ]),
+  });
+  renderWithProviders("/audit");
+  const first = (await screen.findByText("action.2")).closest("tr")!;
+  expect(within(first).getByText("human:owner")).toBeInTheDocument();
+  expect(within(first).getByText("ok")).toBeInTheDocument();
+  expect(first.querySelector("time")).toHaveAttribute("datetime", "2026-11-21T12:00:00Z");
+
+  const second = screen.getByText("action.1").closest("tr")!;
+  expect(within(second).getByText("denied")).toBeInTheDocument();
 });

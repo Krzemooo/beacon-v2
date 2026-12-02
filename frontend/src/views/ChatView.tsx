@@ -1,24 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  type FormEvent,
-  Fragment,
-  type KeyboardEvent,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
 import { type ChatMessage, chatApi, type Proposal, type TurnEvent } from "../api/chat";
 import { ProposalCard } from "../components/ProposalCard";
-import { ToolChip } from "../components/ToolChip";
-import {
-  aiStatusKey,
-  chatKey,
-  conversationKey,
-  useAiStatus,
-  useConversation,
-  useConversations,
-} from "../chat";
+import { Composer } from "../components/chat/Composer";
+import { ConversationHeader } from "../components/chat/ConversationHeader";
+import { ConversationList } from "../components/chat/ConversationList";
+import { OrchestratorMessage, StoredMessage } from "../components/chat/Message";
+import { ToolCallRow } from "../components/chat/ToolCallRow";
+import { aiStatusKey, chatKey, useAiStatus, useConversation } from "../chat";
 
 /** A tool call of the turn being streamed. */
 type LiveTool = { id: string; name: string; preview: string; ok: boolean; running: boolean };
@@ -36,8 +26,9 @@ const EMPTY_LIVE: Live = { text: "", tools: [], proposals: [], status: null, mod
 
 /**
  * The chat with the orchestrator model: conversations on the left, the
- * selected one on the right. One route, `/chat/:conversationId?`, so starting
- * a conversation does not remount the page in the middle of its first answer.
+ * selected one on the right, in one card. One route, `/chat/:conversationId?`,
+ * so starting a conversation does not remount the page in the middle of its
+ * first answer.
  */
 export function ChatView() {
   const { conversationId } = useParams();
@@ -45,14 +36,12 @@ export function ChatView() {
   const ai = status.data;
 
   return (
-    <section className="chat">
-      <aside className="chat-list">
-        <ConversationList current={conversationId} />
-      </aside>
-      <div className="chat-main">
+    <div className="card chat">
+      <ConversationList current={conversationId} />
+      <section className="chat-pane" aria-label="Conversation">
         {status.error && <p role="alert">{status.error.message}</p>}
         {ai && !ai.configured ? (
-          <p className="empty" role="status">
+          <p className="empty chat-off" role="status">
             AI is not configured. Set <code>BEACON_AI_BASE_URL</code> and{" "}
             <code>BEACON_AI_MODEL</code> in Beacon's environment to use the chat (see the README).
             Everything else in Beacon works without it.
@@ -60,37 +49,8 @@ export function ChatView() {
         ) : (
           <Conversation id={conversationId} />
         )}
-      </div>
-    </section>
-  );
-}
-
-function ConversationList({ current }: { current: string | undefined }) {
-  const list = useConversations();
-  return (
-    <>
-      <div className="bar">
-        <h2>Chat</h2>
-        <span className="spacer" />
-        <Link to="/chat" className="button-link">
-          New
-        </Link>
-      </div>
-      {list.error && <p role="alert">{list.error.message}</p>}
-      {list.data?.length === 0 && <p className="hint">No conversations yet.</p>}
-      <ul className="conversation-list">
-        {list.data?.map((c) => (
-          <li key={c.conversation_id}>
-            <Link
-              to={`/chat/${c.conversation_id}`}
-              aria-current={c.conversation_id === current ? "page" : undefined}
-            >
-              {c.title}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </>
+      </section>
+    </div>
   );
 }
 
@@ -101,7 +61,6 @@ function Conversation({ id }: { id: string | undefined }) {
   const query = useConversation(id);
   const conversation = query.data;
 
-  const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [live, setLive] = useState<Live>(EMPTY_LIVE);
   // While a turn streams, the stored messages are frozen as they were when it
@@ -132,7 +91,13 @@ function Conversation({ id }: { id: string | undefined }) {
     let target = id;
     if (target === undefined) {
       // The first message starts a conversation, titled after it.
-      const created = await chatApi.create({ title: text.slice(0, 80) });
+      let created;
+      try {
+        created = await chatApi.create({ title: text.slice(0, 80) });
+      } catch (err) {
+        setBanner({ kind: "error", text: err instanceof Error ? err.message : String(err) });
+        return;
+      }
       target = created.conversation_id;
       streamingFor.current = target;
       void navigate(`/chat/${target}`, { replace: true });
@@ -216,19 +181,6 @@ function Conversation({ id }: { id: string | undefined }) {
     }
   }
 
-  function submit(e: FormEvent) {
-    e.preventDefault();
-    const text = draft.trim();
-    if (!text || busy) return;
-    setDraft("");
-    void send(text);
-  }
-
-  function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // Enter sends, Shift+Enter is a new line.
-    if (e.key === "Enter" && !e.shiftKey) submit(e);
-  }
-
   const shown = frozen ?? conversation?.messages ?? [];
   const proposals = conversation?.proposals ?? [];
   // Cards sit under the answer whose tool call made them; the rest (made by
@@ -238,63 +190,40 @@ function Conversation({ id }: { id: string | undefined }) {
   const loose = proposals.filter(
     (p) => !(p.message_id && shownIds.has(p.message_id)) && !(busy && liveIds.has(p.proposal_id)),
   );
-  const defaultModel = ai?.default_model ?? null;
-  const modelName = conversation?.model ?? defaultModel;
+  const modelName = conversation?.model ?? ai?.default_model ?? null;
+  const loading = id !== undefined && query.isPending && !busy;
 
   return (
-    <div className="conversation">
-      <div className="bar">
-        <h2>{conversation?.title ?? (id ? "…" : "New conversation")}</h2>
-        <span className="spacer" />
-        {ai?.configured && (
-          <label>
-            Model{" "}
-            <select
-              value={conversation?.model ?? ""}
-              disabled={!conversation || busy}
-              onChange={(e) => {
-                if (!id) return;
-                void chatApi
-                  .update(id, { model: e.target.value || null })
-                  .then(() => queryClient.invalidateQueries({ queryKey: conversationKey(id) }));
-              }}
-            >
-              <option value="">default ({defaultModel})</option>
-              {ai.models
-                .filter((m) => m !== defaultModel)
-                .map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-            </select>
-          </label>
-        )}
-      </div>
+    <>
+      <ConversationHeader id={id} conversation={conversation} ai={ai} busy={busy} />
       {ai?.configured && ai.reachable === false && !banner && (
-        <p className="banner" role="status">
+        <p className="banner chat-banner" role="status">
           Orchestrator offline: {ai.detail ?? "the model endpoint does not answer"}. Sessions,
           tasks and alerts keep working.
         </p>
       )}
       {banner && (
-        <p className="banner" role="alert">
+        <p className="banner chat-banner" role="alert">
           {banner.kind === "offline"
             ? `Orchestrator offline: ${banner.text}. Sessions, tasks and alerts keep working.`
             : banner.text}
         </p>
       )}
-      {query.error && <p role="alert">{query.error.message}</p>}
-      <div className="messages" aria-live="polite">
-        {shown.length === 0 && !pending && (
-          <p className="hint">
+      {/* A log: a screen reader announces what is added (a new message, a
+          card), not the whole list again. The answer being streamed is
+          aria-busy, so it is read once it is complete. */}
+      <div className="chat-log" role="log" aria-label="Messages">
+        {query.error && <p role="alert">{query.error.message}</p>}
+        {loading && <p className="empty">Loading the conversation…</p>}
+        {!loading && !query.error && shown.length === 0 && !pending && (
+          <p className="empty">
             Ask about your sessions: "what is going on?", "why is this session stuck?", "create a
-            task …".
+            task …". It proposes changes; nothing runs until you approve.
           </p>
         )}
         {shown.map((m) => (
           <Fragment key={m.message_id}>
-            <MessageView message={m} />
+            <StoredMessage message={m} />
             {proposals
               .filter((p) => p.message_id === m.message_id)
               .map((p) => (
@@ -306,14 +235,15 @@ function Conversation({ id }: { id: string | undefined }) {
           <ProposalCard key={p.proposal_id} proposal={p} />
         ))}
         {pending && (
-          <div className="message message-user">
-            <div className="message-body">{pending}</div>
+          <div className="msg-user">
+            <span className="visually-hidden">You:</span>
+            <div className="msg-body">{pending}</div>
           </div>
         )}
         {busy && (
           <>
             {live.tools.map((t) => (
-              <ToolChip
+              <ToolCallRow
                 key={t.id}
                 name={t.name}
                 preview={t.preview}
@@ -325,73 +255,21 @@ function Conversation({ id }: { id: string | undefined }) {
               <ProposalCard key={p.proposal_id} proposal={latest(proposals, p)} />
             ))}
             {(live.text || live.status) && (
-              <div className="message message-assistant">
-                <div className="message-meta">{live.model ?? modelName}</div>
-                <div className="message-body">
-                  {live.text}
-                  {live.status === "loading_model" && (
-                    <span className="hint">loading model…</span>
-                  )}
-                  {live.status === "thinking" && !live.text && (
-                    <span className="hint">thinking…</span>
-                  )}
-                </div>
-              </div>
+              <OrchestratorMessage model={live.model ?? modelName} streaming>
+                {live.text}
+                {live.status === "loading_model" && <span className="hint">loading model…</span>}
+                {live.status === "thinking" && !live.text && (
+                  <span className="hint">thinking…</span>
+                )}
+                <span className="chat-cursor" aria-hidden="true" />
+              </OrchestratorMessage>
             )}
           </>
         )}
         <div ref={bottom} />
       </div>
-      <form className="composer" onSubmit={submit}>
-        <textarea
-          aria-label="Message"
-          value={draft}
-          placeholder="Message the orchestrator (Enter to send, Shift+Enter for a new line)"
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={onKeyDown}
-          rows={3}
-          maxLength={8000}
-        />
-        <button type="submit" disabled={busy || !draft.trim() || !ai?.configured}>
-          {busy ? "Answering…" : "Send"}
-        </button>
-      </form>
-    </div>
-  );
-}
-
-function MessageView({ message }: { message: ChatMessage }) {
-  if (message.role === "tool") {
-    return (
-      <ToolChip
-        name={message.tool_name ?? "tool"}
-        preview={firstLine(message.content)}
-        ok={!message.content?.startsWith('{"error"')}
-        untrusted={message.untrusted}
-        content={message.content}
-      />
-    );
-  }
-  if (message.role === "action_result") {
-    return <p className="notice">{message.content}</p>;
-  }
-  if (message.role === "assistant" && !message.content) {
-    // Only tool calls; their results show as chips.
-    if (message.state === "complete") return null;
-    return <p className="hint">(no answer: {message.state})</p>;
-  }
-  const mine = message.role === "user";
-  return (
-    <div className={`message ${mine ? "message-user" : "message-assistant"}`}>
-      {!mine && (
-        <div className="message-meta">
-          {/* ADR-033: every answer says which model wrote it. */}
-          {message.model}
-          {message.state !== "complete" && <span className="hint"> ({message.state})</span>}
-        </div>
-      )}
-      <div className="message-body">{message.content}</div>
-    </div>
+      <Composer busy={busy} disabled={!ai?.configured} onSend={(text) => void send(text)} />
+    </>
   );
 }
 
@@ -399,14 +277,4 @@ function MessageView({ message }: { message: ChatMessage }) {
 (an Approve in another tab changes it while the turn still runs). */
 function latest(stored: Proposal[], streamed: Proposal): Proposal {
   return stored.find((p) => p.proposal_id === streamed.proposal_id) ?? streamed;
-}
-
-function firstLine(text: string | null | undefined): string {
-  const lines = (text ?? "").split("\n");
-  // Skip the untrusted-data note and the fence markers: the chip should
-  // preview the data itself.
-  const line =
-    lines.find((l) => l.trim() && !l.startsWith("The block below") && !l.startsWith("<<<")) ??
-    "";
-  return line.length > 100 ? `${line.slice(0, 99)}…` : line;
 }

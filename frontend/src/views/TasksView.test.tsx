@@ -18,43 +18,229 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-test("groups tasks into columns and shows the session's status as its own badge", async () => {
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+const inMinutes = (minutes: number) => new Date(Date.now() + minutes * 60_000 + 500).toISOString();
+
+test("each task lands in the lane of its status, with a count per lane", async () => {
   routeFetch({
     "GET /api/tasks": () =>
       json(200, [
         task({ task_id: "q", title: "Queued one" }),
-        task({
-          task_id: "w",
-          title: "Being worked on",
-          status: "blocked",
-          attempts: 1,
-          assignment: lease({ task_id: "w", session_id: "s1" }),
-        }),
+        task({ task_id: "a", title: "Just assigned", status: "assigned", assignment: lease({ task_id: "a" }) }),
+        task({ task_id: "w", title: "Running", status: "in_progress", assignment: lease({ task_id: "w" }) }),
+        task({ task_id: "b", title: "Stuck", status: "blocked", assignment: lease({ task_id: "b" }) }),
         task({ task_id: "r", title: "Waiting for review", status: "review" }),
         task({ task_id: "d", title: "Finished", status: "done" }),
+        task({ task_id: "f", title: "Broke", status: "failed" }),
+        task({ task_id: "c", title: "Dropped", status: "cancelled" }),
       ]),
-    "GET /api/sessions": () => json(200, [session({ session_id: "s1", status: "working" })]),
+    "GET /api/sessions": () => json(200, []),
     "GET /api/projects": () => json(200, []),
   });
   renderWithProviders("/tasks");
 
-  const progress = await screen.findByRole("generic", { name: "in progress" });
-  const card = within(progress).getByRole("article", { name: "Being worked on" });
-  // Two separate badges: the task is blocked while its session is working.
-  expect(within(card).getByTitle("task status")).toHaveTextContent("blocked");
-  expect(await within(card).findByText("working")).toHaveClass("chip-working");
-  expect(within(card).getByText("1/3")).toBeInTheDocument();
-  expect(within(card).getByText("brief pending")).toBeInTheDocument();
+  const queued = await screen.findByRole("region", { name: "Queued" });
+  expect(within(queued).getByRole("article", { name: "Queued one" })).toBeInTheDocument();
+  expect(within(queued).getByText("Waiting for a session")).toBeInTheDocument();
+  expect(queued).toHaveTextContent("1 task");
 
+  const progress = screen.getByRole("region", { name: "In progress" });
+  for (const title of ["Just assigned", "Running", "Stuck"]) {
+    expect(within(progress).getByRole("article", { name: title })).toBeInTheDocument();
+  }
+  expect(progress).toHaveTextContent("One session each · 1 blocked");
+  expect(progress).toHaveTextContent("3 tasks");
+
+  const review = screen.getByRole("region", { name: "Review" });
+  expect(within(review).getByRole("article", { name: "Waiting for review" })).toBeInTheDocument();
+
+  const closed = screen.getByRole("region", { name: "Closed" });
+  for (const title of ["Finished", "Broke", "Dropped"]) {
+    expect(within(closed).getByRole("article", { name: title })).toBeInTheDocument();
+  }
+  expect(closed).toHaveTextContent("3 tasks");
+});
+
+test("a held task shows its lease, its session apart from the task status, and its tools", async () => {
+  routeFetch({
+    "GET /api/tasks": () =>
+      json(200, [
+        task({
+          task_id: "w",
+          title: "Being worked on",
+          status: "blocked",
+          project_id: "p1",
+          priority: 2,
+          attempts: 1,
+          permitted_tools: ["Bash", "Edit"],
+          assignment: lease({
+            task_id: "w",
+            session_id: "4f1c9d2a0b7a2",
+            machine: "mac-mini",
+            lease_expires_at: inMinutes(13),
+            brief_pending: false,
+          }),
+        }),
+      ]),
+    "GET /api/sessions": () =>
+      json(200, [session({ session_id: "4f1c9d2a0b7a2", status: "waiting" })]),
+    "GET /api/projects": () => json(200, [project({ project_id: "p1", slug: "billing-api" })]),
+  });
+  renderWithProviders("/tasks");
+
+  const card = await screen.findByRole("article", { name: "Being worked on" });
+  // Two separate signals: the task is blocked while its session is waiting.
+  expect(within(card).getByTitle("task status")).toHaveTextContent("blocked");
+  expect(await within(card).findByText("waiting")).toHaveClass("pill-waiting");
+  expect(await within(card).findByText("billing-api")).toBeInTheDocument();
+  expect(within(card).getByText("priority")).toHaveTextContent("priority 2");
+  expect(within(card).getByText("attempt")).toHaveTextContent("attempt 1/3");
+
+  const box = within(card).getByRole("group", { name: "Lease" });
+  expect(box).toHaveTextContent(/ends in 1[23]:\d\d if quiet/);
+  expect(within(box).getByText("4f1c…a2")).toBeInTheDocument();
+  expect(within(box).getByText("mac-mini")).toBeInTheDocument();
+  expect(box).not.toHaveTextContent("Brief pending");
+  expect(within(card).getByText("Permitted tools")).toBeInTheDocument();
+  expect(within(card).getByText("Bash")).toHaveClass("chip-tool");
+  expect(within(card).getByText("Edit")).toHaveClass("chip-tool");
+  // Held work is not offered for assigning.
+  expect(within(card).queryByRole("button", { name: "Assign" })).not.toBeInTheDocument();
+});
+
+test("a lease about to run out says how long is left, and a pending brief says so", async () => {
+  routeFetch({
+    "GET /api/tasks": () =>
+      json(200, [
+        task({
+          status: "assigned",
+          assignment: lease({ lease_expires_at: inMinutes(3), brief_pending: true }),
+        }),
+      ]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+
+  const box = await screen.findByRole("group", { name: "Lease" });
+  expect(box).toHaveTextContent(/[23]:\d\d left if quiet/);
+  expect(box).toHaveTextContent("Brief pending: it reaches the session at its next Stop.");
+  // The session is not on the sessions list: say so instead of inventing a status.
+  expect(within(box).getByText("unknown")).toBeInTheDocument();
+});
+
+test("a queued card can be assigned and names the task it waits for", async () => {
+  routeFetch({
+    "GET /api/tasks": () =>
+      json(200, [
+        task({ task_id: "plan", title: "Terraform plan for staging", status: "in_progress", assignment: lease({ task_id: "plan" }) }),
+        task({ task_id: "bump", title: "Bump the Postgres image", depends_on: "plan", machine: "api-server" }),
+        task({ task_id: "free", title: "Write an ADR" }),
+        task({ task_id: "after-done", title: "Follow up", depends_on: "old" }),
+        task({ task_id: "old", title: "Old one", status: "done" }),
+      ]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+
+  const waiting = await screen.findByRole("article", { name: "Bump the Postgres image" });
+  expect(within(waiting).getByText("api-server")).toBeInTheDocument();
+  expect(within(waiting).getByRole("link", { name: "Terraform plan for staging" })).toHaveAttribute(
+    "href",
+    "/tasks/plan",
+  );
+  expect(within(waiting).getByRole("button", { name: "Assign" })).toBeEnabled();
   expect(
-    within(screen.getByRole("generic", { name: "queued" })).getByText("Queued one"),
-  ).toBeInTheDocument();
+    within(screen.getByRole("article", { name: "Write an ADR" })).queryByText(/Waits for/),
+  ).not.toBeInTheDocument();
+  // A dependency that is done is not waited for.
   expect(
-    within(screen.getByRole("generic", { name: "review" })).getByText("Waiting for review"),
-  ).toBeInTheDocument();
-  // Closed work is collapsed inside <details>.
-  const closed = screen.getByRole("generic", { name: "closed" });
-  expect(within(closed).getByText("Finished").closest("details")).not.toHaveAttribute("open");
+    within(screen.getByRole("article", { name: "Follow up" })).queryByText(/Waits for/),
+  ).not.toBeInTheDocument();
+});
+
+test("a review card says who reported and links to the page where it is judged", async () => {
+  routeFetch({
+    "GET /api/tasks": () =>
+      json(200, [
+        task({
+          task_id: "r1",
+          title: "Rewrite the install guide",
+          status: "review",
+          machine: "studio-laptop",
+          updated_at: minutesAgo(11),
+        }),
+      ]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+
+  const card = await screen.findByRole("article", { name: "Rewrite the install guide" });
+  expect(card).toHaveTextContent("Reported done by a session on studio-laptop · 11 min ago");
+  expect(within(card).getByRole("link", { name: "Judge it" })).toHaveAttribute("href", "/tasks/r1");
+});
+
+test("older closed tasks are folded behind a toggle that summarises how they ended", async () => {
+  const closed = [
+    task({ task_id: "c1", title: "Newest", status: "done", updated_at: minutesAgo(120) }),
+    task({ task_id: "c2", title: "Second", status: "failed", updated_at: minutesAgo(240) }),
+    task({ task_id: "c3", title: "Third", status: "done", updated_at: minutesAgo(60 * 30) }),
+    task({ task_id: "c4", title: "Fourth", status: "done", updated_at: minutesAgo(60 * 72) }),
+    task({ task_id: "c5", title: "Fifth", status: "cancelled", updated_at: minutesAgo(60 * 96) }),
+  ];
+  routeFetch({
+    "GET /api/tasks": () => json(200, closed),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+
+  const lane = await screen.findByRole("region", { name: "Closed" });
+  expect(lane).toHaveTextContent("5 tasks");
+  expect(within(lane).getByRole("article", { name: "Newest" })).toHaveTextContent("Closed 2 h ago");
+  expect(within(lane).getByRole("article", { name: "Third" })).toHaveTextContent("Closed yesterday");
+  expect(within(lane).queryByRole("article", { name: "Fourth" })).not.toBeInTheDocument();
+  expect(within(lane).getByText("1 done · 1 cancelled")).toBeInTheDocument();
+
+  const toggle = within(lane).getByRole("button", { name: "Show 2 older" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(toggle);
+  expect(within(lane).getByRole("article", { name: "Fourth" })).toBeInTheDocument();
+  expect(within(lane).getByRole("article", { name: "Fifth" })).toBeInTheDocument();
+  expect(within(lane).getByRole("button", { name: "Hide 2 older" })).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+});
+
+test("a few closed tasks need no toggle", async () => {
+  routeFetch({
+    "GET /api/tasks": () => json(200, [task({ status: "done" })]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+  await screen.findByRole("article", { name: "Fix the flaky test" });
+  expect(screen.queryByRole("button", { name: /older/ })).not.toBeInTheDocument();
+});
+
+test("loading, error and empty states", async () => {
+  let reply: () => Response | Promise<Response> = () => new Promise<Response>(() => {});
+  routeFetch({ "GET /api/tasks": () => reply() });
+  const { unmount } = renderWithProviders("/tasks");
+  expect(await screen.findByText("Loading tasks…")).toBeInTheDocument();
+  unmount();
+
+  reply = () => json(500, { detail: "database is down" });
+  const failing = renderWithProviders("/tasks");
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+  failing.unmount();
+
+  reply = () => json(200, []);
+  renderWithProviders("/tasks");
+  expect(await screen.findByText(/No tasks yet\. Create one/)).toBeInTheDocument();
 });
 
 test("the assign dialog lists only matching live sessions and disables busy ones", async () => {
@@ -163,4 +349,53 @@ test("the sessions board shows the task a session holds", async () => {
   renderWithProviders("/sessions");
   const chip = await screen.findByRole("link", { name: "task: Fix the flaky test" });
   expect(chip).toHaveAttribute("href", "/tasks/t1");
+});
+
+test("New task is a top-bar action that opens the form and can be cancelled", async () => {
+  routeFetch({
+    "GET /api/tasks": () => json(200, [task()]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+
+  const button = await within(await screen.findByRole("banner")).findByRole("button", {
+    name: "New task",
+  });
+  expect(screen.queryByRole("form", { name: "New task" })).not.toBeInTheDocument();
+  await userEvent.click(button);
+  const form = screen.getByRole("form", { name: "New task" });
+  await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("form", { name: "New task" })).not.toBeInTheDocument();
+});
+
+test("a refused assignment shows the server's reason in the dialog and keeps it open", async () => {
+  routeFetch({
+    "GET /api/tasks": () => json(200, [task({ title: "Pinned" })]),
+    "GET /api/sessions": () => json(200, [session({ session_id: "good" })]),
+    "GET /api/projects": () => json(200, []),
+    "POST /api/tasks/t1/assign": () =>
+      json(409, { detail: "depends on task t0, which is queued, not done" }),
+  });
+  renderWithProviders("/tasks");
+  await userEvent.click(await screen.findByRole("button", { name: "Assign" }));
+
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(await within(dialog).findByRole("button", { name: "Assign" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("depends on task t0");
+  expect(dialog).toBeInTheDocument();
+});
+
+test("a dialog with no matching session says what to do", async () => {
+  routeFetch({
+    "GET /api/tasks": () => json(200, [task({ title: "Pinned" })]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+  await userEvent.click(await screen.findByRole("button", { name: "Assign" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/No live session matches/)).toBeInTheDocument();
+  await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });

@@ -8,6 +8,7 @@ import { ProjectDetailView } from "./views/ProjectDetailView";
 import { ProjectsView } from "./views/ProjectsView";
 import { ReviewQueue } from "./views/project/ReviewQueue";
 import { ActionPoliciesView } from "./views/ActionPoliciesPanel";
+import { SessionDetailView } from "./views/SessionDetailView";
 import { SettingsView } from "./views/SettingsView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
@@ -23,6 +24,7 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
       children: [
         { path: "/", element: <Navigate to="/sessions" replace /> },
         { path: "/sessions", element: <BoardView /> },
+        { path: "/sessions/:sessionId", element: <SessionDetailView /> },
         { path: "/tasks", element: <TasksView /> },
         { path: "/tasks/:taskId", element: <TaskDetailView /> },
         { path: "/machines", element: <MachinesView /> },

@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { PlusIcon } from "../../components/icons";
 import {
   DECIDABLE,
   type LedgerEntry,
@@ -51,11 +52,11 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
   return (
     <>
       {!archived && <AppendForm slug={slug} />}
-      <div className="panel">
-        <div className="bar">
-          <h2>Ledger</h2>
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Ledger</h2>
           <span className="spacer" />
-          <label>
+          <label className="inline-field">
             Show{" "}
             <select
               value={types}
@@ -87,6 +88,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
             {search && (
               <button
                 type="button"
+                className="btn-ghost"
                 onClick={() => {
                   setTyped("");
                   setSearch("");
@@ -107,7 +109,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
               : "No entries yet. Agents write with beacon-log or the ledger_append MCP tool."}
           </p>
         ) : (
-          <ul className="ledger-list">
+          <ul className="ledger-list entry-list">
             {entries.map((entry) => (
               <EntryRow key={entry.id} slug={slug} entry={entry} open={open.has(entry.id)} />
             ))}
@@ -162,16 +164,26 @@ function EntryRow({ slug, entry, open }: { slug: string; entry: LedgerEntry; ope
       <div className="actions">
         {proposed && !hidden && (
           <>
-            <button type="button" disabled={act.isPending} onClick={() => act.mutate("accept")}>
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              disabled={act.isPending}
+              onClick={() => act.mutate("accept")}
+            >
               Accept
             </button>
-            <button type="button" disabled={act.isPending} onClick={() => act.mutate("reject")}>
+            <button
+              type="button"
+              className="btn-danger btn-sm"
+              disabled={act.isPending}
+              onClick={() => act.mutate("reject")}
+            >
               Reject
             </button>
           </>
         )}
         {canRetract && !retracting && (
-          <button type="button" onClick={() => setRetracting(true)}>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setRetracting(true)}>
             Retract
           </button>
         )}
@@ -191,10 +203,10 @@ function EntryRow({ slug, entry, open }: { slug: string; entry: LedgerEntry; ope
             maxLength={500}
             onChange={(e) => setReason(e.target.value)}
           />
-          <button type="submit" className="danger" disabled={act.isPending}>
+          <button type="submit" className="btn-danger btn-sm confirm" disabled={act.isPending}>
             Retract #{entry.seq}
           </button>
-          <button type="button" onClick={() => setRetracting(false)}>
+          <button type="button" className="btn-ghost btn-sm" onClick={() => setRetracting(false)}>
             Cancel
           </button>
         </form>
@@ -231,10 +243,13 @@ function AppendForm({ slug }: { slug: string }) {
   });
 
   return (
-    <details className="panel">
-      <summary>Add an entry</summary>
+    <details className="disclosure">
+      <summary>
+        <PlusIcon />
+        Add an entry
+      </summary>
       <form
-        className="row-form"
+        className="form-grid"
         onSubmit={(event) => {
           event.preventDefault();
           add.mutate();
@@ -282,7 +297,7 @@ function AppendForm({ slug }: { slug: string }) {
             Accepted
           </label>
         )}
-        <button type="submit" disabled={add.isPending}>
+        <button type="submit" className="btn-primary" disabled={add.isPending}>
           Append
         </button>
       </form>

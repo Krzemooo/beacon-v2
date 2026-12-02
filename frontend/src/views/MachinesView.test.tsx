@@ -1,28 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
-import type { MachineSummary } from "../api/client";
-import { FakeEventSource, json, renderWithProviders, routeFetch } from "../test/fakes";
+import { FakeEventSource, json, machine, renderWithProviders, routeFetch } from "../test/fakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
   vi.stubGlobal("EventSource", FakeEventSource);
 });
 afterEach(() => vi.unstubAllGlobals());
-
-function machine(overrides: Partial<MachineSummary> = {}): MachineSummary {
-  return {
-    machine_id: "m1",
-    name: "studio",
-    hostname: "studio.local",
-    enrolled_at: "2026-11-21T10:00:00Z",
-    last_seen_at: null,
-    revoked_at: null,
-    audience: "cloud",
-    agent: { enabled: false, available: true, state: "not_installed" },
-    ...overrides,
-  };
-}
 
 test("add machine shows the one-time install command", async () => {
   routeFetch({
@@ -172,4 +157,56 @@ test("a revoked machine's audience cannot be changed", async () => {
   const row = (await screen.findByText("studio")).closest("tr")!;
   expect(within(row).queryByLabelText("Audience of studio")).toBeNull();
   expect(within(row).getByText("lan")).toBeInTheDocument();
+});
+
+test("an empty list says what to do", async () => {
+  routeFetch({ "GET /api/machines": () => json(200, []) });
+  renderWithProviders("/machines");
+  expect(await screen.findByText(/No enrolled machines/)).toBeInTheDocument();
+});
+
+test("the list says it is loading while the machines load", () => {
+  routeFetch({ "GET /api/machines": () => new Promise<Response>(() => undefined) });
+  renderWithProviders("/machines");
+  expect(screen.getByText("Loading…")).toBeInTheDocument();
+  expect(screen.queryByText(/No enrolled machines/)).toBeNull();
+});
+
+test("a failed load shows the error and no empty sentence", async () => {
+  routeFetch({ "GET /api/machines": () => json(500, { detail: "database is down" }) });
+  renderWithProviders("/machines");
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+  expect(screen.queryByText(/No enrolled machines/)).toBeNull();
+});
+
+test("each machine's state is a word: reporting, stale, no report yet or revoked", async () => {
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+  routeFetch({
+    "GET /api/machines": () =>
+      json(200, [
+        machine({ machine_id: "m1", name: "fresh", last_seen_at: minutesAgo(1) }),
+        machine({ machine_id: "m2", name: "quiet", last_seen_at: minutesAgo(120) }),
+        machine({ machine_id: "m3", name: "new" }),
+        machine({ machine_id: "m4", name: "gone", revoked_at: minutesAgo(5) }),
+      ]),
+  });
+  renderWithProviders("/machines");
+  const stateOf = async (name: string, word: string) => {
+    const row = (await screen.findByText(name)).closest("tr")!;
+    expect(within(row).getByText(word)).toBeInTheDocument();
+  };
+  await stateOf("fresh", "reporting");
+  await stateOf("quiet", "stale");
+  await stateOf("new", "no report yet");
+  await stateOf("gone", "revoked");
+});
+
+test("Add machine is disabled while the enrolment is on its way", async () => {
+  routeFetch({
+    "GET /api/machines": () => json(200, []),
+    "POST /api/enrollments": () => new Promise<Response>(() => undefined),
+  });
+  renderWithProviders("/machines");
+  await userEvent.click(screen.getByRole("button", { name: "Add machine" }));
+  expect(screen.getByRole("button", { name: "Add machine" })).toBeDisabled();
 });

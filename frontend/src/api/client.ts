@@ -2,6 +2,8 @@ import type { components } from "./schema";
 
 // Types generated from the backend's OpenAPI schema (`npm run api:types`).
 export type SessionSummary = components["schemas"]["SessionSummary"];
+export type SessionDetail = components["schemas"]["SessionDetail"];
+export type SessionEvent = components["schemas"]["EventSummary"];
 export type SessionStatus = SessionSummary["status"];
 export type AuthState = components["schemas"]["AuthState"];
 export type MachineSummary = components["schemas"]["MachineSummary"];
@@ -18,6 +20,7 @@ export type TaskSpec = components["schemas"]["TaskSpec"];
 export type TaskPatch = components["schemas"]["TaskPatch"];
 export type Assignment = components["schemas"]["AssignmentOut"];
 export type Grant = components["schemas"]["GrantOut"];
+export type Health = components["schemas"]["HealthResponse"];
 
 export class ApiError extends Error {
   constructor(
@@ -59,6 +62,8 @@ async function send(path: string, init?: RequestInit): Promise<Response> {
 }
 
 export const api = {
+  // A 503 (database unreachable) arrives as an ApiError like any other failure.
+  health: () => request<Health>("/api/health"),
   me: () => request<AuthState>("/api/auth/me"),
   login: (password: string) =>
     request<void>("/api/auth/login", {
@@ -67,6 +72,8 @@ export const api = {
     }),
   logout: () => request<void>("/api/auth/logout", { method: "POST" }),
   sessions: () => request<SessionSummary[]>("/api/sessions"),
+  session: (sessionId: string) =>
+    request<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}`),
   projectSessions: (slug: string) =>
     request<SessionSummary[]>(`/api/sessions?project=${encodeURIComponent(slug)}`),
   // `seen` is the last_event_received_at the panel displayed: the server

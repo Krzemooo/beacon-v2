@@ -31,6 +31,7 @@ export function QuarantineButton({
       {live && <span className="chip chip-quarantined">ledger quarantined</span>}
       <button
         type="button"
+        className="btn-ghost btn-sm"
         disabled={toggle.isPending}
         onClick={() => toggle.mutate()}
         aria-label={`${live ? "Lift the ledger quarantine on" : "Quarantine the ledger entries of"} ${label}`}

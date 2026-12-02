@@ -1,0 +1,436 @@
+/*
+ * Sessions (BoardView, SessionDetailView and components/sessions/*): the
+ * summary strip, the session monitor, the "Needs you" card and the page of one
+ * session. Imported into the `views` layer by src/styles.css, so a rule here
+ * wins over a shared rule of the same specificity. Tokens and shared classes
+ * are documented in src/styles.css; this file adds only what these pages need.
+ *
+ * `.st-<status>` sets --tone (the status colour) for everything inside it:
+ * the monitor's left edge, the strip's legend, the Needs you entries.
+ */
+
+.st-working {
+  --tone: var(--working);
+}
+.st-idle {
+  --tone: var(--idle);
+}
+.st-waiting {
+  --tone: var(--waiting);
+}
+.st-error {
+  --tone: var(--error);
+}
+.st-done {
+  --tone: var(--done);
+}
+
+/* --- Page ------------------------------------------------------------------ */
+.board,
+.session-page {
+  display: grid;
+  gap: 1.25rem;
+  align-content: start;
+}
+.board .page-title {
+  margin-top: 0;
+}
+.board .page-title p {
+  margin: 0;
+}
+
+/* --- Summary strip -------------------------------------------------------- */
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  padding: 0 1.1rem 1rem;
+  border-left: 1px solid var(--line-soft);
+}
+.kpi:first-child {
+  border-left: 0;
+}
+.kpi-highlight {
+  background: var(--surface-2);
+}
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 -1.1rem 0.4rem;
+  padding: 0.8rem 1.1rem 0.4rem;
+  color: var(--muted);
+}
+.kpi-highlight .kpi-head {
+  border-bottom: 1px solid var(--line);
+}
+.kpi-head h3 {
+  margin: 0;
+}
+.kpi-value {
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.kpi-of {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.kpi-note {
+  margin: 0;
+  color: var(--muted);
+}
+.kpi-note strong {
+  color: var(--fg);
+}
+.kpi-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0;
+}
+.kpi a {
+  align-self: start;
+  color: var(--fg);
+}
+
+.kpi .meter {
+  /* .meter is a flex item (flex-basis: 100% in the sidebar's row); in this column
+     that basis would be a height, so reset it. */
+  flex: none;
+  height: 6px;
+  margin: 0.35rem 0 0.15rem;
+}
+
+.stack-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--line);
+}
+.seg {
+  flex: 0 1 0;
+  background: var(--tone);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.9rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+.legend strong {
+  color: var(--fg);
+}
+.swatch {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-right: 0.3rem;
+  border-radius: 2px;
+  background: var(--tone);
+}
+
+/* --- Monitor and Needs you cards ------------------------------------------- */
+.board-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(19rem, 25vw, 23rem);
+  gap: 1.25rem;
+  align-items: start;
+}
+/* Under this width the monitor needs the whole row, or its message column is
+   squeezed to nothing. Needs you moves above it: it is the part to act on. */
+@media (max-width: 1440px) {
+  .board-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .needs-card {
+    order: -1;
+  }
+}
+/* A card whose rows run edge to edge: no padding, the head carries its own. */
+.board-card {
+  --card-pad: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.board-head {
+  padding: 1rem 1.25rem;
+  background: transparent;
+  border-bottom: 0;
+}
+.board-head p {
+  margin: 0.2rem 0 0;
+}
+.board-card > .empty {
+  margin: 0;
+  padding: 1rem 1.25rem 1.5rem;
+}
+
+/* --- Monitor table ---------------------------------------------------------- */
+.monitor-wrap {
+  margin-top: 0;
+}
+.monitor th {
+  padding: 0.6rem 1rem;
+  border-top: 1px solid var(--line-soft);
+}
+.monitor th {
+  white-space: nowrap;
+}
+.monitor td {
+  padding: 0.7rem 1rem;
+  vertical-align: middle;
+}
+/* The machine column keeps a width of its own: without it the long message
+   column takes everything and "api-server" wraps letter by letter. */
+.monitor th:nth-child(2),
+.monitor td:nth-child(2) {
+  min-width: 9.5rem;
+}
+.session-row {
+  position: relative;
+}
+.session-row:hover td {
+  background: var(--surface-2);
+}
+/* The coloured left edge: a session that needs you. The pill says the same in words. */
+.session-row.alerting td:first-child {
+  box-shadow: inset 3px 0 0 var(--tone);
+}
+.session-row.stale td {
+  opacity: 0.55;
+}
+.session-row.alerting .pill-waiting,
+.session-row.alerting .pill-error {
+  animation: pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-row.alerting .pill {
+    animation: none;
+  }
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.monitor th:first-child,
+.monitor td:first-child {
+  padding-left: 1.25rem;
+}
+.monitor td:first-child {
+  white-space: nowrap;
+}
+.seen {
+  display: block;
+  margin-top: 0.3rem;
+  color: var(--muted);
+}
+.chip-stale {
+  margin-left: 0.4rem;
+}
+
+/* The machine name is the row's link: its ::after stretches over the row, and
+   everything else clickable in the row sits above it. */
+.session-link {
+  font-weight: 650;
+  text-decoration: none;
+}
+.session-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.session-row a:not(.session-link),
+.session-row button,
+.session-row [role="alert"] {
+  position: relative;
+  z-index: 1;
+}
+.project {
+  display: block;
+  color: var(--muted);
+}
+.project a {
+  color: inherit;
+  text-decoration: none;
+}
+.project a:hover {
+  text-decoration: underline;
+}
+
+/* The actions cell of a monitor row. Scoped to the cell: the Machines page
+   has its own .row-actions (a flex row) and must not inherit these. */
+td.row-actions {
+  white-space: nowrap;
+  text-align: right;
+}
+td.row-actions > * + * {
+  margin-left: 0.4rem;
+}
+
+/* --- A session's last message: a lead (tool chip or kicker) and the text ---- */
+.msg {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin: 0;
+}
+.msg-lead {
+  flex: 0 0 4.25rem;
+}
+.msg-lead:empty {
+  flex-basis: 0;
+}
+.monitor .msg-lead {
+  flex-basis: 5.25rem;
+}
+.msg-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.msg-verb {
+  font-family: var(--sans);
+  font-weight: 650;
+  color: var(--tone);
+}
+.chip-tool-call {
+  padding-block: 0.15rem;
+  background: var(--bg);
+}
+.chip-tool-call .icon {
+  color: var(--muted);
+}
+.session-row .chip-task,
+.needs-item .chip-task,
+.session-body .chip-task {
+  display: inline-flex;
+  margin-top: 0.4rem;
+  background: var(--bg);
+}
+.chip-task .icon {
+  color: var(--muted);
+}
+.chip-task {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* --- Needs you ---------------------------------------------------------------- */
+.needs-card .board-head {
+  flex-wrap: nowrap;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.board-head > div {
+  min-width: 0;
+}
+.needs-card .count {
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1;
+}
+.needs-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.needs-item {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 1.25rem 0.9rem 1.1rem;
+  border-top: 1px solid var(--line-soft);
+  border-left: 3px solid var(--tone);
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
+}
+.needs-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.needs-where {
+  font-weight: 650;
+}
+.needs-top .seen {
+  display: inline;
+  margin: 0;
+  white-space: nowrap;
+}
+.needs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.needs-item .chip-task {
+  margin-top: 0;
+}
+.needs-card .card-footer {
+  margin: 0;
+  padding: 0.8rem 1.25rem;
+  color: var(--muted);
+}
+
+/* --- One session ------------------------------------------------------------ */
+.back-link .icon {
+  margin-right: 0.35rem;
+  transform: scaleX(-1);
+}
+.session-page > p {
+  margin: 0;
+}
+.session-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.session-body {
+  margin: 0;
+  padding: 0.25rem 1.25rem 1.25rem;
+}
+.event-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.event {
+  display: grid;
+  grid-template-columns: 6.5rem 5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1.25rem;
+  border-top: 1px solid var(--line-soft);
+}
+.event .seen {
+  margin: 0;
+}
+.hook {
+  color: var(--muted);
+}
+@media (max-width: 700px) {
+  .event {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}

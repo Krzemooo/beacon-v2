@@ -111,3 +111,61 @@ test("assigning an unassigned repo refetches projects, repos and sessions", asyn
   );
   expect(screen.getByRole("link", { name: "demo" }).closest("tr")).toHaveTextContent("1");
 });
+
+test("an empty list tells you to create the first project", async () => {
+  routeFetch({
+    "GET /api/projects": () => json(200, []),
+    "GET /api/repos/unassigned": () => json(200, []),
+  });
+  renderWithProviders("/projects");
+  expect(await screen.findByText(/No projects yet/)).toBeInTheDocument();
+});
+
+test("the list says it is loading while the projects load", () => {
+  routeFetch({
+    "GET /api/projects": () => new Promise<Response>(() => undefined),
+    "GET /api/repos/unassigned": () => json(200, []),
+  });
+  renderWithProviders("/projects");
+  expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
+  expect(screen.queryByText(/No projects yet/)).toBeNull();
+});
+
+test("a failed load shows the error and no empty sentence", async () => {
+  routeFetch({
+    "GET /api/projects": () => json(500, { detail: "database is down" }),
+    "GET /api/repos/unassigned": () => json(200, []),
+  });
+  renderWithProviders("/projects");
+  expect(await screen.findByRole("alert")).toHaveTextContent("database is down");
+  expect(screen.queryByText(/No projects yet/)).toBeNull();
+});
+
+test("a project shows its KB path, or says it has none", async () => {
+  routeFetch({
+    "GET /api/projects": () =>
+      json(200, [
+        project({ slug: "with-kb", kb_path: "notes/with-kb" }),
+        project({ project_id: "p2", slug: "bare" }),
+      ]),
+    "GET /api/repos/unassigned": () => json(200, []),
+  });
+  renderWithProviders("/projects");
+  const withKb = (await screen.findByRole("link", { name: "with-kb" })).closest("tr")!;
+  expect(within(withKb).getByText("KB: notes/with-kb")).toBeInTheDocument();
+  const bare = screen.getByRole("link", { name: "bare" }).closest("tr")!;
+  expect(within(bare).getByText("none")).toBeInTheDocument();
+});
+
+test("a failed assignment is shown on its row", async () => {
+  routeFetch({
+    "GET /api/projects": () => json(200, [project()]),
+    "GET /api/repos/unassigned": () => json(200, [unassigned]),
+    "POST /api/projects/demo/repos": () => json(409, { detail: "already in another project" }),
+  });
+  renderWithProviders("/projects");
+  const row = (await screen.findByText("github.com/example/demo")).closest("tr")!;
+  await userEvent.selectOptions(within(row).getByRole("combobox"), "demo");
+  await userEvent.click(within(row).getByRole("button", { name: "Add" }));
+  expect(await within(row).findByRole("alert")).toHaveTextContent("already in another project");
+});

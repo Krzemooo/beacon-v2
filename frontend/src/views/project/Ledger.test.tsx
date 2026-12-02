@@ -188,7 +188,7 @@ test("the review page, the nav badge, and a ledger frame refreshing them", async
     },
   });
   renderWithProviders("/review");
-  expect(await screen.findByLabelText("1 waiting for review")).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Review 1 waiting for review" })).toBeInTheDocument();
   expect(screen.getByText(/Pool size 8/)).toBeInTheDocument();
 
   await userEvent.type(screen.getByLabelText("Reason for db/pool"), "too small");
@@ -198,13 +198,13 @@ test("the review page, the nav badge, and a ledger frame refreshing them", async
     expect.objectContaining({ body: JSON.stringify({ reason: "too small" }) }),
   );
   expect(await screen.findByText("Nothing waits for review.")).toBeInTheDocument();
-  expect(screen.queryByLabelText(/waiting for review/)).toBeNull();
+  expect(screen.queryByRole("link", { name: /waiting for review/ })).toBeNull();
 
   // An agent proposes again elsewhere: the frame carries ids only, and the
   // panel re-reads the queue.
   queue = [{ project: "demo", subject: "db/pool", proposal, accepted: null }];
   act(() => FakeEventSource.latest().emit("ledger", { project_id: "p1", seq: 5, event: "appended" }));
-  expect(await screen.findByLabelText("1 waiting for review")).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Review 1 waiting for review" })).toBeInTheDocument();
 });
 
 test("stranded status rows raise a banner", async () => {

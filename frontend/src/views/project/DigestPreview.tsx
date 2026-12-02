@@ -16,35 +16,38 @@ export function DigestPreview({ slug }: { slug: string }) {
   const query = useDigestPreview(slug, audience, budget);
 
   return (
-    <div className="panel">
-      <div className="bar">
-        <h2>Digest preview</h2>
+    <div className="card">
+      <div className="card-header">
+        <h2 className="card-title">Digest preview</h2>
         <span className="spacer" />
-        <label>
-          Audience{" "}
-          <select value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
-            <option value="cloud">cloud (shared entries only)</option>
-            <option value="lan">lan (also lan-only and private)</option>
-          </select>
-        </label>
-        <label>
-          Budget{" "}
-          <select value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
-            {[MIN_BUDGET, 2000, 5000, 6000, 8000, MAX_BUDGET].map((b) => (
-              <option key={b} value={b}>
-                {b} characters
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="row-form">
+          <label>
+            Audience{" "}
+            <select value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
+              <option value="cloud">cloud (shared entries only)</option>
+              <option value="lan">lan (also lan-only and private)</option>
+            </select>
+          </label>
+          <label>
+            Budget{" "}
+            <select value={budget} onChange={(e) => setBudget(Number(e.target.value))}>
+              {[MIN_BUDGET, 2000, 5000, 6000, 8000, MAX_BUDGET].map((b) => (
+                <option key={b} value={b}>
+                  {b} characters
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
       {query.error && <p role="alert">{query.error.message}</p>}
+      {query.isPending && <p className="empty">Loading…</p>}
       {query.data !== undefined && (
         <>
           <p className="hint">
             {query.data.length} of {budget} characters.
           </p>
-          <pre className="text mono" aria-label="Digest">
+          <pre className="text mono digest" aria-label="Digest">
             {query.data}
           </pre>
         </>

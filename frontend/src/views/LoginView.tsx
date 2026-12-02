@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError } from "../api/client";
+import { BeaconMark } from "../components/icons";
 
 export function LoginView({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [password, setPassword] = useState("");
@@ -23,8 +24,14 @@ export function LoginView({ onLoggedIn }: { onLoggedIn: () => void }) {
   }
 
   return (
-    <form className="login" onSubmit={submit}>
-      <h1>Beacon</h1>
+    <form className="card login" onSubmit={submit}>
+      <div className="login-brand">
+        <BeaconMark className="brand-mark" />
+        <div>
+          <h1 className="brand-name">Beacon</h1>
+          <p className="brand-sub">Control room</p>
+        </div>
+      </div>
       <label>
         Password
         <input
@@ -37,10 +44,14 @@ export function LoginView({ onLoggedIn }: { onLoggedIn: () => void }) {
           onChange={(e) => setPassword(e.target.value)}
         />
       </label>
-      <button type="submit" disabled={busy || password === ""}>
+      {error && (
+        <p role="alert" className="field-error">
+          {error}
+        </p>
+      )}
+      <button type="submit" className="btn-primary" disabled={busy || password === ""}>
         Log in
       </button>
-      {error && <p role="alert">{error}</p>}
     </form>
   );
 }

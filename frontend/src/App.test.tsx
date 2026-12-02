@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import { App } from "./App";
@@ -41,7 +41,8 @@ test("logging in opens the board", async () => {
   render(<App />);
   await userEvent.type(await screen.findByLabelText("Password"), "right");
   await userEvent.click(screen.getByRole("button", { name: "Log in" }));
-  await screen.findByText("connecting");
+  // The panel is up: its top bar shows the stream connecting.
+  await within(await screen.findByRole("banner")).findByText("Connecting");
   act(() => FakeEventSource.latest().emit("hello", {}));
   expect(await screen.findByText("studio")).toBeInTheDocument();
 });

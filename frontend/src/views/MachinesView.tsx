@@ -1,14 +1,37 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import { type MachineAudience, type MachineSummary, api } from "../api/client";
+import { CheckIcon, ClockIcon, PlusIcon, RingIcon, XIcon } from "../components/icons";
 import { QuarantineButton } from "../components/QuarantineButton";
-import { machinesKey, useMachines } from "../queries";
+import { type MachineState, machineState } from "../machines";
+import { machinesKey, useHealth, useMachines } from "../queries";
 import { ago } from "../sessions";
+import { DEFAULT_STALE_AFTER_S } from "../systemStatus";
+
+// One pill per state, icon + word, so the state never rests on colour alone.
+const STATE_PILLS: Record<MachineState, { tone: string; Icon: ComponentType }> = {
+  reporting: { tone: "pill-done", Icon: CheckIcon },
+  stale: { tone: "pill-waiting", Icon: ClockIcon },
+  "no report yet": { tone: "pill-idle", Icon: RingIcon },
+  revoked: { tone: "pill-error", Icon: XIcon },
+};
+
+function MachineStatePill({ state }: { state: MachineState }) {
+  const { tone, Icon } = STATE_PILLS[state];
+  return (
+    <span className={`pill ${tone}`}>
+      <Icon />
+      {state}
+    </span>
+  );
+}
 
 export function MachinesView() {
   const queryClient = useQueryClient();
   const query = useMachines();
   const machines = query.data ?? [];
+  const staleAfter = useHealth().data?.stale_after_seconds ?? DEFAULT_STALE_AFTER_S;
+  const now = Date.now();
   const [confirming, setConfirming] = useState<string | null>(null);
   // The machine whose widening to `lan` awaits the user's confirmation.
   const [widening, setWidening] = useState<string | null>(null);
@@ -63,45 +86,58 @@ export function MachinesView() {
   }
 
   return (
-    <section>
+    <section className="page">
       {error && <p role="alert">{error.message}</p>}
-      <div className="bar">
-        <h2>Machines</h2>
-        <span className="spacer" />
-        <button type="button" onClick={() => enroll.mutate(newAudience)}>
-          Add machine
-        </button>
-      </div>
 
-      <fieldset className="audience">
-        <legend>Audience for the new machine</legend>
-        <label>
-          <input
-            type="radio"
-            name="new-machine-audience"
-            checked={newAudience === "cloud"}
-            onChange={() => setNewAudience("cloud")}
-          />{" "}
-          Cloud model (default)
-        </label>{" "}
-        <label>
-          <input
-            type="radio"
-            name="new-machine-audience"
-            checked={newAudience === "lan"}
-            onChange={() => setNewAudience("lan")}
-          />{" "}
-          Local model on my network
-        </label>
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Add a machine</h2>
+        </div>
+        <fieldset className="audience">
+          <legend>Audience for the new machine</legend>
+          <label>
+            <input
+              type="radio"
+              name="new-machine-audience"
+              checked={newAudience === "cloud"}
+              onChange={() => setNewAudience("cloud")}
+            />{" "}
+            Cloud model (default)
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="new-machine-audience"
+              checked={newAudience === "lan"}
+              onChange={() => setNewAudience("lan")}
+            />{" "}
+            Local model on my network
+          </label>
+        </fieldset>
         <p className="hint">
           Cloud: the machine's agents run on a hosted model and read only shared ledger entries.
           Local: the model runs inside your own network, so its sessions also read lan-only and
           private entries. You choose this; the machine cannot.
         </p>
-      </fieldset>
+        <div className="card-footer">
+          <button
+            type="button"
+            className="btn-primary"
+            disabled={enroll.isPending}
+            onClick={() => enroll.mutate(newAudience)}
+          >
+            <PlusIcon />
+            Add machine
+          </button>
+        </div>
+      </div>
 
       {enrollment && (
-        <div className="enrollment">
+        <div className="card enrollment">
+          <div className="card-header">
+            <h2 className="card-title">Install command</h2>
+            <span className="kicker">One-time</span>
+          </div>
           <p>
             Run this on the new machine (needs <code>curl</code> and <code>python3</code>). It works
             once, until {new Date(enrollment.expires_at).toLocaleTimeString()}.
@@ -109,9 +145,11 @@ export function MachinesView() {
           <pre>
             <code>{enrollment.command}</code>
           </pre>
-          <button type="button" onClick={() => copy(enrollment.command)}>
-            {copied ? "Copied" : "Copy"}
-          </button>
+          <div className="actions">
+            <button type="button" className="btn-sm" onClick={() => copy(enrollment.command)}>
+              {copied ? "Copied" : "Copy"}
+            </button>
+          </div>
           <p className="hint">
             To report under another name than the hostname, append{" "}
             <code>--machine NAME</code>. If the machine's Python is 3.13 or newer and Beacon uses a
@@ -120,94 +158,131 @@ export function MachinesView() {
         </div>
       )}
 
-      {machines.length === 0 ? (
-        <p className="empty">
-          No enrolled machines. Machines set up with the shared ingest secret report without
-          enrolling and are not listed here.
-        </p>
-      ) : (
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Hostname</th>
-                <th>Enrolled</th>
-                <th>Last report</th>
-                <th>Audience</th>
-                <th>Ledger</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {machines.map((m) => (
-                <tr key={m.machine_id} className={m.revoked_at ? "stale" : undefined}>
-                  <td>{m.name}</td>
-                  <td>{m.hostname ?? "—"}</td>
-                  <td>{ago(m.enrolled_at)} ago</td>
-                  <td>{m.last_seen_at ? `${ago(m.last_seen_at)} ago` : "never"}</td>
-                  <td>
-                    {m.revoked_at ? (
-                      <span className="chip">{m.audience}</span>
-                    ) : (
-                      <>
-                        <select
-                          aria-label={`Audience of ${m.name}`}
-                          value={m.audience}
-                          disabled={changeAudience.isPending}
-                          onChange={(e) => chooseAudience(m, e.target.value as MachineAudience)}
-                        >
-                          <option value="cloud">cloud</option>
-                          <option value="lan">lan</option>
-                        </select>
-                        {widening === m.machine_id && (
+      <div className="card">
+        <div className="card-header">
+          <h2 className="card-title">Machines</h2>
+          {machines.length > 0 && <span className="kicker">{machines.length} enrolled</span>}
+        </div>
+        {query.isPending ? (
+          <p className="empty">Loading…</p>
+        ) : query.error ? null : machines.length === 0 ? (
+          <p className="empty">
+            No enrolled machines. Machines set up with the shared ingest secret report without
+            enrolling and are not listed here.
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Machine</th>
+                  <th>State</th>
+                  <th>Enrolled</th>
+                  <th>Last report</th>
+                  <th>Audience</th>
+                  <th>
+                    <span className="visually-hidden">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {machines.map((m) => (
+                  <tr key={m.machine_id} className={m.revoked_at ? "stale" : undefined}>
+                    <td>
+                      <div className="cell-title">{m.name}</div>
+                      <div className="meta mono">{m.hostname ?? "—"}</div>
+                    </td>
+                    <td>
+                      <MachineStatePill state={machineState(m, staleAfter, now)} />
+                    </td>
+                    <td>
+                      <time dateTime={m.enrolled_at}>{ago(m.enrolled_at)} ago</time>
+                    </td>
+                    <td>
+                      {m.last_seen_at ? (
+                        <time dateTime={m.last_seen_at}>{ago(m.last_seen_at)} ago</time>
+                      ) : (
+                        "never"
+                      )}
+                    </td>
+                    <td>
+                      {m.revoked_at ? (
+                        <span className="chip">{m.audience}</span>
+                      ) : (
+                        <div className="cell-stack">
+                          <select
+                            aria-label={`Audience of ${m.name}`}
+                            value={m.audience}
+                            disabled={changeAudience.isPending}
+                            onChange={(e) => chooseAudience(m, e.target.value as MachineAudience)}
+                          >
+                            <option value="cloud">cloud</option>
+                            <option value="lan">lan</option>
+                          </select>
+                          {widening === m.machine_id && (
+                            <>
+                              <span className="hint">
+                                Its agents will also read lan-only and private entries.
+                              </span>
+                              <div className="actions">
+                                <button
+                                  type="button"
+                                  className="btn-danger btn-sm confirm"
+                                  onClick={() => confirmWidening(m.machine_id)}
+                                >
+                                  Allow lan for {m.name}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-ghost btn-sm"
+                                  onClick={() => setWidening(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <div className="actions row-actions">
+                        <QuarantineButton kind="machine" id={m.machine_id} label={m.name} />
+                        {m.revoked_at ? null : confirming === m.machine_id ? (
                           <>
-                            {" "}
-                            <span className="hint">
-                              Its agents will also read lan-only and private entries.
-                            </span>{" "}
                             <button
                               type="button"
-                              className="danger"
-                              onClick={() => confirmWidening(m.machine_id)}
+                              className="btn-danger btn-sm confirm"
+                              onClick={() => revoke(m.machine_id)}
                             >
-                              Allow lan for {m.name}
-                            </button>{" "}
-                            <button type="button" onClick={() => setWidening(null)}>
+                              Revoke {m.name}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-ghost btn-sm"
+                              onClick={() => setConfirming(null)}
+                            >
                               Cancel
                             </button>
                           </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-danger btn-sm"
+                            onClick={() => setConfirming(m.machine_id)}
+                          >
+                            Revoke
+                          </button>
                         )}
-                      </>
-                    )}
-                  </td>
-                  <td>
-                    <QuarantineButton kind="machine" id={m.machine_id} label={m.name} />
-                  </td>
-                  <td>
-                    {m.revoked_at ? (
-                      "revoked"
-                    ) : confirming === m.machine_id ? (
-                      <>
-                        <button type="button" className="danger" onClick={() => revoke(m.machine_id)}>
-                          Revoke {m.name}
-                        </button>{" "}
-                        <button type="button" onClick={() => setConfirming(null)}>
-                          Cancel
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" onClick={() => setConfirming(m.machine_id)}>
-                        Revoke
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

@@ -1,12 +1,13 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Link, useOutletContext } from "react-router";
-import { api, type SessionSummary } from "../api/client";
-import { QuarantineButton } from "../components/QuarantineButton";
-import { StatusChip } from "../components/StatusChip";
+import { useOutletContext } from "react-router";
+import type { SessionSummary } from "../api/client";
+import { NeedsYouCard } from "../components/sessions/NeedsYouCard";
+import { SessionMonitor } from "../components/sessions/SessionMonitor";
+import { SummaryStrip } from "../components/sessions/SummaryStrip";
 import type { PanelContext } from "../PanelLayout";
 import { sessionsKey, useProjects, useSessions } from "../queries";
-import { ago, sortSessions, upsertSession } from "../sessions";
+import { sortSessions } from "../sessions";
 import { tasksBySession, useTasks } from "../tasks";
 
 const CLOCK_MS = 5_000;
@@ -14,7 +15,7 @@ const CLOCK_MS = 5_000;
 export function BoardView() {
   // The stream, the title and the cache updates live in PanelLayout; this
   // page only shows what is in the ["sessions"] cache entry.
-  const { connection, pointerOverTable } = useOutletContext<PanelContext>();
+  const { pointerOverTable } = useOutletContext<PanelContext>();
   const queryClient = useQueryClient();
   const query = useSessions();
   const sessions = query.data ?? [];
@@ -30,116 +31,42 @@ export function BoardView() {
     return () => window.clearInterval(clock);
   }, []);
 
-  // `seen` is the timestamp the row displayed: the server silences only
-  // events up to it, never one that arrived meanwhile.
-  const ack = useMutation({
-    mutationFn: ({ sessionId, seen }: { sessionId: string; seen: string }) =>
-      api.ack(sessionId, seen),
-    onSuccess: (updated: SessionSummary) =>
-      queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-        upsertSession(current ?? [], updated, { inPlace: true }),
-      ),
-  });
-
-  const alerting = sessions.filter((s) => s.alerting).length;
-  const error = query.error ?? ack.error;
+  function onPointerOver(over: boolean) {
+    pointerOverTable.current = over;
+    if (!over) {
+      // catch up on the order we held back
+      queryClient.setQueryData<SessionSummary[]>(
+        sessionsKey,
+        (current) => current && sortSessions(current),
+      );
+    }
+  }
 
   return (
-    <section>
-      <div className="bar">
+    <section className="board">
+      <div className="bar page-title">
         <h2>Sessions</h2>
-        <span className={`connection connection-${connection}`}>{connection}</span>
-        <span className="spacer" />
-        {alerting > 0 && <span className="needs-you">{alerting} need you</span>}
+        <p className="meta">Every Claude Code session Beacon has heard from.</p>
       </div>
-      {error && <p role="alert">{error.message}</p>}
-      {sessions.length === 0 ? (
-        <p className="empty">No sessions yet. Connect a machine and start Claude Code.</p>
+      {query.error && <p role="alert">{query.error.message}</p>}
+      {!query.data ? (
+        !query.error && <p className="empty">Loading…</p>
       ) : (
-        <div
-          className="table-wrap"
-          onMouseEnter={() => (pointerOverTable.current = true)}
-          onMouseLeave={() => {
-            pointerOverTable.current = false;
-            // catch up on the order we held back
-            queryClient.setQueryData<SessionSummary[]>(
-              sessionsKey,
-              (current) => current && sortSessions(current),
-            );
-          }}
-        >
-          <table>
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Machine</th>
-                <th>Project</th>
-                <th>Last message</th>
-                <th>Seen</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr
-                  key={s.session_id}
-                  className={[s.alerting && "alerting", s.stale && "stale"]
-                    .filter(Boolean)
-                    .join(" ")}
-                >
-                  <td>
-                    <StatusChip status={s.status} />
-                    {s.stale && <span className="chip chip-stale">stale</span>}
-                  </td>
-                  <td>{s.machine}</td>
-                  <td title={s.cwd ?? undefined}>
-                    {s.project_id && slugs.get(s.project_id) ? (
-                      <Link
-                        className="chip chip-project"
-                        to={`/projects/${slugs.get(s.project_id)}`}
-                      >
-                        {s.project ?? slugs.get(s.project_id)}
-                      </Link>
-                    ) : (
-                      (s.project ?? "—")
-                    )}
-                  </td>
-                  <td className="message">
-                    {held.has(s.session_id) && (
-                      <Link className="chip chip-task" to={`/tasks/${held.get(s.session_id)!.task_id}`}>
-                        task: {held.get(s.session_id)!.title}
-                      </Link>
-                    )}
-                    {s.last_message ?? ""}
-                  </td>
-                  <td>
-                    <time dateTime={s.last_event_received_at}>
-                      {ago(s.last_event_received_at, now)}
-                    </time>
-                  </td>
-                  <td>
-                    {s.alerting && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          ack.mutate({
-                            sessionId: s.session_id,
-                            seen: s.last_event_received_at,
-                          })
-                        }
-                      >
-                        Ack
-                      </button>
-                    )}{" "}
-                    {s.project_id && (
-                      <QuarantineButton kind="session" id={s.session_id} label={s.session_id} />
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <SummaryStrip sessions={sessions} now={now} />
+          <div className="board-grid">
+            <SessionMonitor
+              sessions={sessions}
+              tasks={held}
+              slugs={slugs}
+              now={now}
+              onPointerOver={onPointerOver}
+            >
+              <p className="empty">No sessions yet. Connect a machine and start Claude Code.</p>
+            </SessionMonitor>
+            <NeedsYouCard sessions={sessions} tasks={held} now={now} />
+          </div>
+        </>
       )}
     </section>
   );

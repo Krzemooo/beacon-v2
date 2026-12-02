@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { LockIcon } from "../components/icons";
 import { type ActionPolicy, chatApi, type Policy } from "../api/chat";
 import { policiesKey, useActionPolicies } from "../chat";
 
@@ -15,10 +16,7 @@ const FLOOR_NOTE =
 /** `/settings/actions`: the panel alone, under the Settings heading. */
 export function ActionPoliciesView() {
   return (
-    <section>
-      <div className="bar">
-        <h2>Settings</h2>
-      </div>
+    <section className="page">
       <ActionPoliciesPanel />
     </section>
   );
@@ -32,29 +30,36 @@ export function ActionPoliciesView() {
 export function ActionPoliciesPanel() {
   const query = useActionPolicies();
   return (
-    <div className="panel" id="actions">
-      <h2>Actions</h2>
+    <div className="card" id="actions">
+      <div className="card-header">
+        <h2 className="card-title">Actions</h2>
+        <span className="kicker">Chat policy</span>
+      </div>
       <p className="hint">
         What the chat may do when the model asks for it. A conversation that has read text
         reported by sessions always waits for your click, even under Auto.
       </p>
       {query.error && <p role="alert">{query.error.message}</p>}
       {!query.data ? (
-        <p className="empty">Loading…</p>
+        query.error ? null : (
+          <p className="empty">Loading…</p>
+        )
       ) : (
-        <table className="policy-table">
-          <thead>
-            <tr>
-              <th>Action</th>
-              <th>Policy</th>
-            </tr>
-          </thead>
-          <tbody>
-            {query.data.map((row) => (
-              <PolicyRow key={row.action} row={row} />
-            ))}
-          </tbody>
-        </table>
+        <div className="table-wrap">
+          <table className="policy-table">
+            <thead>
+              <tr>
+                <th>Action</th>
+                <th>Policy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {query.data.map((row) => (
+                <PolicyRow key={row.action} row={row} />
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -73,7 +78,11 @@ function PolicyRow({ row }: { row: ActionPolicy }) {
         <div className="hint">{row.description}</div>
       </td>
       <td>
-        <fieldset aria-label={`Policy for ${row.action}`} disabled={change.isPending}>
+        <fieldset
+          className="policy-options"
+          aria-label={`Policy for ${row.action}`}
+          disabled={change.isPending}
+        >
           {POLICIES.map((p) => {
             const floored = !row.allowed.includes(p.value);
             return (
@@ -91,8 +100,17 @@ function PolicyRow({ row }: { row: ActionPolicy }) {
             );
           })}
         </fieldset>
-        {row.hard_floor && <div className="hint">Never auto (ADR-037).</div>}
-        {row.is_default && <div className="hint">default</div>}
+        {(row.hard_floor || row.is_default) && (
+          <div className="policy-notes">
+            {row.hard_floor && (
+              <span className="chip">
+                <LockIcon />
+                Never auto (ADR-037).
+              </span>
+            )}
+            {row.is_default && <span className="chip chip-stale">default</span>}
+          </div>
+        )}
         {change.error && <p role="alert">{change.error.message}</p>}
       </td>
     </tr>
