@@ -13,6 +13,7 @@ import type {
   TaskDetail,
 } from "../api/client";
 import type { LedgerEntry } from "../api/ledger";
+import type { LlmCall, LlmCallDetail, LlmStatus } from "../api/llm";
 import { panelRoutes } from "../routes";
 
 /** Stand-in for the browser's EventSource, which jsdom does not provide. */
@@ -225,6 +226,48 @@ export function ledgerEntry(overrides: Partial<LedgerEntry> = {}): LedgerEntry {
     expires_at: null,
     retracted: false,
     quarantined: false,
+    ...overrides,
+  };
+}
+
+/** GET /api/llm/status of a reachable Phoenix project. */
+export function llmStatus(overrides: Partial<LlmStatus> = {}): LlmStatus {
+  return {
+    configured: true,
+    reachable: true,
+    detail: null,
+    project: "beacon-demo",
+    browse_url: null,
+    ...overrides,
+  };
+}
+
+export function llmCall(overrides: Partial<LlmCall> = {}): LlmCall {
+  return {
+    span_id: "00f067aa0ba902b7",
+    trace_id: "4bf92f3577b34da6a3ce929d0e0e4736",
+    started_at: "2026-11-21T12:00:00Z",
+    duration_ms: 1234,
+    model: "orchestrator",
+    upstream_model: "provider/model-large",
+    status: "ok",
+    finish_reason: "stop",
+    prompt_tokens: 1200,
+    completion_tokens: 85,
+    total_tokens: 1285,
+    caller: "192.0.2.10",
+    route: "/v1/chat/completions",
+    content_captured: true,
+    url: null,
+    ...overrides,
+  };
+}
+
+export function llmCallDetail(overrides: Partial<LlmCallDetail> = {}): LlmCallDetail {
+  return {
+    ...llmCall(),
+    input: [{ role: "user", text: "Say hello", truncated: false }],
+    output: [{ role: "assistant", text: "Hello!", truncated: false }],
     ...overrides,
   };
 }

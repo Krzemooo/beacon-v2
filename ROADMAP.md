@@ -55,6 +55,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for other agent CLIs | 📋 Planned | |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged) | #5, #8 |
 | **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
+| **LLM traces** | Phoenix as an optional compose profile, a script for its API keys, and a read-only Audit → LLM calls tab over the calls the model proxy traced ([`docs/observability.md`](docs/observability.md)) | ✅ Merged | |
 
 ## Done (merged on `main`)
 

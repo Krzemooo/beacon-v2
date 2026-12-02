@@ -42,6 +42,11 @@ x-beacon-env: &beacon-env
   BEACON_AGENT_ENABLED: ${BEACON_AGENT_ENABLED:-false}
   BEACON_AGENT_ACTION_TTL_SECONDS: ${BEACON_AGENT_ACTION_TTL_SECONDS:-60}
   BEACON_AGENT_LIST_TTL_SECONDS: ${BEACON_AGENT_LIST_TTL_SECONDS:-15}
+  # Read-only view of the LLM calls Phoenix traced; empty URL means off (docs/observability.md).
+  BEACON_PHOENIX_URL: ${BEACON_PHOENIX_URL:-}
+  BEACON_PHOENIX_API_KEY: ${BEACON_PHOENIX_API_KEY:-}
+  BEACON_PHOENIX_PROJECT: ${BEACON_PHOENIX_PROJECT:-default}
+  BEACON_PHOENIX_BROWSE_URL: ${BEACON_PHOENIX_BROWSE_URL:-}
   # Day boundaries of the KB's daily log pages follow this time zone.
   TZ: ${TZ:-UTC}
   # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.
@@ -92,6 +97,43 @@ services:
       interval: 15s
       timeout: 5s
       start_period: 10s
+
+  # Optional: Arize Phoenix, which stores and shows the LLM calls your model proxy traces.
+  # Off unless you ask for it:  docker compose --profile tracing up -d
+  # Setup, keys and privacy notes: docs/observability.md
+  phoenix:
+    profiles: ["tracing"]
+    # Pinned: a tracing store should not change under the data in it.
+    image: arizephoenix/phoenix:22.1.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Beacon's own Postgres server, in a schema of its own: no second database container.
+      PHOENIX_SQL_DATABASE_URL: postgresql://${POSTGRES_USER:-beacon}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-beacon}
+      PHOENIX_SQL_DATABASE_SCHEMA: phoenix
+      # Compose reads every service of the file, even one whose profile is off, so a required-variable
+      # check here would stop a plain `docker compose up`. Instead these default to empty, and Phoenix
+      # itself refuses to start without a secret (so the profile fails closed).
+      PHOENIX_SECRET: ${PHOENIX_SECRET:-}
+      # The built-in admin's first password. Phoenix's own default, "admin", would let anyone on the network
+      # reset the admin account, so unless you set one it is the (long, random) PHOENIX_SECRET.
+      PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD: ${PHOENIX_ADMIN_PASSWORD:-${PHOENIX_SECRET:-}}
+      # Traces hold prompt text: keep them for a limited time, and send nothing to Arize.
+      PHOENIX_DEFAULT_RETENTION_POLICY_DAYS: ${PHOENIX_RETENTION_DAYS:-30}
+      PHOENIX_TELEMETRY_ENABLED: "false"
+      PHOENIX_ALLOW_EXTERNAL_RESOURCES: "false"
+    ports:
+      # The UI, the REST API and the OTLP/HTTP collector (/v1/traces) are all this one port.
+      - "${PHOENIX_PORT:-6006}:6006"
+    healthcheck:
+      # The image has no shell and no curl; it does have Python.
+      test: ["CMD", "/usr/bin/python3.13", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
 
 volumes:
   db-data:

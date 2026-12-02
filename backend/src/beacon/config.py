@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
@@ -144,6 +144,20 @@ class Settings(BaseSettings):
     # default, like every other hook switch.
     kb_pointers_enabled: bool = False
 
+    # --- LLM call traces (Arize Phoenix) ---------------------------------------------
+    # Off until configured: no URL means Beacon never contacts a tracing
+    # server. The base URL of the Phoenix HTTP API as Beacon's own
+    # containers reach it (``http://phoenix:6006``).
+    phoenix_url: str | None = None
+    # Sent as ``Authorization: Bearer``. Optional: a Phoenix without
+    # authentication needs none. A read-only key is enough.
+    phoenix_api_key: SecretStr | None = None
+    # The Phoenix project the LLM calls are read from.
+    phoenix_project: str = "default"
+    # Where a human opens Phoenix in a browser (it may differ from
+    # phoenix_url). Unset: the panel shows no links into Phoenix.
+    phoenix_browse_url: str | None = None
+
     # --- MCP ------------------------------------------------------------------
     # Serve Beacon's MCP tools at /mcp. On by default, unlike the hook
     # switches above: every call still needs an enrolled machine's token (or
@@ -217,7 +231,12 @@ class Settings(BaseSettings):
     # to Settings(...) directly. A "field validator" runs on each listed field
     # after pydantic has converted it to its type.
     @field_validator(
-        "ingest_secret", "panel_password_hash", "secret_key", "kb_search_token", "ai_api_key"
+        "ingest_secret",
+        "panel_password_hash",
+        "secret_key",
+        "kb_search_token",
+        "ai_api_key",
+        "phoenix_api_key",
     )
     @classmethod
     def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
@@ -267,6 +286,25 @@ class Settings(BaseSettings):
             raise ValueError("BEACON_AI_BASE_URL starts with http:// or https://")
         return value
 
+    @field_validator("phoenix_url", "phoenix_browse_url")
+    @classmethod
+    def phoenix_url_scheme(cls, value: str | None, info: ValidationInfo) -> str | None:
+        """Refused at start if it cannot work; a trailing slash is dropped so
+        paths can be joined with one."""
+        if value is None or not value.strip():
+            return None
+        value = value.strip().rstrip("/")
+        if not value.startswith(("http://", "https://")):
+            name = str(info.field_name).upper()
+            raise ValueError(f"BEACON_{name} starts with http:// or https://")
+        return value
+
+    @field_validator("phoenix_project")
+    @classmethod
+    def blank_phoenix_project_is_the_default(cls, value: str) -> str:
+        # "   " is not a project name; fall back like an unset variable does.
+        return value.strip() or "default"
+
     # A "model validator" runs once all fields are set, so it can check
     # fields against each other. mode="after" gets the built Settings.
     @model_validator(mode="after")
@@ -305,6 +343,10 @@ class Settings(BaseSettings):
     @property
     def kb_enabled(self) -> bool:
         return self.kb_url is not None
+
+    @property
+    def phoenix_enabled(self) -> bool:
+        return self.phoenix_url is not None
 
     @property
     def kb_writes_enabled(self) -> bool:

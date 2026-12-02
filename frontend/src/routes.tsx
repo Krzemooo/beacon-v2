@@ -12,6 +12,8 @@ import { SessionDetailView } from "./views/SessionDetailView";
 import { SettingsView } from "./views/SettingsView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
+import { AuditLogTab } from "./views/audit/AuditLogTab";
+import { LlmCallsTab } from "./views/audit/LlmCallsTab";
 
 /**
  * The panel's routes. A function so the layout can be given `onLoggedOut`;
@@ -33,7 +35,15 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/review", element: <ReviewQueue /> },
         // One optional segment: starting a conversation keeps the page mounted.
         { path: "/chat/:conversationId?", element: <ChatView /> },
-        { path: "/audit", element: <AuditView /> },
+        // Audit's two tabs share a page with the tab links; the log is the index.
+        {
+          path: "/audit",
+          element: <AuditView />,
+          children: [
+            { index: true, element: <AuditLogTab /> },
+            { path: "llm", element: <LlmCallsTab /> },
+          ],
+        },
         { path: "/settings", element: <SettingsView /> },
         // Settings -> Actions on its own (the hard-floor tooltips point here).
         { path: "/settings/actions", element: <ActionPoliciesView /> },

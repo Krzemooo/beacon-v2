@@ -356,7 +356,7 @@ Machines are added and listed on the **Machines** page
   an action; the panel and the chat cannot. Notes: [`docs/agent.md`](docs/agent.md).
 
 The panel also has **Projects** (repositories are mapped to projects by git remote), a task
-detail page, **Audit** (the append-only audit log) and **Settings** (knowledge-base and AI status).
+detail page, **Audit** (the append-only audit log, and, with Phoenix configured, a tab of the LLM calls the model proxy traced) and **Settings** (knowledge-base and AI status).
 
 ### Other views
 
@@ -871,6 +871,7 @@ you configure it, and each has its own design and safety notes:
 | Knowledge-base link | `BEACON_KB_URL` (and `BEACON_KB_WRITE_URL` to write) | [`docs/kb.md`](docs/kb.md) |
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
+| LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 
 <details>
 <summary><strong>Core: reverse proxy, staleness, jobs, hook text</strong></summary>
