@@ -53,10 +53,10 @@ everything, and a plain `docker compose up -d` is unchanged.
    | `PHOENIX_DB_PASSWORD` | The password of Phoenix's own Postgres role (next section). It goes into a URL, so keep to hex. |
    | `PHOENIX_ADMIN_PASSWORD` | The first password of the built-in admin (`admin@localhost`). |
 
-   You can also set them by hand. The profile refuses to start Phoenix when one is missing,
-   when the admin password is Phoenix's own default (`admin`, which would let anyone on the
-   network take the admin account) or the same as one of the other two, or when the database
-   password has a character other than letters, digits, `.`, `_`, `~`, `-`.
+   You can also set them by hand (avoid `$`: compose reads it). The profile refuses to start
+   Phoenix when one is missing, when the admin password is Phoenix's own default (`admin`, which
+   would let anyone on the network take the admin account) or the same as one of the other two,
+   or when the database password has a character other than letters, digits, `.`, `_`, `~`, `-`.
 2. Start it: `docker compose --profile tracing up -d`. First a one-shot service,
    `phoenix-db-init`, checks the secrets and prepares Phoenix's database role; then Phoenix
    starts. It uses Beacon's Postgres server in a schema of its own (`phoenix`), keeps traces for
@@ -177,9 +177,11 @@ to the trace store:
   and its image is about 1.4 GB. It runs on arm64 and amd64.
 - It shares Beacon's Postgres server and database, as its own role (`phoenix`). That role cannot
   read or change Beacon's tables or create roles or databases. It can still connect to Beacon's
-  database and `LISTEN` on Beacon's live-update channel, whose messages carry session summaries:
-  Postgres has no permission for `LISTEN`. A fully separate Phoenix needs a database of its own,
-  a possible later step.
+  database, and Postgres has no permission for what comes with that: it can `LISTEN` on Beacon's
+  live-update channel, whose messages carry session summaries; `NOTIFY` on Beacon's channels,
+  which puts made-up live updates in open panels and closes machine agents' connections; and
+  hold the advisory locks Beacon's ledger and AI chat take. A fully separate Phoenix needs a
+  database of its own, a possible later step.
 - A very high trace volume would compete with Beacon for that server; the alternative is a
   Phoenix of its own (leave the profile off and set `BEACON_PHOENIX_URL`), or SQLite on a volume.
 - The image tag is pinned (`22.1.0`). Move it on purpose: a new Phoenix version migrates its
