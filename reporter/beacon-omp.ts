@@ -978,12 +978,13 @@ export class Dispatcher {
 	}
 
 	/**
-	 * At shutdown: drop waiting tool events, wait for the rest up to `shutdownMs`, then start what
-	 * still waits without waiting for it (a detached child finishes after omp exits). Never rejects.
+	 * At shutdown: wait up to `shutdownMs` for every queue to finish, tool events included, so that
+	 * a print-mode run keeps its history. What has still not started by then is cut: waiting tool
+	 * events are dropped, the rest (Stop, SessionEnd, ...) is started without waiting for it (a
+	 * detached child finishes after omp exits). Never rejects.
 	 */
 	async flush(): Promise<void> {
 		const queues = [...this.queues.values()];
-		for (const queue of queues) queue.dropDroppable();
 		// A raw timer on purpose: omp clears ctx timers on `session_shutdown`. Its callback only
 		// resolves a promise and cannot throw.
 		const deadline = Promise.withResolvers<void>();

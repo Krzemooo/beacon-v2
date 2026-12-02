@@ -867,6 +867,49 @@ describe("wiring", () => {
 		expect(got).toContain("Stop");
 	});
 
+	test("shutdown lets the whole queue finish first, tool events included", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path));
+		fire("session_start");
+		fire("agent_start");
+		for (const id of ["c1", "c2"]) {
+			fire("tool_call", { toolName: "bash", toolCallId: id, input: { command: `echo ${id}` } });
+			fire("tool_result", { toolName: "bash", toolCallId: id, content: [{ type: "text", text: id }], isError: false });
+		}
+		fire("session_stop", { last_assistant_message: assistant("done") });
+		await fire("session_shutdown");
+		// Everything was reported, in order, before the handler returned.
+		expect(recorded(hook.log).map((r) => r.hook)).toEqual([
+			"SessionStart",
+			"PreToolUse",
+			"PostToolUse",
+			"PreToolUse",
+			"PostToolUse",
+			"Stop",
+			"SessionEnd",
+		]);
+	});
+
+	test("at the shutdown deadline, tool events not started are dropped and the rest goes out unwaited", async () => {
+		const gate = join(dir, "flush-gate");
+		// The first hook holds the queue past the deadline.
+		const hook = fakeHook(`[ "$1" = SessionStart ] && while [ ! -f '${gate}' ]; do sleep 0.02; done`);
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { shutdownMs: 100 }));
+		fire("session_start");
+		fire("agent_start");
+		fire("tool_call", { toolName: "bash", toolCallId: "c1", input: { command: "x" } });
+		fire("tool_result", { toolName: "bash", toolCallId: "c1", content: [], isError: false });
+		fire("session_stop", { last_assistant_message: assistant("done") });
+		await fire("session_shutdown");
+		writeFileSync(gate, "");
+		const logged = (name: string) => recorded(hook.log).some((r) => r.hook === name);
+		await until(() => logged("SessionStart") && logged("Stop") && logged("SessionEnd"));
+		expect(logged("PreToolUse")).toBe(false);
+		expect(logged("PostToolUse")).toBe(false);
+	});
+
 	test("BEACON_OMP=0 turns the extension off, from omp's environment or the env file", () => {
 		const saved = { off: process.env.BEACON_OMP, hook: process.env.BEACON_OMP_HOOK };
 		const restore = () => {
