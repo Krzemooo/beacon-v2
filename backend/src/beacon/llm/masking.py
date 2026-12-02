@@ -8,7 +8,8 @@ a call goes through the scanner that hook events already use
 same treatment of a text that was cut. Phoenix itself keeps the original.
 
 Tool-call arguments need no case of their own: the parser has already rendered
-them into the message text (``name(arguments)``), JSON or not.
+them into the message text (``name(arguments)``), JSON or not, and the rules
+read a JSON-escaped quote (``\\"password\\": \\"...\\"``) like a plain one.
 
 **Bounded cost.** The scanner is linear, but a call may hold thousands of
 messages (the client caps only the size of the whole answer). Each side of a

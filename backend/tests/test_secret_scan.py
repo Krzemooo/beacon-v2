@@ -54,6 +54,11 @@ TOKEN = "ghp_" + "a1" * 20
         ('password = "my secret phrase"', "credential-assignment"),
         ("DB_PASSWORD='my secret phrase'", "credential-assignment"),
         ('{"passphrase": "my secret phrase"}', "credential-assignment"),
+        # JSON inside a string (tool-call arguments) escapes its quotes.
+        ('{\\"password\\": \\"hunter2hunter2\\"}', "credential-assignment"),
+        ('{\\"cmd\\": \\"DB_PASSWORD=\\\\\\"my secret phrase\\\\\\"\\"}', "credential-assignment"),
+        ('PGPASSWORD=\\"hunter22\\" psql', "credential-assignment"),
+        ('{\\"Authorization\\": \\"Basic dXNlcjpwYXNzd29yZA==\\"}', "authorization-basic"),
         # A real value that merely starts like a placeholder.
         ("password=$uper-secret-1", "credential-assignment"),
         ("password=$Secret123", "credential-assignment"),
@@ -85,6 +90,7 @@ def test_entry_rules_catch(text: str, rule: str) -> None:
         "export NPM_TOKEN: abcdefgh12345678",
         '"token": "my secret phrase"',
         "token=$uper-secret-1",
+        'GITHUB_TOKEN=\\"abcdefgh12345678\\"',
     ],
 )
 def test_token_assignment_is_outbound_only(text: str) -> None:
@@ -104,6 +110,8 @@ def test_the_default_rules_are_the_outbound_ones() -> None:
         "The token TTL is 15 minutes",
         "the token is in the vault",
         "set password=<your password> in .env",
+        'password: \\"<your password>\\"',
+        'SECRET_KEY=\\"${SECRET_KEY}\\"',
         "password: <see 1Password>",
         'password: "<your password>"',
         "BEACON_SECRET_KEY=${SECRET}",

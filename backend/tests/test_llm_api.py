@@ -642,6 +642,32 @@ def test_a_secret_in_a_tool_call_argument_is_masked(llm: TestClient, fake: FakeP
     assert PASSWORD_VALUE not in response.text
 
 
+def test_a_secret_in_a_command_inside_tool_arguments_is_masked(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    # The arguments are JSON, so the quotes of the command inside them are escaped.
+    prefix = "llm.output_messages.0.message."
+    arguments = json.dumps({"command": f'PGPASSWORD="{PASSWORD_VALUE}" psql -h db'})
+    fake.spans = [
+        llm_span(
+            4,
+            content=False,
+            extra={
+                prefix + "role": "assistant",
+                prefix + "tool_calls.0.tool_call.function.name": "shell",
+                prefix + "tool_calls.0.tool_call.function.arguments": arguments,
+            },
+        )
+    ]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    (message,) = response.json()["output"]
+    assert message["text"].startswith('shell({"command": "PG')
+    assert WITHHELD in message["text"]
+    assert PASSWORD_VALUE not in response.text
+
+
 def test_a_secret_in_a_json_encoded_message_with_arguments_as_an_object_is_masked(
     llm: TestClient, fake: FakePhoenix
 ) -> None:
