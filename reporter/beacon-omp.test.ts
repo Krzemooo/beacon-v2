@@ -23,6 +23,7 @@ import beacon, {
 	claudeToolInput,
 	claudeToolName,
 	claudeToolResponse,
+	clip,
 	defaultOptions,
 	hookOverride,
 	parseEnvSwitches,
@@ -115,6 +116,12 @@ describe("translation", () => {
 		};
 		expect(wide.list.length).toBe(50);
 		expect(JSON.stringify(wide.deep)).not.toContain('"e"');
+	});
+
+	test("text is never cut inside a character (a lone surrogate is not valid Unicode)", () => {
+		const text = `${"a".repeat(7998)}😀${"b".repeat(100)}`;
+		expect(clip(text, 8000)).toBe(`${"a".repeat(7998)}…`);
+		expect(clip(text, 8001)).toBe(`${"a".repeat(7998)}😀…`);
 	});
 
 	test("edit results carry the old and new text, todo results the list", () => {

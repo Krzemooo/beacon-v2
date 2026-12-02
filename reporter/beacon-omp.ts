@@ -104,7 +104,13 @@ function str(value: unknown): string | undefined {
 }
 
 export function clip(text: string, limit: number): string {
-	return text.length <= limit ? text : text.slice(0, limit - 1) + CUT_MARKER;
+	if (text.length <= limit) return text;
+	let end = limit - 1;
+	// JavaScript strings are UTF-16: never keep half of a pair (an emoji, say). A lone surrogate is
+	// not valid Unicode, and Beacon cannot store a message that contains one.
+	const last = text.charCodeAt(end - 1);
+	if (last >= 0xd800 && last <= 0xdbff) end--;
+	return text.slice(0, end) + CUT_MARKER;
 }
 
 /** A copy of `value` small enough to send: long strings cut, long lists and deep nesting dropped. */
