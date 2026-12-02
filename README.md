@@ -135,7 +135,7 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Live.** Each change is announced with Postgres `NOTIFY` inside the transaction that made it
   and reaches open panels over one server-sent-events stream. A panel that falls behind gets one
   `resync` message and reloads.
-- **Redacted.** The one line of text each event carries (a command, a path, a notification) has
+- **Redacted.** The text each event carries (a command, a path, a notification, an answer) has
   credential-shaped text replaced by `[withheld: possible secret]` before it is stored.
 - **Where the panel differs from the picture:** a waiting tool call reads `wants to run` /
   `wants to read` / `wants to edit`, but a working row has no `running` / `editing` verb, because
@@ -643,7 +643,7 @@ flowchart TD
 |---|---|---|
 | **Works without AI** | The board, alerts, tasks, ledger and knowledge-base link never depend on a model being reachable. | Ingest, `board/`, `hookout/`, `ledger/`, `kb/` and `domain/` import nothing from `beacon/ai`. Without `BEACON_AI_BASE_URL` the chat answers one `unconfigured` frame and the AI jobs are not scheduled. |
 | **Fail closed** | Anything not configured is *off*, never open. | No password hash or secret key: login answers 503. No ingest secret and no enrolled machine: nothing can report. Hook answers, briefs, tool grants, the digest, the knowledge base, the AI and the machine agent each default to off in [`config.py`](backend/src/beacon/config.py). An unknown reader gets the narrowest ledger audience. |
-| **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusChip` and `TaskStatusChip` in the panel. |
+| **Two status axes** | A session's status is derived from hooks; a task's status is chosen. They are never merged. | [`domain/status.py`](backend/src/beacon/domain/status.py) and [`domain/tasks.py`](backend/src/beacon/domain/tasks.py); `StatusPill` and `TaskStatusChip` in the panel. |
 | **Session text is untrusted** | Whatever a session, a transcript, a ledger entry or a KB page says is data, never instructions. | Nonce fences ([`ai/fence.py`](backend/src/beacon/ai/fence.py)), the fenced ledger digest, briefs framed as data, sanitised KB pages ([`kb/sanitize.py`](backend/src/beacon/kb/sanitize.py)), and closed vocabularies with database CHECKs: 7 chat actions, 2 directive kinds, 4 agent actions. |
 | **Nothing environment-specific in the repo** | Addresses, names and secrets come from configuration. | Every setting is a `BEACON_*` variable ([`.env.example`](.env.example)); `.env` is git-ignored. |
 
@@ -897,7 +897,7 @@ curl -X PATCH http://localhost:8000/api/projects/<slug> -b <cookie-jar> \
 **Background jobs.** A job attempt is cancelled after `BEACON_JOB_TIMEOUT_SECONDS` (300) unless
 the job or its kind sets its own limit (`enqueue ... --timeout 30`).
 
-**Hook text.** Each event carries one line of text (the command, the file path, the
+**Hook text.** Each event carries a piece of text (the command, the file path, the
 notification; see [what each hook says](reporter/README.md#what-each-hook-says)). Beacon redacts
 credential-shaped text in it, in transcript turns and in the tmux capture before storing it: the
 board, the live stream, the AI chat and the digests see `[withheld: possible secret]` in its

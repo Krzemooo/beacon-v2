@@ -10,7 +10,7 @@ Without the settings below nothing changes: no Phoenix, no extra traffic, no tab
 tab then says tracing is off.
 
 Code: `backend/src/beacon/llm/` (the Phoenix client and the span reader), `api/llm.py` (the
-endpoints), the panel's `views/AuditView.tsx`. Setup files: the `tracing` profile in `compose.yaml` and
+endpoints), the panel's `views/audit/LlmCallsTab.tsx`. Setup files: the `tracing` profile in `compose.yaml` and
 `docker/phoenix-keys.sh`.
 
 ```mermaid
@@ -155,4 +155,4 @@ All need a panel login. See the OpenAPI schema (`/openapi.json`) for the exact m
 |---|---|
 | `GET /api/llm/status` | `configured`, `reachable`, a `detail` (why it is unreachable, or that the project has no calls yet), the project and the browse URL. 200 even when off. |
 | `GET /api/llm/calls?limit=&cursor=` | One page of calls, newest first, and `next_cursor`. 409 when off; 422 for a cursor Phoenix rejects; 502 when Phoenix does not answer. |
-| `GET /api/llm/calls/{span_id}` | One call with its prompt and answer text (when captured). 422 for an id that is not 16 hex characters; 404 for an unknown call. |
+| `GET /api/llm/calls/{span_id}` | One call with its prompt and answer text (when captured). 409 when off; 422 for an id that is not 16 hex characters; 404 for an unknown call; 502 when Phoenix does not answer. |

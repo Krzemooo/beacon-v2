@@ -42,24 +42,27 @@ export function NeedsYouCard({
         </p>
       ) : (
         <ul className="needs-list">
-          {waiting.map((s) => (
-            <li key={s.session_id} className={`needs-item st-${s.status}`}>
-              <div className="needs-top">
-                <StatusPill status={s.status} />
-                <Link className="needs-where" to={sessionPath(s.session_id)}>
-                  {whereLabel(s)}
-                </Link>
-                <time className="seen mono" dateTime={s.last_event_received_at}>
-                  {ago(s.last_event_received_at, now)}
-                </time>
-              </div>
-              <MessageLine session={s} />
-              <div className="needs-actions">
-                <AckButton session={s} />
-                {tasks.has(s.session_id) && <TaskChip task={tasks.get(s.session_id)!} />}
-              </div>
-            </li>
-          ))}
+          {waiting.map((s) => {
+            const task = tasks.get(s.session_id);
+            return (
+              <li key={s.session_id} className={`needs-item st-${s.status}`}>
+                <div className="needs-top">
+                  <StatusPill status={s.status} />
+                  <Link className="needs-where" to={sessionPath(s.session_id)}>
+                    {whereLabel(s)}
+                  </Link>
+                  <time className="seen mono" dateTime={s.last_event_received_at}>
+                    {ago(s.last_event_received_at, now)}
+                  </time>
+                </div>
+                <MessageLine session={s} />
+                <div className="needs-actions">
+                  <AckButton session={s} />
+                  {task && <TaskChip task={task} />}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       )}
       {proposals > 0 && (

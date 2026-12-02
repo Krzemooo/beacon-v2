@@ -21,14 +21,15 @@ export function Composer({
   function submit(e: FormEvent) {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || busy || disabled) return;
     setDraft("");
     onSend(text);
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    // Enter sends, Shift+Enter is a new line.
-    if (e.key === "Enter" && !e.shiftKey) submit(e);
+    // Enter sends, Shift+Enter is a new line. Enter that confirms an IME
+    // composition (Japanese, Chinese, Korean) must not send half a word.
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) submit(e);
   }
 
   return (

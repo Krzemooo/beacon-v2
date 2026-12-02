@@ -414,12 +414,14 @@ function shortenPaths(text: string, root: string | null): string {
 
 /**
  * `/a/b/c/d/e/file` -> `/a/b/…/e/file`: keep the first and last segments of
- * a path longer than `max`. A path with too few segments is left whole.
+ * a path longer than `max`. A path with too few segments is left whole, and so
+ * is one with a `..` in it: the hidden middle could be what leaves the
+ * directory (`/home/u/x/y/z/../../../etc/passwd`), so it must stay visible.
  */
 export function shortenPath(path: string, max: number): string {
   if (path.length <= max) return path;
   const segments = path.split("/").filter((s) => s !== "");
-  if (segments.length <= KEEP_HEAD + KEEP_TAIL) return path;
+  if (segments.length <= KEEP_HEAD + KEEP_TAIL || segments.includes("..")) return path;
   const head = segments.slice(0, KEEP_HEAD).join("/");
   const tail = segments.slice(-KEEP_TAIL).join("/");
   const shortened = `${path.startsWith("/") ? "/" : ""}${head}/\u2026/${tail}${path.endsWith("/") ? "/" : ""}`;
@@ -654,14 +656,19 @@ export type EventStep<E extends StepEvent = SessionEvent> = E & {
   state: StepState;
 };
 
+// A permission prompt happens inside a tool call: Pre, PermissionRequest (and
+// the Notification that tells the user), then Post once it is allowed. They
+// belong to the call, so they do not end the run of tool events.
+const INSIDE_A_CALL: readonly string[] = ["PermissionRequest", "Notification"];
+
 /** The Pre of the Post at `index`: the nearest older unclaimed PreToolUse with the same message. */
 function findPre(events: StepEvent[], index: number, claimed: Set<number>): number {
   const post = events[index];
   for (let j = index + 1; j < events.length; j += 1) {
     const hook = events[j].hook_event_name;
     // Parallel tool calls interleave (Pre A, Pre B, Post A, Post B), but a
-    // prompt, a notice or a stop ends the run of tool events.
-    if (!hook || !TOOL_HOOKS.includes(hook)) return -1;
+    // prompt or a stop ends the run of tool events.
+    if (!hook || !(TOOL_HOOKS.includes(hook) || INSIDE_A_CALL.includes(hook))) return -1;
     if (hook === "PreToolUse" && !claimed.has(j) && events[j].message === post.message) return j;
   }
   return -1;
@@ -672,11 +679,17 @@ function stateOf(events: StepEvent[], index: number): StepState {
   if (event.hook_event_name === "PostToolUseFailure" || event.status === "error") return "failed";
   if (event.hook_event_name === "PreToolUse") {
     // A Pre with no Post is still running when everything newer is a Pre or a
-    // Post (parallel calls). Once a prompt, a notice, a stop or a failure (it
-    // names only the tool, so it cannot be matched to its Pre) followed, it is
-    // over: denied, interrupted, failed, or its Post was never sent.
+    // Post (parallel calls) or the permission prompt it is waiting on. Once a
+    // prompt, a stop or a failure (it names only the tool, so it cannot be
+    // matched to its Pre) followed, it is over: denied, interrupted, failed,
+    // or its Post was never sent.
     const newer = events.slice(0, index);
-    const running = newer.every((e) => e.hook_event_name === "PreToolUse" || e.hook_event_name === "PostToolUse");
+    const running = newer.every(
+      (e) =>
+        e.hook_event_name === "PreToolUse" ||
+        e.hook_event_name === "PostToolUse" ||
+        INSIDE_A_CALL.includes(e.hook_event_name ?? ""),
+    );
     return running ? "running" : "done";
   }
   return event.status === "waiting" ? "waiting" : "done";

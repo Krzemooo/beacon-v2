@@ -16,7 +16,8 @@ curl -fsSL https://beacon.example/install.sh | sh -s -- be_xxxxxxxx
 
 The token is single use and expires after 30 minutes. The command:
 
-1. downloads `beacon_reporter.py` and `beacon-hook.sh` from Beacon,
+1. downloads `beacon_reporter.py`, `beacon-hook.sh`, `beacon_log.py` and `beacon-log.sh` from
+   Beacon,
 2. copies them into `~/.beacon` (mode 0700),
 3. trades the token for this machine's own token (`~/.beacon/token`, mode 0600),
 4. writes `~/.beacon/env` (URL, machine name),
@@ -91,7 +92,9 @@ shows only the first 600 characters of a session's last message (the session pag
 
 Beacon redacts credential-shaped text (tokens, keys, passwords, `Authorization` headers) in these
 lines, in transcript turns and in the tmux capture before it stores them; the board shows
-`[withheld: possible secret]` in its place. The line still travels to the server as it is: do not
+`[withheld: possible secret]` in its place. A message the reporter cut (it ends in `…`) may end
+inside a secret that is too short to recognise, so Beacon withholds its last word as well when it
+could be the start of one (`ghp_`, `sk-`, `Bearer`, `password=`, ...). The line still travels to the server as it is: do not
 put secrets on a command line you run under Claude Code if the Beacon server is not yours.
 
 ## Git context and the cache

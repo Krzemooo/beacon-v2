@@ -275,11 +275,13 @@
   text-decoration: underline;
 }
 
-.row-actions {
+/* The actions cell of a monitor row. Scoped to the cell: the Machines page
+   has its own .row-actions (a flex row) and must not inherit these. */
+td.row-actions {
   white-space: nowrap;
   text-align: right;
 }
-.row-actions > * + * {
+td.row-actions > * + * {
   margin-left: 0.4rem;
 }
 
