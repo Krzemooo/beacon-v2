@@ -1,6 +1,7 @@
 """Phoenix settings, the client and GET /api/llm/* (against the fake server)."""
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
@@ -16,8 +17,16 @@ from beacon.llm import phoenix as phoenix_module
 from beacon.llm.phoenix import PhoenixClient
 from beacon.llm.spans import MAX_MESSAGE_CHARS
 from beacon.main import create_app
+from beacon.secret_scan import WITHHELD
 from tests.conftest import PASSWORD
-from tests.fakes.fake_phoenix import PROJECT_ID, FakePhoenix, llm_span, span_id, trace_id
+from tests.fakes.fake_phoenix import (
+    LIST_PAGE,
+    PROJECT_ID,
+    FakePhoenix,
+    llm_span,
+    span_id,
+    trace_id,
+)
 
 KEY = "phx-test-secret-key"
 BROWSE = "http://traces.test"
@@ -174,6 +183,7 @@ def test_status_is_cached(llm: TestClient, fake: FakePhoenix) -> None:
     ("failure", "words"),
     [
         pytest.param("timeout", "did not answer in time", id="timeout"),
+        pytest.param("refused", "cannot connect to the tracing server", id="down"),
         pytest.param("status:500", "HTTP 500", id="server-error"),
         pytest.param("garbage", "not JSON", id="garbage"),
         pytest.param("shape", "not a Phoenix API response", id="wrong-shape"),
@@ -362,15 +372,79 @@ def test_the_project_id_is_looked_up_once_for_many_requests(
     llm.get("/api/llm/calls")
     llm.get("/api/llm/calls")
 
-    assert [r.url.path for r in fake.requests].count("/v1/projects") == 1
+    assert [r.url.path for r in fake.requests].count("/v1/projects/default") == 1
 
 
-def test_a_project_the_server_does_not_list_gives_no_link(
+def test_a_project_the_server_does_not_have_gives_no_link(
     llm: TestClient, fake: FakePhoenix
 ) -> None:
     fake.projects = [{"id": "other", "name": "other"}]
 
     assert llm.get("/api/llm/calls").json()["calls"][0]["url"] is None
+
+
+def test_the_project_is_asked_for_by_name_and_the_list_is_never_read(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    llm.get("/api/llm/status")
+    llm.get("/api/llm/calls")
+    llm.get(f"/api/llm/calls/{span_id(2)}")
+
+    paths = {r.url.path for r in fake.requests}
+    assert "/v1/projects/default" in paths
+    assert "/v1/projects" not in paths
+    lookup = next(r for r in fake.requests if r.url.path == "/v1/projects/default")
+    assert lookup.headers["authorization"] == f"Bearer {KEY}"
+
+
+def test_a_project_beyond_the_first_page_of_the_server_is_still_found(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    others = [{"id": f"id-{n}", "name": f"project-{n}"} for n in range(LIST_PAGE + 50)]
+    fake.projects = [
+        *others[: LIST_PAGE + 20],
+        {"id": PROJECT_ID, "name": "default"},
+        *others[-30:],
+    ]
+    assert {"id": PROJECT_ID, "name": "default"} not in fake.projects[:LIST_PAGE]
+
+    status = llm.get("/api/llm/status").json()
+    url = llm.get("/api/llm/calls").json()["calls"][0]["url"]
+
+    assert status["detail"] is None
+    assert url == f"{BROWSE}/projects/{PROJECT_ID}/traces/{trace_id(3)}"
+
+
+def test_a_project_lookup_that_fails_costs_the_links_not_the_list(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    fake.project_failure = "status:500"
+
+    first = llm.get("/api/llm/calls")
+    fake.project_failure = None
+    second = llm.get("/api/llm/calls")
+
+    assert first.status_code == 200
+    assert [call["url"] for call in first.json()["calls"]] == [None, None, None]
+    # The failure was not remembered: the next request asks again.
+    assert (
+        second.json()["calls"][0]["url"] == f"{BROWSE}/projects/{PROJECT_ID}/traces/{trace_id(3)}"
+    )
+
+
+def test_an_answer_that_is_not_a_project_is_not_a_phoenix_api_response(
+    phoenix_settings: Settings,
+) -> None:
+    # What the old list route answers: a list, not the one project asked for.
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(200, json={"data": []}))
+    app = create_app(phoenix_settings)
+    app.state.phoenix = PhoenixClient(phoenix_settings, transport=transport)
+    with TestClient(app) as c:
+        assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
+        body = c.get("/api/llm/status").json()
+
+    assert body["reachable"] is False
+    assert "not a Phoenix API response" in body["detail"]
 
 
 def test_a_project_id_is_escaped_in_the_link(llm: TestClient, fake: FakePhoenix) -> None:
@@ -515,6 +589,202 @@ def test_the_project_name_is_escaped_in_the_upstream_path(
 
     (request,) = fake.spans_requests()
     assert request.url.raw_path.startswith(b"/v1/projects/a%2Fb%20c/spans")
+
+
+# --- secrets in the text ----------------------------------------------------------------
+
+# Synthetic values built from repeated characters: nothing here is a real credential.
+API_KEY = "sk-" + "x" * 30
+PASSWORD_VALUE = "hunter2" * 3
+BEARER = "Bearer " + "b2" * 15
+GITHUB_TOKEN = "ghp_" + "a1" * 20
+SECRETS = (API_KEY, PASSWORD_VALUE, BEARER, GITHUB_TOKEN)
+
+
+def _message(side: str, text: str, role: str = "user") -> dict[str, str]:
+    prefix = f"llm.{side}_messages.0.message."
+    return {prefix + "role": role, prefix + "content": text}
+
+
+def test_a_secret_in_a_prompt_is_masked_and_the_rest_is_kept(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    fake.spans = [llm_span(4, content=False, extra=_message("input", f"log in with {API_KEY} now"))]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    assert response.json()["input"] == [
+        {"role": "user", "text": f"log in with {WITHHELD} now", "truncated": False}
+    ]
+    assert API_KEY not in response.text
+
+
+def test_a_secret_in_a_tool_call_argument_is_masked(llm: TestClient, fake: FakePhoenix) -> None:
+    prefix = "llm.output_messages.0.message."
+    arguments = f'{{"user": "ann", "password": "{PASSWORD_VALUE}"}}'
+    fake.spans = [
+        llm_span(
+            4,
+            content=False,
+            extra={
+                prefix + "role": "assistant",
+                prefix + "tool_calls.0.tool_call.function.name": "login",
+                prefix + "tool_calls.0.tool_call.function.arguments": arguments,
+            },
+        )
+    ]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    (message,) = response.json()["output"]
+    assert message["text"].startswith('login({"user": "ann", ')
+    assert WITHHELD in message["text"]
+    assert PASSWORD_VALUE not in response.text
+
+
+def test_a_secret_in_a_json_encoded_message_with_arguments_as_an_object_is_masked(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    # The other shape the parser reads: a JSON string of OpenAI-style messages,
+    # whose tool arguments may be an object instead of a string.
+    messages = json.dumps(
+        [
+            {"role": "user", "content": [{"type": "text", "text": f"token is {GITHUB_TOKEN}"}]},
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {"function": {"name": "call", "arguments": {"api_key": f"{API_KEY}"}}}
+                ],
+            },
+        ]
+    )
+    fake.spans = [llm_span(4, content=False, extra={"gen_ai.input.messages": messages})]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    user, assistant = response.json()["input"]
+    assert user["text"] == f"token is {WITHHELD}"
+    assert WITHHELD in assistant["text"]
+    assert GITHUB_TOKEN not in response.text
+    assert API_KEY not in response.text
+
+
+def test_a_secret_in_a_completion_is_masked(llm: TestClient, fake: FakePhoenix) -> None:
+    fake.spans = [
+        llm_span(
+            4,
+            content=False,
+            extra=_message("output", f"Use header Authorization: {BEARER}", "assistant"),
+        )
+    ]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    assert WITHHELD in response.json()["output"][0]["text"]
+    assert BEARER not in response.text
+
+
+def test_a_secret_in_the_text_of_a_failed_call_is_masked_in_the_detail_and_the_list(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    fake.spans = [
+        llm_span(
+            4,
+            content=False,
+            status_code="ERROR",
+            finish_reason=f"error api_key={PASSWORD_VALUE}",
+            extra=_message("output", f"Error 401: bad key {API_KEY}", "assistant")
+            | {"metadata.requester_ip_address": f"password={PASSWORD_VALUE}"},
+        )
+    ]
+
+    detail = llm.get(f"/api/llm/calls/{span_id(4)}")
+    listed = llm.get("/api/llm/calls")
+
+    assert detail.json()["status"] == "error"
+    assert detail.json()["output"][0]["text"] == f"Error 401: bad key {WITHHELD}"
+    assert detail.json()["finish_reason"] == f"error {WITHHELD}"
+    assert listed.json()["calls"][0]["caller"] == WITHHELD
+    for response in (detail, listed):
+        assert API_KEY not in response.text
+        assert PASSWORD_VALUE not in response.text
+
+
+def test_values_that_are_not_strings_do_not_break_the_masking(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    prefix = "llm.input_messages.0.message."
+    fake.spans = [
+        llm_span(
+            4,
+            content=False,
+            extra={
+                prefix + "role": "user",
+                prefix + "content": 12345,
+                "llm.input_messages.1.message.role": "assistant",
+                "llm.input_messages.1.message.tool_calls.0.tool_call.function.name": None,
+                "llm.input_messages.1.message.tool_calls.0.tool_call.function.arguments": 7,
+                "litellm.request.route": ["not", "text"],
+                "gen_ai.usage.input_tokens": "many",
+            },
+        )
+    ]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    assert response.status_code == 200
+    assert response.json()["route"] is None
+    # A message whose values are not text is kept (it has a role), with no text.
+    assert [(m["role"], m["text"]) for m in response.json()["input"]] == [
+        ("user", ""),
+        ("assistant", ""),
+    ]
+
+
+def test_a_huge_value_is_clipped_and_masked_without_trouble(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    text = ("word " * 20_000) + API_KEY + " " + ("more " * 20_000)
+    fake.spans = [llm_span(4, content=False, extra=_message("input", text))]
+
+    response = llm.get(f"/api/llm/calls/{span_id(4)}")
+
+    (message,) = response.json()["input"]
+    assert message["truncated"] is True
+    assert len(message["text"]) == MAX_MESSAGE_CHARS
+
+
+def test_a_secret_cut_by_the_clip_is_withheld_not_left_half_visible(
+    llm: TestClient, fake: FakePhoenix
+) -> None:
+    # The first 8,000 characters end in the start of a key: no rule matches the
+    # fragment, but it is the front of a real credential.
+    fragment = " ghp_" + "a1" * 13  # a token needs 30 characters after "ghp_"
+    text = "a" * (MAX_MESSAGE_CHARS - len(fragment)) + fragment + "a1" * 20
+    fake.spans = [llm_span(4, content=False, extra=_message("input", text))]
+
+    (message,) = llm.get(f"/api/llm/calls/{span_id(4)}").json()["input"]
+
+    assert message["truncated"] is True
+    assert message["text"].endswith(" " + WITHHELD + "…")
+    assert "ghp_" not in message["text"]
+
+
+def test_a_normal_call_is_returned_exactly_as_phoenix_has_it(llm: TestClient) -> None:
+    body = llm.get(f"/api/llm/calls/{span_id(2)}").json()
+    listed = llm.get("/api/llm/calls").json()["calls"][1]
+
+    assert body["input"] == [{"role": "user", "text": "secret question 2", "truncated": False}]
+    assert (body["model"], body["caller"], body["route"]) == (
+        "orchestrator",
+        "192.0.2.7",
+        "/v1/chat/completions",
+    )
+    assert (listed["model"], listed["caller"], listed["finish_reason"]) == (
+        "orchestrator",
+        "192.0.2.7",
+        "stop",
+    )
 
 
 # --- the key --------------------------------------------------------------------------

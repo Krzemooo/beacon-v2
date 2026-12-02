@@ -414,6 +414,9 @@
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius-sm);
 }
+.llm-fence > .hint {
+  margin: 0;
+}
 .llm-fence-label {
   display: flex;
   align-items: center;

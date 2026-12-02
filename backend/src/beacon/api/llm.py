@@ -3,7 +3,9 @@
 ``/llm/status`` answers 200 even when the link is off, like ``/ai/status``.
 The list carries metadata only; the prompt and answer text is served by the
 detail of one call, clipped. All of that text is untrusted data: a model or a
-user wrote it, and the panel must show it as text, never as markup.
+user wrote it, and the panel must show it as text, never as markup. Every text
+that leaves here has its secrets replaced first (``beacon.llm.masking``);
+Phoenix keeps the original.
 """
 
 from dataclasses import asdict
@@ -12,9 +14,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request
 from pydantic import BaseModel, ConfigDict
+from starlette.concurrency import run_in_threadpool
 
 from beacon.api.deps import CurrentUser
 from beacon.errors import BadGateway, Conflict, NotFound, Unprocessable
+from beacon.llm.masking import mask_call, mask_detail
 from beacon.llm.phoenix import InvalidCursor, PhoenixClient, PhoenixError
 from beacon.llm.spans import SPAN_ID_PATTERN, CallStatus
 
@@ -126,7 +130,7 @@ async def list_calls(
     except PhoenixError:
         raise BadGateway(UPSTREAM_FAILED) from None
     return LlmCallPage(
-        calls=[LlmCall.model_validate(call) for call in page.calls],
+        calls=[LlmCall.model_validate(mask_call(call)) for call in page.calls],
         next_cursor=page.next_cursor,
     )
 
@@ -137,7 +141,7 @@ async def get_call(
     # The id goes into a request to the tracing server: only 16 hex digits pass.
     span_id: Annotated[str, Path(pattern=f"^{SPAN_ID_PATTERN}$")],
 ) -> LlmCallDetail:
-    """One call with its prompt and answer, each message clipped."""
+    """One call with its prompt and answer, each message clipped and masked."""
     phoenix = _configured(request)
     try:
         detail = await phoenix.get_call(span_id)
@@ -145,6 +149,8 @@ async def get_call(
         raise BadGateway(UPSTREAM_FAILED) from None
     if detail is None:
         raise NotFound("the tracing server has no such call")
+    # A big call takes a while to scan: not on the event loop.
+    detail = await run_in_threadpool(mask_detail, detail)
     return LlmCallDetail(
         **asdict(detail.call),
         input=[LlmMessage.model_validate(m) for m in detail.input],

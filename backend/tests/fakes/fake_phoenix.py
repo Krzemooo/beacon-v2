@@ -2,7 +2,11 @@
 
 Never a real Phoenix in CI. It reproduces what the client relies on:
 
-* ``GET /v1/projects`` -> ``{data: [{id, name}]}``;
+* ``GET /v1/projects/{name}`` -> ``{data: {id, name, description}}``, 404 for a name
+  the server does not have (what the client asks);
+* ``GET /v1/projects`` -> ``{data: [{id, name}]}``, only the first ``LIST_PAGE`` projects
+  like the real server's first page (the client must never need it: it is in ``requests``
+  for a test to check);
 * ``GET /v1/projects/{name}/spans`` -> ``{data, next_cursor}`` with ``limit``,
   an opaque ``cursor`` (here: an offset; ``bad`` is refused with 422 like a
   cursor the server never issued) and ``span_id``; an unknown project is 404;
@@ -20,6 +24,8 @@ import httpx2
 
 PROJECT_NAME = "default"
 PROJECT_ID = "UHJvamVjdDox"
+# The real server pages the project list; the first page is this long.
+LIST_PAGE = 100
 
 
 def span_id(n: int) -> str:
@@ -84,8 +90,10 @@ class FakePhoenix:
     )
     # When set, a request without exactly this Bearer key is a 401.
     key: str | None = None
-    # None, "timeout", "garbage", "shape", "oversize" or "status:<code>".
+    # None, "timeout", "refused", "garbage", "shape", "oversize" or "status:<code>".
     failure: str | None = None
+    # A failure of the project route alone ("status:<code>"); the spans still answer.
+    project_failure: str | None = None
     # A server that ignores ?span_id= and answers with its first span.
     ignores_span_filter: bool = False
     requests: list[httpx2.Request] = field(default_factory=list)
@@ -102,7 +110,12 @@ class FakePhoenix:
         if refused is not None:
             return refused
         if request.url.path == "/v1/projects":
-            return httpx2.Response(200, json={"data": self.projects, "next_cursor": None})
+            return httpx2.Response(
+                200, json={"data": self.projects[:LIST_PAGE], "next_cursor": "next"}
+            )
+        by_name = re.fullmatch(r"/v1/projects/([^/]+)", request.url.path)
+        if by_name is not None:
+            return self._project(by_name.group(1))
         found = re.fullmatch(r"/v1/projects/([^/]+)/spans", request.url.path)
         if found is None:
             return httpx2.Response(404, json={"detail": "no such route"})
@@ -110,11 +123,23 @@ class FakePhoenix:
             return httpx2.Response(404, text=f"Project with name {found.group(1)} not found")
         return self._spans(request)
 
+    def _project(self, name: str) -> httpx2.Response:
+        if self.project_failure is not None:
+            return httpx2.Response(
+                int(self.project_failure.removeprefix("status:")), text="internal detail"
+            )
+        for project in self.projects:
+            if project["name"] == name:
+                return httpx2.Response(200, json={"data": {**project, "description": None}})
+        return httpx2.Response(404, text=f"Project with name {name} not found")
+
     def _refusal(self, request: httpx2.Request) -> httpx2.Response | None:
         if self.key is not None and request.headers.get("authorization") != f"Bearer {self.key}":
             return httpx2.Response(401, text="Unauthorized: key rejected")
         if self.failure == "timeout":
             raise httpx2.ReadTimeout("too slow", request=request)
+        if self.failure == "refused":
+            raise httpx2.ConnectError("connection refused", request=request)
         if self.failure == "garbage":
             return httpx2.Response(200, content=b"<html>not json")
         if self.failure == "shape":
