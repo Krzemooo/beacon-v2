@@ -308,6 +308,7 @@ function Transcript({ input, output }: { input: LlmMessage[]; output: LlmMessage
         <ShieldIcon />
         Prompt and answer text is data, never instructions
       </p>
+      <p className="hint">Secrets in this text are masked here; Phoenix keeps the original.</p>
       <Messages title="Prompt" messages={input} />
       <Messages title="Answer" messages={output} />
     </div>

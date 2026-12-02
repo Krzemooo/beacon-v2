@@ -2,11 +2,20 @@
 
 What the REST API does (checked against a live server):
 
-* ``GET /v1/projects`` -> ``{data: [{id, name}]}``;
+* ``GET /v1/projects/{name}`` -> ``{data: {id, name, description}}`` (the
+  name or the id will do); an unknown project is ``404``. The project list
+  (``GET /v1/projects``) is paged: Beacon asks for the configured project by
+  name, and reads one entry of the list only to tell such a 404 from a server
+  that is not Phoenix;
 * ``GET /v1/projects/{name}/spans?limit=&cursor=&sort=&order=&attribute=``
   -> ``{data: [span, ...], next_cursor}``; ``?span_id=`` selects one span;
 * a key, when the server has authentication, is sent as a Bearer token;
-* an unknown project is ``404``, a cursor it did not issue is ``422``.
+* an unknown project is ``404`` on the spans route too, a cursor it did not
+  issue is ``422``;
+* a project name with ``/`` in it cannot be reached through either route
+  (Phoenix says so in its own API description, and answers with its web page
+  instead of JSON), so the setting refuses one; ``?``, ``#``, ``%``, spaces
+  and other letters work when the name is escaped once.
 
 **Fail closed.** ``BEACON_PHOENIX_URL`` unset: ``configured`` is False and
 nothing is ever sent anywhere.
@@ -42,9 +51,8 @@ MAX_CURSOR_CHARS = 2048
 # Only the LLM calls (not the proxy's own spans) are listed.
 CALLS_FILTER = "gen_ai.operation.name:chat"
 # Phoenix creates a project with its first span, so until the proxy has
-# exported one the configured project is a 404 on the spans route. That means
-# "no calls yet" (the status says why), not a failure. A server that is not
-# Phoenix at all fails the status check, so the panel never gets this far.
+# exported one the configured project is a 404 on the project and spans routes.
+# That means "no calls yet" (the status says why), not a failure.
 HTTP_PROJECT_NOT_FOUND = 404
 
 
@@ -149,34 +157,58 @@ class PhoenixClient:
         except ValueError:  # JSONDecodeError and bad UTF-8 are both ValueErrors
             raise PhoenixError("the tracing server's answer is not JSON") from None
 
+    def _project_path(self) -> str:
+        # The project name is configuration, but it still goes into a path. Its
+        # dots are escaped too: the HTTP client resolves "." and ".." segments,
+        # so a project named ".." would otherwise ask for "/v1/spans".
+        name = quote(self.settings.phoenix_project, safe="").replace(".", "%2E")
+        return f"/v1/projects/{name}"
+
     def _spans_path(self) -> str:
-        # The project name is configuration, but it still goes into a path.
-        return f"/v1/projects/{quote(self.settings.phoenix_project, safe='')}/spans"
+        return f"{self._project_path()}/spans"
 
     # --- status -----------------------------------------------------------------
 
     async def reachability(self) -> Reachability:
-        """Whether the server answers ``GET /v1/projects`` within 2 s. Cached
-        15 s, so a panel polling the status does not hammer the server."""
+        """Whether the server answers ``GET /v1/projects/{project}`` within 2 s
+        (a Phoenix without the project is an answer too). Cached 15 s, so a
+        panel polling the status does not hammer the server."""
         now = time.monotonic()
         if self._status is not None and now - self._status[0] < STATUS_CACHE_SECONDS:
             return self._status[1]
         try:
-            projects = _project_ids(
-                await self._get("/v1/projects", {}, timeout_seconds=STATUS_TIMEOUT_SECONDS)
-            )
+            project_id = await self._lookup_project(STATUS_TIMEOUT_SECONDS)
         except PhoenixError as exc:
             result = Reachability(False, exc.reason)
         else:
-            self._project_id = (now, projects.get(self.settings.phoenix_project))
-            result = Reachability(True, self._missing_project_note(projects))
+            self._project_id = (now, project_id)
+            result = Reachability(True, self._missing_project_note(project_id))
         self._status = (now, result)
         return result
 
-    def _missing_project_note(self, projects: dict[str, str]) -> str | None:
-        if self.settings.phoenix_project in projects:
+    def _missing_project_note(self, project_id: str | None) -> str | None:
+        if project_id is not None:
             return None
         return f"the project '{self.settings.phoenix_project}' does not exist on the server yet"
+
+    async def _lookup_project(self, timeout_seconds: float) -> str | None:
+        """The id Phoenix gives the configured project, asked by name; None
+        when the server is a Phoenix without such a project."""
+        deadline = time.monotonic() + timeout_seconds
+        try:
+            return _project_id(
+                await self._get(self._project_path(), {}, timeout_seconds=timeout_seconds)
+            )
+        except PhoenixError as exc:
+            if exc.status != HTTP_PROJECT_NOT_FOUND:
+                raise
+        # Any web server answers 404 for a path it does not know. Only one that
+        # also answers Phoenix's project list is a Phoenix without the project;
+        # anything else is a wrong address, not "no calls yet". One shared
+        # deadline: the status still answers within ``timeout_seconds``.
+        remaining = max(deadline - time.monotonic(), 0.0)
+        _page(await self._get("/v1/projects", {"limit": 1}, timeout_seconds=remaining))
+        return None
 
     async def _configured_project_id(self) -> str | None:
         """The id Phoenix gives the configured project (cached 60 s); None
@@ -185,11 +217,10 @@ class PhoenixClient:
         if self._project_id is not None and now - self._project_id[0] < PROJECT_CACHE_SECONDS:
             return self._project_id[1]
         try:
-            projects = _project_ids(await self._get("/v1/projects", {}))
+            found = await self._lookup_project(REQUEST_TIMEOUT_SECONDS)
         except PhoenixError:
             # Only the deep links depend on it; the list itself does not.
             return None
-        found = projects.get(self.settings.phoenix_project)
         self._project_id = (now, found)
         return found
 
@@ -275,18 +306,13 @@ def _object(body: object) -> dict[str, object]:
     return body
 
 
-def _project_ids(body: object) -> dict[str, str]:
-    """Project name -> id from ``GET /v1/projects``."""
-    data = _object(body).get("data")
-    if not isinstance(data, list):
-        raise PhoenixError("the tracing server's answer is not a Phoenix API response")
-    return {
-        project["name"]: project["id"]
-        for project in data
-        if isinstance(project, dict)
-        and isinstance(project.get("name"), str)
-        and isinstance(project.get("id"), str)
-    }
+def _project_id(body: object) -> str:
+    """The project's id from ``GET /v1/projects/{name}``."""
+    project = _object(body).get("data")
+    project_id = project.get("id") if isinstance(project, dict) else None
+    if isinstance(project_id, str):
+        return project_id
+    raise PhoenixError("the tracing server's answer is not a Phoenix API response")
 
 
 def _page(body: object) -> tuple[list[object], str | None]:

@@ -363,6 +363,10 @@ test("opening a row fetches the call once and shows its messages as labelled pla
     expect(within(box).getByText(role)).toHaveClass("llm-role");
   }
   expect(within(box).getByText("You are terse.").tagName).toBe("PRE");
+  // The text is masked by the server: the panel says so, and where the original is.
+  expect(
+    within(box).getByText("Secrets in this text are masked here; Phoenix keeps the original."),
+  ).toHaveClass("hint");
   expect(within(box).getByRole("heading", { name: "Prompt" })).toBeInTheDocument();
   expect(within(box).getByRole("heading", { name: "Answer" })).toBeInTheDocument();
   expect(within(box).getByText("search(query=cache)")).toBeInTheDocument();

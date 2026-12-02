@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { parseMarkdown, type EventDescription } from "../../eventText";
+import { parseMarkdown, type EventDescription, type StepError } from "../../eventText";
 import { CutMark, Markdown, PathText } from "./EventParts";
 
 /** How many lines of a long command show before "Show N more lines". */
@@ -86,6 +86,51 @@ function Command({ description: d, clamp }: { description: EventDescription; cla
   );
 }
 
+/**
+ * What a failed call reported, under the call itself. It is the tool's own
+ * output, so it is text only: shown in a wrapping box, the first lines until
+ * "Show N more lines" opens the rest. A call that sent no text says so.
+ */
+function ErrorText({ error, clamp }: { error: StepError; clamp: boolean }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const failed = <strong className="danger">failed</strong>;
+  if (error.detailLines.length === 0) {
+    return (
+      <p className="step-line">
+        {failed} <span className="meta">no details reported</span>
+      </p>
+    );
+  }
+  const hidden = clamp ? Math.max(0, error.detailLines.length - CLAMP_LINES) : 0;
+  const cut = error.truncated && (open || hidden === 0) && <CutMark />;
+  return (
+    <div className="step-cmd">
+      <p className="step-line">{failed}</p>
+      {open || !clamp ? (
+        <pre id={id} className="cmd-full mono">
+          {error.detailLines.join("\n")}
+          {cut}
+        </pre>
+      ) : (
+        <div id={id} className="cmd mono">
+          {error.detailLines.slice(0, CLAMP_LINES).join("\n")}
+          {cut}
+        </div>
+      )}
+      {hidden > 0 && (
+        <ShowMoreButton
+          open={open}
+          controls={id}
+          onToggle={() => setOpen(!open)}
+          label={moreLabel(hidden)}
+          openLabel="Show fewer lines"
+        />
+      )}
+    </div>
+  );
+}
+
 /** An answer or a prompt, as formatted markdown, clamped until "Show more". */
 function Prose({
   description: d,
@@ -131,14 +176,18 @@ function Prose({
  */
 export function EventContent({
   description: d,
+  error = null,
   clamp = true,
 }: {
   description: EventDescription;
+  /** The error text of a failed call, shown under it; null for a step that has none. */
+  error?: StepError | null;
   clamp?: boolean;
 }) {
   return (
     <div className="step-content">
       <Body description={d} clamp={clamp} />
+      {error && <ErrorText error={error} clamp={clamp} />}
     </div>
   );
 }
