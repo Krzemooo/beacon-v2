@@ -101,7 +101,7 @@ function Detail({ session: s }: { session: SessionDetail }) {
           <h3 className="card-title">Last message</h3>
         </div>
         <div className="session-body">
-          <LastMessage status={s.status} message={s.last_message} hook={lastHook} cwd={s.cwd} />
+          <LastMessage session={s} hook={lastHook} />
           {task && <TaskChip task={task} />}
         </div>
       </div>

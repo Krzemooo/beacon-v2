@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal, get_args
 
 
 class SessionStatus(StrEnum):
@@ -48,6 +48,18 @@ HOOK_STATUS: dict[str, SessionStatus] = {
     "SessionEnd": SessionStatus.DONE,
 }
 
+# The two kinds of "turn" message a session shows as what it is doing: what the
+# human asked (``prompt``) and what the agent answered when it stopped
+# (``finished``). Any other hook (a tool call, a notification) is not a turn.
+TurnKind = Literal["prompt", "finished"]
+TURN_KINDS: tuple[str, ...] = get_args(TurnKind)
+
+# Hook -> turn kind: the one definition of "which hooks are turns".
+HOOK_TURN_KIND: dict[str, TurnKind] = {
+    "UserPromptSubmit": "prompt",
+    "Stop": "finished",
+}
+
 # Statuses worth interrupting a human for. `idle` and `working` are ambient.
 ALERT_STATUSES = frozenset({SessionStatus.WAITING, SessionStatus.ERROR, SessionStatus.DONE})
 
@@ -61,6 +73,13 @@ def status_for(hook_event_name: str | None, reported: SessionStatus) -> SessionS
     if hook_event_name is None:
         return reported
     return HOOK_STATUS.get(hook_event_name, reported)
+
+
+def turn_kind_for(hook_event_name: str | None) -> TurnKind | None:
+    """The turn kind a hook carries, or None when the hook is not a turn."""
+    if hook_event_name is None:
+        return None
+    return HOOK_TURN_KIND.get(hook_event_name)
 
 
 def is_stale(

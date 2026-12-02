@@ -127,6 +127,15 @@ export function isToolKind(kind: EventKind): boolean {
   return ["command", "file", "search", "web", "agent", "mcp", "skill", "tool"].includes(kind);
 }
 
+// The hooks that make a "turn": what was asked and what was answered. They mirror the
+// server's `last_turn_*` (a SubagentStop is not one: it is a subagent's answer, not the session's).
+const TURN_HOOKS: readonly string[] = ["UserPromptSubmit", "Stop"];
+
+/** True for the hook of a prompt or a final answer, the events the timeline shows by default. */
+export function isTurnHook(hook: string | null): boolean {
+  return hook !== null && TURN_HOOKS.includes(hook);
+}
+
 // --- the description ------------------------------------------------------------
 
 export type EventDescription = {

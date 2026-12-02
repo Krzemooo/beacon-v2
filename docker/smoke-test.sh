@@ -245,7 +245,11 @@ curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"task.report"'
 
 step "the ledger: migration applied, the project has its partitions"
 expect_code 401 "$URL/api/ledger/review"
-[ "$(db_query "SELECT version_num FROM alembic_version")" = 0017 ]
+# The database is at the image's one migration head (read from Alembic itself,
+# so a new migration does not need this script edited).
+HEAD=$(compose exec -T app alembic heads | awk '{print $1}')
+[ -n "$HEAD" ] && [ "$(printf '%s\n' "$HEAD" | wc -l)" -eq 1 ]
+[ "$(db_query "SELECT version_num FROM alembic_version")" = "$HEAD" ]
 [ "$(db_query "SELECT count(*) FROM pg_inherits WHERE inhparent = 'ledger'::regclass")" = 1 ]
 
 step "the ledger: the installed beacon-log appends as its session, to its session's project"

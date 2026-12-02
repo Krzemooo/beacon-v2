@@ -4,6 +4,7 @@ import {
   describeMessage,
   needsYou,
   quietestMachine,
+  shownMessage,
   sortSessions,
   span,
   staleSummary,
@@ -123,11 +124,35 @@ test.each([
   ["a bare tool name", "working", "Read", { tool: "Read", verb: null, text: "", kicker: null }],
   ["an MCP tool", "working", "mcp__docs__search: caching", { tool: "mcp__docs__search", verb: null, text: "caching", kicker: null }],
   ["a notification", "waiting", "Claude is waiting for your input", { tool: null, verb: null, text: "Claude is waiting for your input", kicker: "Notice" }],
-  ["the end of a turn", "idle", "All done here.", { tool: null, verb: null, text: "All done here.", kicker: "Finished", quote: true }],
   ["a closed session", "done", null, { tool: null, verb: null, text: "session closed", kicker: "Ended" }],
   ["a failed turn", "error", "rate_limit", { tool: null, verb: null, text: "rate_limit", kicker: "Failed" }],
   ["a prompt that merely starts like a tool", "working", "Note: the cache is cold", { tool: null, verb: null, text: "Note: the cache is cold", kicker: null }],
   ["a prose sentence about a tool", "working", "Read the docs first", { tool: null, verb: null, text: "Read the docs first", kicker: null }],
 ] as const)("the last message reads as %s", (_name, status, message, expected) => {
   expect(describeMessage(status, message)).toMatchObject(expected);
+});
+
+const CURRENT = { source: "current", message: "Bash: rm -rf x" };
+
+test.each([
+  ["working", "prompt", "Fix it", { source: "turn", turn: "prompt", message: "Fix it" }],
+  ["idle", "finished", "Done.", { source: "turn", turn: "finished", message: "Done." }],
+  ["done", "finished", "Done.", { source: "turn", turn: "finished", message: "Done." }],
+  // A session that needs the human shows why, not an old turn.
+  ["waiting", "finished", "Done.", CURRENT],
+  ["error", "prompt", "Fix it", CURRENT],
+] as const)("a %s session whose last turn is a %s shows %j", (status, kind, message, expected) => {
+  const s = session({ status, last_message: "Bash: rm -rf x", last_turn_kind: kind, last_turn_message: message });
+  expect(shownMessage(s)).toEqual(expected);
+});
+
+test("a session with no turn shows nothing, or its current message when asked to fall back", () => {
+  const s = session({ status: "working", last_message: "Bash: ls", last_turn_kind: null, last_turn_message: null });
+  expect(shownMessage(s)).toEqual({ source: "none" });
+  expect(shownMessage(s, { fallbackToCurrent: true })).toEqual({ source: "current", message: "Bash: ls" });
+});
+
+test("a blank turn message counts as no turn", () => {
+  const s = session({ status: "idle", last_turn_kind: "finished", last_turn_message: "  " });
+  expect(shownMessage(s)).toEqual({ source: "none" });
 });

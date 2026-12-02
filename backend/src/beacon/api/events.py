@@ -23,7 +23,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, model_validator
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +34,7 @@ from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.remotes import MAX_LENGTH, normalize_remote
 from beacon.domain.sessions import announce
-from beacon.domain.status import SessionStatus, status_for
+from beacon.domain.status import SessionStatus, status_for, turn_kind_for
 from beacon.hookout.compose import HookContext, compose, parse_capabilities
 from beacon.hookout.render import can_answer, response_body
 from beacon.ingest.redaction import CAPTURE_LIMIT, MESSAGE_LIMIT, TURN_LIMIT, cut, redact_text
@@ -213,6 +213,12 @@ async def ingest_event(
     #    than what the session already shows (a late retry) leaves the
     #    session's state alone, but still counts as a sign of life; it is
     #    stored below either way.
+    # The clamp keeps a clock running ahead from pinning the session's order.
+    event_at = min(event.timestamp, received_at + MAX_CLOCK_SKEW)
+    # A prompt or a final answer with something to say is the session's newest
+    # "turn"; every other event (a tool call, a notification) is not.
+    turn_kind = turn_kind_for(event.hook_event_name)
+    is_turn = turn_kind is not None and bool(event.message and event.message.strip())
     session_values: dict[str, Any] = {
         "session_id": event.session_id,
         "machine": event.machine,
@@ -222,13 +228,17 @@ async def ingest_event(
         "status": new_status,
         "last_message": event.message,
         "first_seen_at": received_at,
-        "last_event_at": min(event.timestamp, received_at + MAX_CLOCK_SKEW),
+        "last_event_at": event_at,
         "last_event_received_at": received_at,
         "project_id": project_id,
         "git_remote": git_remote,
         "git_branch": event.git_branch,
         "git_head": event.git_head,
     }
+    if is_turn:
+        session_values["last_turn_kind"] = turn_kind
+        session_values["last_turn_message"] = event.message
+        session_values["last_turn_at"] = event_at
     upsert = insert(AgentSession).values(session_values)
     excluded = upsert.excluded  # Postgres's name for the row we tried to insert
 
@@ -241,6 +251,18 @@ async def ingest_event(
         column: if_newer(excluded[column], getattr(AgentSession, column))
         for column in ("project", "cwd", "status", "last_message", "last_event_at")
     }
+    # The turn columns move together, and only for a turn event that is not
+    # older than the stored turn (a session with no turn yet takes it). Any
+    # other event leaves them alone.
+    if is_turn:
+        turn_is_newer = or_(
+            AgentSession.last_turn_at.is_(None),
+            AgentSession.last_turn_at <= excluded.last_turn_at,
+        )
+        for column in ("last_turn_kind", "last_turn_message", "last_turn_at"):
+            set_[column] = case(
+                (turn_is_newer, excluded[column]), else_=getattr(AgentSession, column)
+            )
     # Liveness runs on receive time, whatever the event says about itself:
     # staleness and lease sweeps must not depend on a machine's clock.
     set_["last_event_received_at"] = func.greatest(

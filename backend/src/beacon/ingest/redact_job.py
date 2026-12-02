@@ -10,7 +10,7 @@ as you like:
 Each job handles one batch of rows in primary-key order and enqueues the next
 batch with a cursor: no transaction holds more than one batch, and a run that
 stops (a failed attempt, a restart) goes on from its last finished batch.
-Sessions (``last_message``) come first, then events (``message``, the
+Sessions (``last_message`` and ``last_turn_message``) come first, then events (``message``, the
 transcript turns and the tmux capture). Only rows whose text the scanner
 changes are written, so a second run writes nothing. Each batch adds one
 audit row with its counts in ``target``; the text itself is never logged or
@@ -85,7 +85,7 @@ def _following(cursor: Cursor, keys: list[str]) -> Cursor | None:
 async def _redact_sessions(db: AsyncSession, cursor: Cursor) -> tuple[list[str], int]:
     """(the session ids scanned, how many rows were rewritten)."""
     query = (
-        select(AgentSession.session_id, AgentSession.last_message)
+        select(AgentSession.session_id, AgentSession.last_message, AgentSession.last_turn_message)
         .order_by(AgentSession.session_id)
         .limit(cursor.batch_size)
     )
@@ -95,26 +95,37 @@ async def _redact_sessions(db: AsyncSession, cursor: Cursor) -> tuple[list[str],
 
     changed = 0
     for row in rows:
-        if row.last_message is None:
-            continue
-        clean = redact_text(row.last_message, MESSAGE_LIMIT)
-        if clean == row.last_message:
-            continue
-        # Only while the message is still the one scanned: a newer event that
-        # arrived meanwhile was redacted by the ingest, and must not be
-        # replaced by this older message.
-        rewritten = await db.scalar(
-            update(AgentSession)
-            .where(
-                AgentSession.session_id == row.session_id,
-                AgentSession.last_message == row.last_message,
-            )
-            .values(last_message=clean)
-            .returning(AgentSession.session_id)
-        )
-        if rewritten is not None:
+        rewrote = [
+            await _redact_session_column(db, row.session_id, "last_message", row.last_message),
+            await _redact_session_column(
+                db, row.session_id, "last_turn_message", row.last_turn_message
+            ),
+        ]
+        # A row counts once, however many of its columns were rewritten.
+        if any(rewrote):
             changed += 1
     return [row.session_id for row in rows], changed
+
+
+async def _redact_session_column(
+    db: AsyncSession, session_id: str, column: str, text: str | None
+) -> bool:
+    """Rewrite one message column of a session if the scanner changes ``text``."""
+    if text is None:
+        return False
+    clean = redact_text(text, MESSAGE_LIMIT)
+    if clean == text:
+        return False
+    # Only while the message is still the one scanned: a newer event that
+    # arrived meanwhile was redacted by the ingest, and must not be
+    # replaced by this older message.
+    rewritten = await db.scalar(
+        update(AgentSession)
+        .where(AgentSession.session_id == session_id, getattr(AgentSession, column) == text)
+        .values({column: clean})
+        .returning(AgentSession.session_id)
+    )
+    return rewritten is not None
 
 
 async def _redact_events(db: AsyncSession, cursor: Cursor) -> tuple[list[str], int]:

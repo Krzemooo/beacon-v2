@@ -245,3 +245,38 @@ def test_a_malformed_payload_fails_without_writing(
 def test_the_job_is_never_scheduled() -> None:
     assert redact_job.KIND in handlers
     assert redact_job.KIND not in schedule
+
+
+def test_the_job_redacts_the_last_turn_message_and_leaves_the_rest_of_the_turn(
+    settings: Settings,
+) -> None:
+    async def go(db: AsyncSession) -> None:
+        at = now()
+        db.add(
+            AgentSession(
+                session_id="s1",
+                machine="mac-mini",
+                tool="claude-code",
+                status=SessionStatus.IDLE,
+                last_message="Stop",
+                last_turn_kind="prompt",
+                last_turn_message=f"use {GITHUB_TOKEN} please",
+                last_turn_at=at,
+                first_seen_at=at,
+                last_event_at=at,
+                last_event_received_at=at,
+            )
+        )
+
+    run_db(settings, go)
+    [before] = fetch(settings, "SELECT xmin::text AS v FROM sessions")
+
+    _run(settings, {})
+
+    [row] = fetch(settings, "SELECT last_message, last_turn_kind, last_turn_message FROM sessions")
+    assert tuple(row) == ("Stop", "prompt", f"use {WITHHELD} please")
+    # A second run finds nothing to change: the row is not written again.
+    [rewritten] = fetch(settings, "SELECT xmin::text AS v FROM sessions")
+    _run(settings, {})
+    [again] = fetch(settings, "SELECT xmin::text AS v FROM sessions")
+    assert again.v == rewritten.v != before.v

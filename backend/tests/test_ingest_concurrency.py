@@ -16,7 +16,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx2
@@ -378,5 +378,43 @@ def test_a_project_deleted_while_an_event_is_in_flight_is_not_a_server_error(
         assert await app.fetch("SELECT count(*) FROM projects") == [(0,)]
         [(events,)] = await app.fetch("SELECT count(*) FROM events")
         assert events == (2 if known_session else 1)
+
+    run(settings, scenario)
+
+
+# 4. Two turns of one session at once -----------------------------------------
+
+
+def test_two_turns_of_a_session_at_once_leave_the_newer_one_whole(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(app: Running) -> None:
+        now = datetime.now(UTC)
+        first = await post_event(app, make_event(message="first prompt", timestamp=now.isoformat()))
+        assert first.status_code == 204, first.text
+        older = make_event(
+            message="second prompt", timestamp=(now + timedelta(seconds=1)).isoformat()
+        )
+        newer = make_event(
+            hook_event_name="Stop",
+            status="idle",
+            message="the answer",
+            timestamp=(now + timedelta(seconds=2)).isoformat(),
+        )
+
+        # Both read the session with only the first prompt, then write at
+        # once: whichever Postgres lets through first, the newer turn wins.
+        gate = hold_session_upserts(monkeypatch, parties=2)
+        tasks = [asyncio.create_task(post_event(app, e)) for e in (older, newer)]
+        await gate.wait_until_held(tasks)
+        gate.release()
+        responses = await asyncio.gather(*tasks)
+
+        assert [r.status_code for r in responses] == [204, 204], [r.text for r in responses]
+        # The three columns come from one event, never a mix of the two.
+        [(kind, message, at)] = await app.fetch(
+            "SELECT last_turn_kind, last_turn_message, last_turn_at FROM sessions"
+        )
+        assert (kind, message, at) == ("finished", "the answer", now + timedelta(seconds=2))
 
     run(settings, scenario)

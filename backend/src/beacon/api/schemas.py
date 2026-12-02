@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 from pydantic import BaseModel
 
-from beacon.domain.status import SessionStatus, is_alerting, is_stale
+from beacon.domain.status import SessionStatus, TurnKind, is_alerting, is_stale
 from beacon.ingest.redaction import LIST_MESSAGE_LIMIT, cut
 from beacon.models import AgentSession, Event
 
@@ -17,6 +17,11 @@ class SessionSummary(BaseModel):
     cwd: str | None
     status: SessionStatus
     last_message: str | None
+    # The newest prompt or final answer, whichever came last (tool events never
+    # count): what the monitor shows. Clipped like last_message in the list.
+    last_turn_kind: TurnKind | None
+    last_turn_message: str | None
+    last_turn_at: datetime | None
     first_seen_at: datetime
     last_event_at: datetime
     last_event_received_at: datetime
@@ -41,12 +46,15 @@ class SessionSummary(BaseModel):
         started_by_beacon: bool = False,
         full_message: bool = False,
     ) -> "SessionSummary":
-        """``full_message`` keeps the whole last message (the session page); by default it is
-        clipped to ``LIST_MESSAGE_LIMIT``, because the list and its live updates carry every
-        session on every refresh."""
-        message = row.last_message
-        if message is not None and not full_message:
-            message = cut(message, LIST_MESSAGE_LIMIT)
+        """``full_message`` keeps the whole last message and last turn message (the session
+        page); by default they are clipped to ``LIST_MESSAGE_LIMIT``, because the list and its
+        live updates carry every session on every refresh."""
+
+        def clip(text: str | None) -> str | None:
+            if text is None or full_message:
+                return text
+            return cut(text, LIST_MESSAGE_LIMIT)
+
         return cls(
             session_id=row.session_id,
             machine=row.machine,
@@ -54,7 +62,10 @@ class SessionSummary(BaseModel):
             project=row.project,
             cwd=row.cwd,
             status=row.status,
-            last_message=message,
+            last_message=clip(row.last_message),
+            last_turn_kind=row.last_turn_kind,
+            last_turn_message=clip(row.last_turn_message),
+            last_turn_at=row.last_turn_at,
             first_seen_at=row.first_seen_at,
             last_event_at=row.last_event_at,
             last_event_received_at=row.last_event_received_at,

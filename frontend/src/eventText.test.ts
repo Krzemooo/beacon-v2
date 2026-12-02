@@ -4,6 +4,7 @@ import {
   collapseToolPairs,
   CUT_MARK,
   describeEvent,
+  isTurnHook,
   parseMarkdown,
   plainLines,
   shortenPath,
@@ -59,6 +60,15 @@ test("a prompt, an answer, a notice, a start and an end each have a kind of thei
   expect(describe_("SessionStart", "")).toMatchObject({ kind: "start", summary: "Session started" });
   expect(describe_("SessionEnd", null, "done")).toMatchObject({ kind: "end", summary: "Session ended" });
   expect(describe_("SessionEnd", "logout", "done")).toMatchObject({ kind: "end", summary: "logout" });
+});
+
+test("only the prompt and the final answer hooks are turns, not a subagent's answer or a tool call", () => {
+  expect(isTurnHook("UserPromptSubmit")).toBe(true);
+  expect(isTurnHook("Stop")).toBe(true);
+  expect(isTurnHook("SubagentStop")).toBe(false);
+  expect(isTurnHook("PreToolUse")).toBe(false);
+  expect(isTurnHook("Notification")).toBe(false);
+  expect(isTurnHook(null)).toBe(false);
 });
 
 test("a hook the panel does not know is shown by its name and never crashes", () => {

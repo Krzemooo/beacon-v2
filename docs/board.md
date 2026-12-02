@@ -15,6 +15,12 @@ agent process is doing right now. Beacon never chooses it. Each hook's text (the
 message on the board; at most 8000 characters, and the session list shows the first 600) is stored
 with credential-shaped text already replaced by `[withheld: possible secret]`.
 
+Most events are tool calls, so the last message is mostly noise. A session also remembers its
+newest **turn**: the message of its last `UserPromptSubmit` (`last_turn_kind` `prompt`) or `Stop`
+(`finished`), whichever is newer, with that event's time in `last_turn_at`. An empty message, a
+late event older than the stored turn and every other hook leave it alone; it is redacted and
+clipped like the last message (`last_turn_message`).
+
 A **task's** status is chosen: how the work is going.
 
 ```

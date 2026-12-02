@@ -9,6 +9,7 @@ from beacon.domain.status import (
     is_alerting,
     is_stale,
     status_for,
+    turn_kind_for,
 )
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
@@ -37,6 +38,22 @@ def test_known_hooks_decide_the_status(hook: str, expected: SessionStatus) -> No
 def test_unknown_or_missing_hook_falls_back_to_the_reported_status() -> None:
     assert status_for("SomeFutureHook", SessionStatus.WAITING) is SessionStatus.WAITING
     assert status_for(None, SessionStatus.WORKING) is SessionStatus.WORKING
+
+
+@pytest.mark.parametrize(
+    ("hook", "expected"),
+    [
+        ("UserPromptSubmit", "prompt"),
+        ("Stop", "finished"),
+        ("PreToolUse", None),
+        ("Notification", None),
+        ("StopFailure", None),
+        ("SomeFutureHook", None),
+        (None, None),
+    ],
+)
+def test_only_a_prompt_and_a_stop_are_turns(hook: str | None, expected: str | None) -> None:
+    assert turn_kind_for(hook) == expected
 
 
 def test_stale_after_the_threshold_but_not_before() -> None:

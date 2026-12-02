@@ -478,6 +478,32 @@ td.row-actions > * + * {
   overflow-x: auto;
 }
 
+/* The "Prompts & answers / All events" switch: two buttons joined into one control. The
+   pressed one is filled and bold, so it reads without its colour. */
+.view-toggle {
+  display: inline-flex;
+}
+.view-toggle button {
+  border-radius: 0;
+  font-weight: 500;
+}
+.view-toggle button + button {
+  margin-left: -1px;
+}
+.view-toggle button:first-child {
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+.view-toggle button:last-child {
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.view-toggle button[aria-pressed="true"] {
+  font-weight: 700;
+  background: var(--surface-3);
+  border-color: var(--fg);
+  /* Above its neighbour, so the whole outline of the pressed button shows. */
+  position: relative;
+}
+
 /* --- Recent events: a timeline, one row per step -------------------------------- */
 .event-list {
   margin: 0;
