@@ -1,6 +1,7 @@
 """Renderers: a tool-neutral ``HookResult`` -> the JSON one CLI understands.
 
-Only Claude Code exists so far; other agent CLIs add a renderer here.
+Claude Code and omp (oh-my-pi) have renderers; other agent CLIs add one here. A tool without a
+renderer is never answered: ``can_answer`` is false and the event gets a plain 204.
 
 Claude Code shapes (hooks reference, re-checked 2026-11-25):
 
@@ -14,6 +15,11 @@ Claude Code shapes (hooks reference, re-checked 2026-11-25):
   "decision": {"behavior": "allow"}}}``. Allow-only: no ``deny``, and never
   ``updatedInput`` (rewrites the command) or ``updatedPermissions`` (writes
   lasting allow rules).
+
+omp (its extension turns the answer into context for the session) gets the Claude Code shape for
+the three context hooks, so the reporter's one allowlist covers both. It gets no
+``PermissionRequest`` answer: omp keeps its own approval modes, and Beacon never answers a
+permission prompt there.
 """
 
 from collections.abc import Callable
@@ -26,6 +32,7 @@ from beacon.hookout.compose import HookResult
 # hooks as cheap as before.
 OUTPUT_HOOKS: dict[str, frozenset[str]] = {
     "claude-code": frozenset(["SessionStart", "UserPromptSubmit", "Stop", "PermissionRequest"]),
+    "omp": frozenset(["SessionStart", "UserPromptSubmit", "Stop"]),
 }
 
 Renderer = Callable[[HookResult], dict[str, Any] | None]
@@ -51,7 +58,20 @@ def render_claude(result: HookResult) -> dict[str, Any] | None:
     }
 
 
-RENDERERS: dict[str, Renderer] = {"claude-code": render_claude}
+def render_omp(result: HookResult) -> dict[str, Any] | None:
+    # Context only. A grant never reaches here (omp has no PermissionRequest answer); if one did,
+    # it must not become text.
+    if result.hook == "PermissionRequest" or result.context is None:
+        return None
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": result.hook,
+            "additionalContext": result.context,
+        }
+    }
+
+
+RENDERERS: dict[str, Renderer] = {"claude-code": render_claude, "omp": render_omp}
 
 
 def can_answer(tool: str, hook: str | None) -> bool:
