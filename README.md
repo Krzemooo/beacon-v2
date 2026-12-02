@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>A self-hosted control room for AI coding-agent sessions on your local network.</strong><br>
-  See every Claude Code session on every machine, know the moment one needs you,<br>
+  See every Claude Code and omp session on every machine, know the moment one needs you,<br>
   and hand out work through a task board and an AI chat whose actions run under a policy you set.
 </p>
 
@@ -60,7 +60,8 @@ you cannot see which are working, which are idle and which have been waiting for
 minutes. Beacon is one place that shows all of them and tells you when one needs a human.
 
 - **Aggregate.** Each machine reports Claude Code [hook](https://code.claude.com/docs/en/hooks)
-  events through a small script. Beacon derives every session's status on the server and shows
+  events through a small script; omp (oh-my-pi) sessions, which have no shell hooks, reach the same
+  script through an extension ([`docs/omp.md`](docs/omp.md)). Beacon derives every session's status on the server and shows
   them on one live board.
 - **Alert.** A session that waits, fails or finishes counts as *needs you* until you acknowledge
   it. A session that stops reporting is shown as *stale*.
@@ -100,7 +101,7 @@ where the code differs from the picture.
 
 ### Sessions: who is doing what, and who needs you
 
-The picture at the top of this page is the Sessions page. Each row is one Claude Code session.
+The picture at the top of this page is the Sessions page. Each row is one Claude Code or omp session.
 
 <p align="center">
   <img src="docs/images/design-mockup-sessions-kpis.webp" width="900"
@@ -345,7 +346,8 @@ Machines are added and listed on the **Machines** page
   machine trades it for its own token, of which Beacon stores only the SHA-256.
 - **The reporter** ([`reporter/`](reporter/README.md)) is one standard-library Python script
   (3.9+). It never breaks the session it reports on: errors are swallowed, the exit code is 0 and
-  Beacon gets at most 2 seconds.
+  Beacon gets at most 2 seconds. Adding `--omp` to the install command also sets up omp, through
+  an extension and an MCP server entry ([`docs/omp.md`](docs/omp.md)).
 - **Audience** is yours to set per machine (`cloud` by default, or `lan`); it is never taken from
   what a session says about itself.
 - **Revoke** stops a machine's token; **Quarantine** hides a machine's or a session's ledger
@@ -737,7 +739,8 @@ released or deployed.
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | 🔜 Planned | The proposals exist; they end `failed` until the chat is wired to the agent. |
 | Panel controls for the machine agent | 🔜 Planned | The per-machine switch is an API call today. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
-| Adapters for other agent CLIs | 🔜 Planned | Claude Code is the only CLI wired. The ledger already takes entries from any agent. |
+| omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. No permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
+| Adapters for further agent CLIs | 🔜 Planned | Claude Code and omp are wired. The ledger already takes entries from any agent. |
 | Packaging, upgrade path, operator docs, a release | 🔜 Planned | The backend's version is still `0.1.0`. |
 | Panel redesign: dark shell, summary tiles, session detail page, Tasks lanes with leases, Chat, Review | ✅ Merged | Checked by tests, a build and a headless browser against a fake API; not yet against a live deployment. |
 
@@ -752,7 +755,7 @@ The full list, with pull request numbers, non-goals and open questions: [`ROADMA
 | Panel | React 19, TypeScript, Vite, React Router, TanStack Query, Vitest; API types generated from the OpenAPI schema | [`frontend/`](frontend/) |
 | Reporter | One Python script, standard library only, Python 3.9+ | [`reporter/`](reporter/README.md) |
 | Machine agent | Python 3.11+, one dependency (`websockets`) | [`agent/`](agent/README.md) |
-| Tooling | [uv](https://docs.astral.sh/uv/), ruff, mypy, pytest with [testcontainers](https://testcontainers.com/), ESLint, Docker Compose, GitHub Actions | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`agent.yml`](.github/workflows/agent.yml) |
+| Tooling | [uv](https://docs.astral.sh/uv/), ruff, mypy, pytest with [testcontainers](https://testcontainers.com/), ESLint, Docker Compose, GitHub Actions | [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`agent.yml`](.github/workflows/agent.yml), [`omp.yml`](.github/workflows/omp.yml) |
 
 ## Repository layout
 
@@ -788,7 +791,7 @@ backend/
     spa.py           serves the built panel with a client-side-routing fallback
   migrations/        Alembic (each revision has a tested downgrade)
   tests/
-reporter/            the hook script machines run, and the beacon-log CLI
+reporter/            the hook script machines run, the omp extension, and the beacon-log CLI
 agent/               beacon-agent, the machine agent (its own Python project), protocol fixtures
 frontend/            the React panel
 docker/              container entrypoint, image smoke test
@@ -917,7 +920,8 @@ It is on by default and every call needs an enrolled machine's token, optionally
 of that machine's sessions (`X-Beacon-Session` header or a `session_id` tool argument); requests
 carrying an `Origin` header (browsers) are refused. `BEACON_MCP_ENABLED=false` turns it off, and
 `/mcp` is then a plain 404. How to add it to Claude Code:
-[`reporter/README.md`](reporter/README.md#beacons-mcp-server).
+[`reporter/README.md`](reporter/README.md#beacons-mcp-server); `install --omp` adds it to omp
+([`docs/omp.md`](docs/omp.md)).
 
 </details>
 
@@ -1138,8 +1142,9 @@ Things to know before changing code:
   runtime dependency is `websockets`.
 - Unknown `/api/*` paths must stay real 404s, never the panel's `index.html`
   ([`spa.py`](backend/src/beacon/spa.py)).
-- CI also runs the agent's suite on Linux, macOS and Windows, checks that the generated API
-  schema and types are current, and starts the built image with Compose
+- CI also runs the agent's suite on Linux, macOS and Windows, the omp extension's tests under Bun
+  (`bun test reporter/beacon-omp.test.ts`), checks that the generated API schema and types are
+  current, and starts the built image with Compose
   ([`docker/smoke-test.sh`](docker/smoke-test.sh)).
 
 ## License and contributions
