@@ -28,7 +28,7 @@ RUN uv sync --frozen --no-dev --no-editable
 
 COPY --from=panel /panel/dist /app/static
 # The reporter files machines download through /install.sh.
-COPY reporter/beacon_reporter.py reporter/beacon-hook.sh reporter/beacon_log.py reporter/beacon-log.sh /app/reporter/
+COPY reporter/beacon_reporter.py reporter/beacon-hook.sh reporter/beacon_log.py reporter/beacon-log.sh reporter/beacon-omp.ts /app/reporter/
 COPY docker/entrypoint.sh /usr/local/bin/beacon-entrypoint
 
 RUN useradd --system --uid 10001 beacon

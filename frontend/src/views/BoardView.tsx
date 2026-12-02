@@ -46,7 +46,7 @@ export function BoardView() {
     <section className="board">
       <div className="bar page-title">
         <h2>Sessions</h2>
-        <p className="meta">Every Claude Code session Beacon has heard from.</p>
+        <p className="meta">Every Claude Code and omp session Beacon has heard from.</p>
       </div>
       {query.error && <p role="alert">{query.error.message}</p>}
       {!query.data ? (
@@ -62,7 +62,7 @@ export function BoardView() {
               now={now}
               onPointerOver={onPointerOver}
             >
-              <p className="empty">No sessions yet. Connect a machine and start Claude Code.</p>
+              <p className="empty">No sessions yet. Connect a machine and start Claude Code or omp.</p>
             </SessionMonitor>
             <NeedsYouCard sessions={sessions} tasks={held} now={now} />
           </div>
