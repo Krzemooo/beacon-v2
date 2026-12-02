@@ -43,9 +43,10 @@ curl -fsSL "$BEACON_URL/reporter/beacon_reporter.py" -o "$TMP/beacon_reporter.py
 curl -fsSL "$BEACON_URL/reporter/beacon-hook.sh" -o "$TMP/beacon-hook.sh"
 curl -fsSL "$BEACON_URL/reporter/beacon_log.py" -o "$TMP/beacon_log.py"
 curl -fsSL "$BEACON_URL/reporter/beacon-log.sh" -o "$TMP/beacon-log.sh"
-# Only `--omp` needs this one, and a server older than omp support does not have it: the installer
-# says so then, instead of this script failing for everybody.
-curl -fsSL "$BEACON_URL/reporter/beacon-omp.ts" -o "$TMP/beacon-omp.ts" || rm -f "$TMP/beacon-omp.ts"
+# Only `--omp` needs this one, and a server older than omp support does not have it: the
+# installer says so then, instead of this script failing for everybody.
+curl -fsSL "$BEACON_URL/reporter/beacon-omp.ts" -o "$TMP/beacon-omp.ts" ||
+  rm -f "$TMP/beacon-omp.ts"
 TOKEN=$1
 shift
 python3 "$TMP/beacon_reporter.py" install --beacon-url "$BEACON_URL" --enroll-token "$TOKEN" "$@"
