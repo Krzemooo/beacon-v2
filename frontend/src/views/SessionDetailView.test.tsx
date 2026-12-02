@@ -257,6 +257,7 @@ test("the error text of a failed call is shown as text, and a long one opens and
   pageWith([
     event({ event_id: "e2", hook_event_name: "PostToolUseFailure", message: `Bash: ${lines.join("\n")}`, status: "error" }),
     event({ event_id: "e1", hook_event_name: "PreToolUse", message: "Bash: make" }),
+    event({ event_id: "e0", hook_event_name: "UserPromptSubmit", message: "go" }),
   ]);
 
   const [row] = await allSteps();
@@ -288,11 +289,12 @@ test("two parallel calls of one tool where one failed stay two rows, with no com
     event({ event_id: "e3", hook_event_name: "PostToolUseFailure", message: "Bash: Exit code 1", status: "error", received_at: "2026-11-21T12:00:03Z" }),
     event({ event_id: "e2", hook_event_name: "PreToolUse", message: "Bash: ls b", received_at: "2026-11-21T12:00:02Z" }),
     event({ event_id: "e1", hook_event_name: "PreToolUse", message: "Bash: ls a", received_at: "2026-11-21T12:00:01Z" }),
+    event({ event_id: "e0", hook_event_name: "UserPromptSubmit", message: "go", received_at: "2026-11-21T12:00:00Z" }),
   ]);
 
   const rows = await allSteps();
 
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(4);
   expect(within(rows[0]).getByText("State: failed")).toBeInTheDocument();
   expect(within(rows[0]).queryByText(/ls [ab]/)).not.toBeInTheDocument();
   expect(within(rows[1]).queryByText("State: failed")).not.toBeInTheDocument();

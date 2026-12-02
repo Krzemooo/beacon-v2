@@ -29,6 +29,10 @@ function ev(id: string, hook: string, message: string | null, overrides: Partial
   };
 }
 
+// A list that starts with a prompt holds every run whole; one that starts with a tool call may
+// have lost the call a failure belongs to (the API sends only the newest events).
+const START = ev("start", "UserPromptSubmit", "go");
+
 // --- kinds -----------------------------------------------------------------------
 
 test.each([
@@ -355,8 +359,9 @@ test("a failure whose call is the only open one of its tool is one failed step w
   const steps = collapseToolPairs([
     ev("fail", "PostToolUseFailure", "Bash: Exit code 1", { status: "error", received_at: "2026-11-21T12:00:05Z" }),
     ev("pre", "PreToolUse", "Bash: false", { received_at: "2026-11-21T12:00:01Z" }),
+    START,
   ]);
-  expect(steps).toHaveLength(1);
+  expect(steps).toHaveLength(2);
   expect(steps[0]).toMatchObject({
     event_id: "fail",
     eventIds: ["fail", "pre"],
@@ -370,6 +375,7 @@ test("a paired failure is described as the command and the error, never as done"
   const [step] = collapseToolPairs([
     ev("fail", "PostToolUseFailure", "Bash: line one\nline two", { status: "error" }),
     ev("pre", "PreToolUse", "Bash: make test"),
+    START,
   ]);
   const { description, error } = describeStep(step, { cwd: CWD });
   expect(description).toMatchObject({ kind: "command", tool: "Bash", summary: "make test" });
@@ -381,6 +387,7 @@ test("the error text of a paired failure is bounded like any message: the cut ma
   const [step] = collapseToolPairs([
     ev("fail", "PostToolUseFailure", `Bash: boom ${CUT_MARK}`, { status: "error" }),
     ev("pre", "PreToolUse", "Bash: make"),
+    START,
   ]);
   expect(describeStep(step).error).toEqual({ detailLines: ["boom"], truncated: true });
 });
@@ -389,6 +396,7 @@ test("a paired failure that reported no text has an error with no lines", () => 
   const [step] = collapseToolPairs([
     ev("fail", "PostToolUseFailure", "Bash: {}", { status: "error" }),
     ev("pre", "PreToolUse", "Bash: make"),
+    START,
   ]);
   expect(describeStep(step).error).toEqual({ detailLines: [], truncated: false });
 });
@@ -409,11 +417,13 @@ test("a notification or a permission prompt inside the call does not keep its fa
     ev("note", "Notification", "Claude needs your permission to use Bash", { status: "waiting" }),
     ev("perm", "PermissionRequest", "Bash: rm -rf build", { status: "waiting" }),
     ev("pre", "PreToolUse", "Bash: rm -rf build"),
+    START,
   ]);
   expect(steps.map((s) => [s.event_id, s.eventIds, s.state])).toEqual([
     ["fail", ["fail", "pre"], "failed"],
     ["note", ["note"], "waiting"],
     ["perm", ["perm"], "waiting"],
+    ["start", ["start"], "done"],
   ]);
 });
 
@@ -439,10 +449,12 @@ test("two parallel calls, one Post and one failure: the call without a Post is t
     ev("postA", "PostToolUse", "Bash: ls a"),
     ev("preB", "PreToolUse", "Bash: ls b"),
     ev("preA", "PreToolUse", "Bash: ls a"),
+    START,
   ]);
   expect(steps.map((s) => [s.event_id, s.eventIds, s.state, s.callMessage])).toEqual([
     ["fail", ["fail", "preB"], "failed", "Bash: ls b"],
     ["postA", ["postA", "preA"], "done", null],
+    ["start", ["start"], "done", null],
   ]);
 });
 
@@ -498,11 +510,13 @@ test("a retry after a failure: each failure and Post goes with its own call", ()
     ev("pre2", "PreToolUse", "Bash: make"),
     ev("fail1", "PostToolUseFailure", "Bash: no", { status: "error" }),
     ev("pre1", "PreToolUse", "Bash: make"),
+    START,
   ]);
   expect(steps.map((s) => [s.eventIds, s.state])).toEqual([
     [["post3", "pre3"], "done"],
     [["fail2", "pre2"], "failed"],
     [["fail1", "pre1"], "failed"],
+    [["start"], "done"],
   ]);
 });
 
@@ -521,10 +535,12 @@ test("a call that never got a Post or a failure is still running beside a paired
     ev("fail", "PostToolUseFailure", "Read: no such file", { status: "error" }),
     ev("preRead", "PreToolUse", "Read: /a"),
     ev("preBash", "PreToolUse", "Bash: sleep 60"),
+    START,
   ]);
   expect(steps.map((s) => [s.event_id, s.eventIds, s.state])).toEqual([
     ["fail", ["fail", "preRead"], "failed"],
     ["preBash", ["preBash"], "running"],
+    ["start", ["start"], "done"],
   ]);
 });
 
@@ -534,6 +550,45 @@ test("a failure with no tool name is never paired", () => {
     ev("pre", "PreToolUse", "Bash: make"),
   ]);
   expect(steps.map((s) => s.eventIds)).toEqual([["fail"], ["pre"]]);
+});
+
+test("a list that starts in the middle of a run pairs no failure: its call may be the one that was cut off", () => {
+  // Pre A (older than the list), Pre B, failure of A, B still running: the lone Pre in the list is B's.
+  const cutOff = [
+    ev("fail", "PostToolUseFailure", "Bash: boom", { status: "error" }),
+    ev("preB", "PreToolUse", "Bash: sleep 60"),
+  ];
+  expect(collapseToolPairs(cutOff).map((s) => s.eventIds)).toEqual([["fail"], ["preB"]]);
+  // The same events after a prompt are a whole run: B is the only call that can have failed.
+  expect(collapseToolPairs([...cutOff, START]).map((s) => s.eventIds)).toEqual([["fail", "preB"], ["start"]]);
+});
+
+test("a tool whose name starts another's is a different tool; an MCP tool is matched by its whole name", () => {
+  const steps = collapseToolPairs([
+    ev("failMcp", "PostToolUseFailure", "mcp__srv__tool: nope", { status: "error" }),
+    ev("failOut", "PostToolUseFailure", "BashOutput: nope", { status: "error" }),
+    ev("preOut", "PreToolUse", "BashOutput: abc"),
+    ev("preMcp2", "PreToolUse", "mcp__srv__tool2: x"),
+    ev("preMcp", "PreToolUse", "mcp__srv__tool: x"),
+    ev("preBash", "PreToolUse", "Bash: ls"),
+    START,
+  ]);
+  expect(steps.map((s) => s.eventIds)).toEqual([
+    ["failMcp", "preMcp"],
+    ["failOut", "preOut"],
+    ["preMcp2"],
+    ["preBash"],
+    ["start"],
+  ]);
+});
+
+test("a call with no argument (the bare tool name) is paired with its failure", () => {
+  const steps = collapseToolPairs([
+    ev("fail", "PostToolUseFailure", "Skill: unknown skill", { status: "error" }),
+    ev("pre", "PreToolUse", "Skill"),
+    START,
+  ]);
+  expect(steps.map((s) => s.eventIds)).toEqual([["fail", "pre"], ["start"]]);
 });
 
 test("every other event is its own step and the order stays newest first", () => {

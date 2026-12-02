@@ -700,24 +700,29 @@ function findPre(events: StepEvent[], index: number, claimed: Set<number>): numb
  * call, and a prompt or a stop ends the run (what was open is over). With two
  * or more open calls of the tool the failure could be any of them, so it is
  * left alone and so are they; they stay open, because one of them is still
- * unaccounted for. With none open its call is not in the window.
+ * unaccounted for. With none open its call is not in the window. The same
+ * goes for a list that starts in the middle of a run (the API sends only the
+ * newest events): a call from before it may be the one that failed, so no
+ * failure is paired until a prompt or a stop has begun a run the list holds whole.
  */
 function pairFailures(events: StepEvent[], claimed: Set<number>): Map<number, number> {
   const pairs = new Map<number, number>();
   let open: number[] = [];
+  let startsMidRun = events.length > 0 && continuesRun(events[events.length - 1].hook_event_name);
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const hook = events[index].hook_event_name;
     if (hook === "PreToolUse") {
       if (!claimed.has(index)) open.push(index);
     } else if (hook === "PostToolUseFailure") {
       const tool = toolOf(events[index]);
-      const candidates = tool === null ? [] : open.filter((pre) => toolOf(events[pre]) === tool);
+      const candidates = tool === null || startsMidRun ? [] : open.filter((pre) => toolOf(events[pre]) === tool);
       if (candidates.length === 1) {
         pairs.set(index, candidates[0]);
         open = open.filter((pre) => pre !== candidates[0]);
       }
     } else if (!continuesRun(hook)) {
       open = [];
+      startsMidRun = false;
     }
   }
   return pairs;
