@@ -235,7 +235,7 @@ function Conversation({ id }: { id: string | undefined }) {
           <ProposalCard key={p.proposal_id} proposal={p} />
         ))}
         {pending && (
-          <div className="msg msg-user">
+          <div className="msg-user">
             <span className="visually-hidden">You:</span>
             <div className="msg-body">{pending}</div>
           </div>
