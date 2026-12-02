@@ -458,12 +458,13 @@ export class Tracker {
 	/**
 	 * `input` (rpc and TUI only): the raw text before omp expands `@file` mentions. It also fires
 	 * for local slash commands that start no prompt (`/model`, `/move`), so a slash command still
-	 * waiting when the next input arrives was one of those and is dropped.
+	 * waiting when the next input arrives was one of those and is dropped. A `!` or `$` line runs a
+	 * shell or python command in the TUI and is never a prompt: it is not kept at all.
 	 */
 	input(info: EventInfo, event: Json): Emission[] {
 		const state = this.live(info);
 		const text = str(event.text)?.trim();
-		if (!state || !text) return [];
+		if (!state || !text || text.startsWith("!") || text.startsWith("$")) return [];
 		state.pendingInputs = state.pendingInputs.filter((pending) => !pending.startsWith("/"));
 		state.pendingInputs.push(text);
 		if (state.pendingInputs.length > MAX_PENDING_INPUTS) state.pendingInputs.shift();

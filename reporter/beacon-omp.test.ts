@@ -242,6 +242,14 @@ describe("prompts", () => {
 		expect(t.beforeAgentStart(info(), { reason: "prompt", prompt: "next" })[0].payload.prompt).toBe("next");
 	});
 
+	test("a TUI shell or python line (`!`, `$`) is not taken for the next prompt", () => {
+		const t = tracker();
+		t.input(info(), { text: "!git status", source: "interactive" });
+		t.input(info(), { text: "$print(1)", source: "interactive" });
+		t.input(info(), { text: "fix the bug", source: "interactive" });
+		expect(t.beforeAgentStart(info(), { reason: "prompt", prompt: "fix the bug" })[0].payload.prompt).toBe("fix the bug");
+	});
+
 	test("a slash command that started no prompt is not taken for the next prompt", () => {
 		const t = tracker();
 		t.input(info(), { text: "/model" });
