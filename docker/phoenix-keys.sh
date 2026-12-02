@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
-# Create the two API keys Beacon's tracing setup needs, once Phoenix is running
-# (docker compose --profile tracing up -d). See docs/observability.md.
+# Secrets and API keys for Beacon's tracing setup (the compose profile `tracing`).
+# See docs/observability.md.
 #
-#   PHOENIX_EXPORT_API_KEY   a system key: your model proxy (LiteLLM) exports traces with it.
-#   BEACON_PHOENIX_API_KEY   a user key of a read-only Phoenix user: Beacon's panel reads the
-#                            traced calls with it. It can list and read; it cannot change or delete.
+#   docker/phoenix-keys.sh --init-secrets
+#     Before Phoenix first starts: generates whichever of PHOENIX_SECRET, PHOENIX_DB_PASSWORD
+#     and PHOENIX_ADMIN_PASSWORD is not set in .env yet, and writes it there. A value that is
+#     already set is never changed.
 #
-# Both are written into .env. They are never printed: run this in your own terminal, not in
-# a session whose transcript someone else reads. Running it again ROTATES both keys (the old
-# ones stop working), so it is also how you replace a leaked key.
+#   docker/phoenix-keys.sh
+#     Once Phoenix is running (docker compose --profile tracing up -d): creates the two API keys.
+#       PHOENIX_EXPORT_API_KEY   a system key: your model proxy (LiteLLM) exports traces with it.
+#       BEACON_PHOENIX_API_KEY   a user key of a read-only Phoenix user: Beacon's panel reads the
+#                                traced calls with it. It can list and read; it cannot change or
+#                                delete.
+#     Running it again ROTATES both keys (the old ones stop working), so it is also how you
+#     replace a leaked key.
 #
-# Needs: curl, jq, openssl. Reads PHOENIX_ADMIN_PASSWORD (default: PHOENIX_SECRET) and
-# PHOENIX_PORT from .env.
+# Everything goes into .env and nothing is printed: run this in your own terminal, not in a
+# session whose transcript someone else reads.
+#
+# Needs: openssl; for the keys also curl and jq. Reads PHOENIX_ADMIN_PASSWORD (the admin's
+# current password) and PHOENIX_PORT from .env.
 # Environment overrides: ENV_FILE (default: .env in the repository root), PHOENIX_URL
 # (default: http://localhost:<PHOENIX_PORT or 6006>).
 
@@ -30,7 +39,16 @@ die() {
   exit 1
 }
 
-for tool in curl jq openssl; do
+mode="keys"
+case "${1:-}" in
+  "") ;;
+  --init-secrets) mode="init-secrets" ;;
+  *) die "usage: $0 [--init-secrets]" ;;
+esac
+
+tools="openssl"
+[ "$mode" = "init-secrets" ] || tools="curl jq openssl"
+for tool in $tools; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is required"
 done
 [ -f "$env_file" ] || die "$env_file not found (copy .env.example to .env first)"
@@ -59,18 +77,36 @@ set_env() {
   mv -f "$env_tmp" "$env_file"
 }
 
+env_tmp=""
+jar_dir=""
+# Both may hold secrets: the temporary .env copy (left only by a failed set_env) and the cookies.
+trap 'rm -rf ${jar_dir:+"$jar_dir"} ${env_tmp:+"$env_tmp"}' EXIT
+
+# --- --init-secrets ------------------------------------------------------------------------------
+# Hex values: the database password goes into a URL, and compose would read a $ in any of them.
+# The value reaches set_env as a function argument, which is not a process: it never shows in `ps`.
+if [ "$mode" = "init-secrets" ]; then
+  for name in PHOENIX_SECRET PHOENIX_DB_PASSWORD PHOENIX_ADMIN_PASSWORD; do
+    if [ -n "$(get_env "$name")" ]; then
+      echo "$name: already set, kept"
+    else
+      # A plain assignment, so that `set -e` stops the script if openssl fails.
+      value="$(openssl rand -hex 32)"
+      set_env "$name" "$value"
+      echo "$name: generated"
+    fi
+  done
+  echo "Next: docker compose --profile tracing up -d, then docker/phoenix-keys.sh"
+  exit 0
+fi
+
+# --- the API keys --------------------------------------------------------------------------------
 port="$(get_env PHOENIX_PORT)"
 phoenix="${PHOENIX_URL:-http://localhost:${port:-6006}}"
-# The same fallback compose makes: unless PHOENIX_ADMIN_PASSWORD is set, the admin's first
-# password is PHOENIX_SECRET.
 admin_password="$(get_env PHOENIX_ADMIN_PASSWORD)"
-[ -n "$admin_password" ] || admin_password="$(get_env PHOENIX_SECRET)"
-[ -n "$admin_password" ] || die "set PHOENIX_SECRET (or PHOENIX_ADMIN_PASSWORD) in $env_file"
+[ -n "$admin_password" ] || die "set PHOENIX_ADMIN_PASSWORD in $env_file (see --init-secrets)"
 
 jar_dir="$(mktemp -d)"
-env_tmp=""
-# The temporary .env copy is left only by a failed set_env; it holds secrets, so it goes too.
-trap 'rm -rf "$jar_dir" ${env_tmp:+"$env_tmp"}' EXIT
 
 # Phoenix may still be starting (a first start creates its tables).
 for _ in $(seq 1 30); do
