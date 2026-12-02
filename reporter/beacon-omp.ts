@@ -1190,6 +1190,17 @@ export function defaultOptions(env: Switches = process.env): ReporterOptions {
 /** The `customType` of every message this extension adds to an omp session. */
 export const CUSTOM_TYPE = "beacon";
 
+/**
+ * `text` with every `@` that could start a file mention preceded by a word joiner (U+2060, not
+ * shown). omp reads a stop-hook continuation like a typed prompt and replaces `@path` with that
+ * file's content (seen in omp 19.4: `@notes.txt` in a Stop answer put the file into the model's
+ * context). Beacon's answer is data, and its text can quote what other sessions wrote, so it must
+ * not make omp read files. omp takes an `@` only at the start or after a space, quote or bracket.
+ */
+export function withoutMentions(text: string): string {
+	return text.replace(/(^|[\s([{<"'`])@/g, "$1\u2060@");
+}
+
 type Handler = (tracker: Tracker, info: EventInfo, event: Json, ctx: CtxLike) => Emission[];
 
 // omp event -> the tracker rule for it. `before_agent_start`, `session_stop` and
@@ -1340,7 +1351,7 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		try {
 			const { answer } = handle(event, ctx, (t, info, e) => t.sessionStop(info, e), "Stop");
 			const fresh = await freshAnswer(answer);
-			if (fresh) return { continue: true, additionalContext: fresh.additionalContext };
+			if (fresh) return { continue: true, additionalContext: withoutMentions(fresh.additionalContext) };
 		} catch (error) {
 			log("handler:session_stop", `session_stop handler failed: ${String(error)}`);
 		}

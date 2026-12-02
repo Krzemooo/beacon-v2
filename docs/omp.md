@@ -156,7 +156,10 @@ omp runs an MCP tool as a `bash` command. When the command is only that call (`m
 Beacon may answer `SessionStart`, `UserPromptSubmit` and `Stop` with text for the session, already
 fenced as data (the reporter prints only the one shape it allows, see
 [Answers from Beacon](../reporter/README.md#answers-from-beacon)). The extension adds that text to
-the omp session as it is, as a message of type `beacon`; it never prints or runs it.
+the omp session as it is, as a message of type `beacon`; it never prints or runs it. omp reads a
+stop-hook continuation like a typed prompt, where `@path` would put that file into the model's
+context, so in a `Stop` answer an invisible word joiner (U+2060) goes before each `@` that omp
+would take for a file.
 
 | Answer to | How it reaches the model | omp waits |
 |---|---|---|

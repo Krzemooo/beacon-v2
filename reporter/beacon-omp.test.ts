@@ -32,6 +32,7 @@ import beacon, {
 	register,
 	runHook,
 	sessionIdFromFile,
+	withoutMentions,
 } from "./beacon-omp";
 
 const ID = "01a238e4-778b-7165-9c92-2e57221395bb";
@@ -1003,6 +1004,20 @@ describe("Beacon's answers", () => {
 			["note for SessionStart", "nextTurn"],
 			["note for UserPromptSubmit", "nextTurn"],
 		]);
+	});
+
+	test("a Stop answer cannot make omp read a file: its @-mentions are defused", async () => {
+		expect(withoutMentions(`@a.txt, see @/etc/hosts or (@"x y") but not me@example.org`)).toBe(
+			`\u2060@a.txt, see \u2060@/etc/hosts or (\u2060@"x y") but not me@example.org`,
+		);
+		const hook = fakeHook(
+			`printf '{"hookSpecificOutput": {"hookEventName": "Stop", "additionalContext": "read @notes.txt"}}'`,
+		);
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { switches: contextOnly }));
+		fire("agent_start");
+		const result = await fire("session_stop", { last_assistant_message: assistant("done"), stop_hook_active: false });
+		expect(result).toEqual({ continue: true, additionalContext: "read \u2060@notes.txt" });
 	});
 
 	test("a Stop answer continues the session once; the next Stop tells Beacon it was a continuation", async () => {
