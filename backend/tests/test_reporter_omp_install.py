@@ -293,6 +293,11 @@ def test_the_existing_file_is_backed_up_before_it_changes(machine: Machine) -> N
         pytest.param(
             '{"mcpServers": {"beacon": {"type": "stdio", "command": "mine"}}}', id="foreign-beacon"
         ),
+        pytest.param(
+            '{"mcpServers": {"beacon": {"type": "http", "url": "https://other.invalid/mcp", '
+            '"headers": {"Authorization": "Bearer their-own"}}}}',
+            id="foreign-beacon-same-shape",
+        ),
     ],
 )
 def test_a_file_that_cannot_be_merged_safely_is_refused_and_nothing_changes(
@@ -507,9 +512,24 @@ def test_uninstall_leaves_an_extension_and_a_server_that_were_changed(machine: M
     assert (machine.omp / "mcp.json").read_text() == before
 
 
-def test_uninstall_leaves_a_foreign_server_of_the_same_name(machine: Machine) -> None:
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"type": "http", "url": "https://other.invalid/mcp"}, id="other-keys"),
+        # The same three keys as ours, but not this machine's header command.
+        pytest.param(
+            {
+                "type": "http",
+                "url": "https://other.invalid/mcp",
+                "headers": {"Authorization": "!printf 'Bearer %s' \"$THEIR_TOKEN\""},
+            },
+            id="same-shape",
+        ),
+    ],
+)
+def test_uninstall_leaves_a_foreign_server_of_the_same_name(machine: Machine, entry: dict) -> None:
     machine.omp.mkdir()
-    foreign = '{"mcpServers": {"beacon": {"type": "http", "url": "https://other.invalid/mcp"}}}'
+    foreign = json.dumps({"mcpServers": {"beacon": entry}})
     (machine.omp / "mcp.json").write_text(foreign)
 
     done = machine.run("uninstall", "--omp-dir", str(machine.omp))
