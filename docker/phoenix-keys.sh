@@ -43,19 +43,20 @@ get_env() {
 }
 
 # Set KEY=value in the env file, replacing an existing line or appending one. The value goes
-# through the environment, not the command line, so it never shows up in `ps`. The file is
-# rewritten in place (cat >) so its permissions stay as they were.
+# through the environment, not the command line, so it never shows up in `ps`. The new content
+# goes into a sibling file (first a copy of the original, so it keeps the original's
+# permissions) that is then renamed over it: an interrupted run or a full disk never leaves a
+# half-written .env, which holds every other secret of the installation too.
 set_env() {
-  local tmp
-  tmp="$(mktemp)"
+  env_tmp="$(mktemp "$env_file.XXXXXX")"
+  cp -p "$env_file" "$env_tmp"
   K="$1" V="$2" awk '
     BEGIN { k = ENVIRON["K"]; v = ENVIRON["V"]; done = 0 }
     index($0, k "=") == 1 { print k "=" v; done = 1; next }
     { print }
     END { if (!done) print k "=" v }
-  ' "$env_file" >"$tmp"
-  cat "$tmp" >"$env_file"
-  rm -f "$tmp"
+  ' "$env_file" >"$env_tmp"
+  mv -f "$env_tmp" "$env_file"
 }
 
 port="$(get_env PHOENIX_PORT)"
@@ -67,7 +68,9 @@ admin_password="$(get_env PHOENIX_ADMIN_PASSWORD)"
 [ -n "$admin_password" ] || die "set PHOENIX_SECRET (or PHOENIX_ADMIN_PASSWORD) in $env_file"
 
 jar_dir="$(mktemp -d)"
-trap 'rm -rf "$jar_dir"' EXIT
+env_tmp=""
+# The temporary .env copy is left only by a failed set_env; it holds secrets, so it goes too.
+trap 'rm -rf "$jar_dir" ${env_tmp:+"$env_tmp"}' EXIT
 
 # Phoenix may still be starting (a first start creates its tables).
 for _ in $(seq 1 30); do
@@ -87,21 +90,26 @@ if [ "$default_login" = "403" ]; then
   die "this Phoenix still has the default admin password. Set a new one first (the Phoenix login page asks for it), then run this again."
 fi
 
-# Log in with an e-mail and a password; the session cookies go to the jar file $3.
+# Log in with an e-mail and a password; the session cookies go to the jar file $3. The password
+# reaches jq through its environment and curl through stdin: a command line is visible to every
+# user of the machine (`ps`), so no secret is ever an argument.
 login() {
-  local body
-  body="$(jq -n --arg e "$1" --arg p "$2" '{email: $e, password: $p}')"
-  curl -fsS -m 10 -c "$3" -X POST "$phoenix/auth/login" \
-    -H 'Content-Type: application/json' -d "$body" >/dev/null
+  E="$1" P="$2" jq -n '{email: env.E, password: env.P}' |
+    curl -fsS -m 10 -c "$3" -X POST "$phoenix/auth/login" \
+      -H 'Content-Type: application/json' --data-binary @- >/dev/null
 }
 
-# One GraphQL request with the cookies of jar $1: query $2, variables (JSON) $3. A GraphQL
-# error is a 200 with an "errors" list, so it is checked here and only its message is shown.
+# One GraphQL request with the cookies of jar $1: query $2, variables (JSON) $3. The variables
+# may hold a password, so they travel like the login's (environment, stdin). A GraphQL error is
+# a 200 with an "errors" list, so it is checked here and only its message is shown.
 gql() {
-  local vars="${3:-}" payload answer
+  local vars="${3:-}" answer
   [ -n "$vars" ] || vars='{}'
-  payload="$(jq -n --arg q "$2" --argjson v "$vars" '{query: $q, variables: $v}')"
-  answer="$(curl -fsS -m 20 -b "$1" "$phoenix/graphql" -H 'Content-Type: application/json' -d "$payload")"
+  # `|| die`: callers run this inside $(...), where bash does not apply `set -e`, so a failed
+  # request would otherwise pass for an empty answer (and, say, leave an old key alive).
+  answer="$(Q="$2" V="$vars" jq -n '{query: env.Q, variables: (env.V | fromjson)}' |
+    curl -fsS -m 20 -b "$1" "$phoenix/graphql" -H 'Content-Type: application/json' \
+      --data-binary @-)" || die "a request to Phoenix failed"
   if [ "$(jq '.errors != null' <<<"$answer")" = "true" ]; then
     die "Phoenix refused a request: $(jq -r '.errors[0].message' <<<"$answer")"
   fi
@@ -128,7 +136,7 @@ gql "$admin_jar" \
   'mutation($e: String!, $n: String!, $p: String) {
      createUser(input: {email: $e, username: $n, password: $p, role: VIEWER, authMethod: LOCAL}) { user { id } }
    }' \
-  "$(jq -n --arg e "$reader_email" --arg n "$reader_name" --arg p "$reader_password" '{e: $e, n: $n, p: $p}')" >/dev/null
+  "$(E="$reader_email" N="$reader_name" P="$reader_password" jq -n '{e: env.E, n: env.N, p: env.P}')" >/dev/null
 
 reader_jar="$jar_dir/reader"
 login "$reader_email" "$reader_password" "$reader_jar"

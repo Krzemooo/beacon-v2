@@ -406,3 +406,44 @@ test("the same command run twice is two steps, and a Post never reaches over a p
 test("no events, no steps", () => {
   expect(collapseToolPairs([])).toEqual([]);
 });
+
+test("a path that climbs out with .. is never shortened, so the real target stays visible", () => {
+  const climbing = "/home/user/a/b/c/d/../../../../../etc/shadow";
+  expect(cleanCommand(`rm -rf ${climbing}`, CWD).command).toBe(`rm -rf ${climbing}`);
+  expect(shortenPath(climbing, 5)).toBe(climbing);
+  const deepFile = "/home/user/project/../../../srv/a/b/c/d/e/f/g/h/passwd";
+  expect(describe_("PreToolUse", `Read: ${deepFile}`).summary).toContain("../../../srv/a/b/c/d/e/f/g/h/");
+});
+
+test("a permission prompt inside a call does not split its Pre from its Post", () => {
+  // Newest first: Post, the Notification and PermissionRequest between, then Pre.
+  const steps = collapseToolPairs([
+    ev("post", "PostToolUse", "Bash: rm -rf build"),
+    ev("note", "Notification", "Claude needs your permission to use Bash", { status: "waiting" }),
+    ev("perm", "PermissionRequest", "Bash: rm -rf build", { status: "waiting" }),
+    ev("pre", "PreToolUse", "Bash: rm -rf build"),
+  ]);
+  expect(steps.map((s) => [s.event_id, s.eventIds])).toEqual([
+    ["post", ["post", "pre"]],
+    ["note", ["note"]],
+    ["perm", ["perm"]],
+  ]);
+});
+
+test("a call waiting on its permission prompt is running, one that was denied is over", () => {
+  const pending = collapseToolPairs([
+    ev("perm", "PermissionRequest", "Bash: make", { status: "waiting" }),
+    ev("pre", "PreToolUse", "Bash: make"),
+  ]);
+  expect(pending.map((s) => [s.event_id, s.state])).toEqual([
+    ["perm", "waiting"],
+    ["pre", "running"],
+  ]);
+
+  const denied = collapseToolPairs([
+    ev("stop", "Stop", "Understood", { status: "idle" }),
+    ev("perm", "PermissionRequest", "Bash: make", { status: "waiting" }),
+    ev("pre", "PreToolUse", "Bash: make"),
+  ]);
+  expect(denied.find((s) => s.event_id === "pre")?.state).toBe("done");
+});
