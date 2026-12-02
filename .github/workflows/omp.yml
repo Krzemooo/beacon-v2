@@ -1,0 +1,33 @@
+name: omp extension
+
+# The omp extension (reporter/beacon-omp.ts) is TypeScript that runs under Bun inside omp, and its
+# tests share nothing with the backend, so a pull request runs them only when it touches the
+# extension (or this file); main always runs them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "reporter/beacon-omp*"
+      - ".github/workflows/omp.yml"
+
+permissions:
+  contents: read
+
+# See ci.yml: a newer push to a pull request replaces the run in progress; main is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  omp-extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # omp runs its extensions on Bun; this is the version the extension was written against.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.3"
+      # The extension has no dependencies, so there is nothing to install.
+      - run: bun test reporter/beacon-omp.test.ts
