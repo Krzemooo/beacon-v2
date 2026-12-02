@@ -144,7 +144,7 @@ def _redacted(event: IngestEvent) -> IngestEvent:
     """``event`` with credential-shaped text in its message, transcript and
     tmux capture replaced by the scanner's marker.
 
-    Every input is bounded (a message of 2000 characters, at most 40 turns
+    Every input is bounded (a message of 8000 characters, at most 40 turns
     of 4000, a capture of 4000) and the scanner is linear, so this costs a
     bounded amount of work per event. It never raises: a hook event is kept,
     never refused.
