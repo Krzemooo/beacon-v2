@@ -197,3 +197,40 @@ def test_a_session_with_no_turn_yet_has_nulls_in_the_list_and_the_detail(
         assert body["last_turn_kind"] is None
         assert body["last_turn_message"] is None
         assert body["last_turn_at"] is None
+
+
+def test_a_session_first_seen_through_a_tool_event_takes_its_first_turn(
+    user_client: TestClient,
+) -> None:
+    now = datetime.now(UTC)
+    post_event(
+        user_client,
+        hook_event_name="PreToolUse",
+        message="Bash: ls",
+        timestamp=now.isoformat(),
+    )
+    post_event(
+        user_client,
+        hook_event_name="UserPromptSubmit",
+        message="fix the tests",
+        timestamp=(now + timedelta(seconds=1)).isoformat(),
+    )
+
+    kind, message, _ = _turn(user_client)
+
+    assert (kind, message) == ("prompt", "fix the tests")
+
+
+def test_a_turn_from_a_clock_running_ahead_is_stored_clamped(user_client: TestClient) -> None:
+    post_event(
+        user_client,
+        hook_event_name="UserPromptSubmit",
+        message="from the future",
+        timestamp=(datetime.now(UTC) + timedelta(days=30)).isoformat(),
+    )
+
+    detail = user_client.get("/api/sessions/session-1").json()
+
+    # The same clamp as last_event_at, so the next real turn is not pinned out.
+    assert detail["last_turn_at"] == detail["last_event_at"]
+    assert datetime.fromisoformat(detail["last_turn_at"]) < datetime.now(UTC) + timedelta(days=1)
