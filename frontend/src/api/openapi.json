@@ -6629,7 +6629,7 @@
     },
     "/api/llm/calls/{span_id}": {
       "get": {
-        "description": "One call with its prompt and answer, each message clipped.",
+        "description": "One call with its prompt and answer, each message clipped and masked.",
         "operationId": "get_call_api_llm_calls__span_id__get",
         "parameters": [
           {

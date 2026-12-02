@@ -1,10 +1,16 @@
 import asyncio
-from datetime import UTC, datetime
+import random
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from types import ModuleType
 
 import pytest
 from alembic.autogenerate import compare_metadata
+from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import CheckConstraint, text
+from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,7 +21,7 @@ from beacon.ledger import append
 from beacon.partitions import include_name
 from tests.ai_helpers import execute
 from tests.board_helpers import fetch, run_db
-from tests.conftest import run_migrations
+from tests.conftest import BACKEND_DIR, run_migrations
 from tests.ledger_helpers import make_project
 
 
@@ -289,58 +295,298 @@ def _old_event(
     )
 
 
+# The upgrade's expected result for _insert_old_turns, by session_id.
+BACKFILLED = [
+    ("answered", "finished", "fixed", _minute(2)),
+    ("blank-stop", "prompt", "hello", _minute(1)),
+    ("skewed", "prompt", "on time", _minute(20)),
+    ("tie", "finished", "second", _minute(5)),
+    ("tool-last", "prompt", "run tests", _minute(1)),
+    ("tools-only", None, None, None),
+    ("waiting", "prompt", "deploy it", _minute(3)),
+]
+
+
+def _insert_old_turns(settings: Settings) -> None:
+    """Sessions and events as they were before 0018, one case per session."""
+    for session_id, *_ in BACKFILLED:
+        execute(settings, _old_session(session_id))
+    for statement in (
+        _old_event("a1", "answered", "UserPromptSubmit", "fix it", 1),
+        _old_event("a2", "answered", "Stop", "fixed", 2),
+        _old_event("t1", "tool-last", "UserPromptSubmit", "run tests", 1),
+        _old_event("t2", "tool-last", "PreToolUse", "Bash: pytest", 2),
+        _old_event("b1", "blank-stop", "UserPromptSubmit", "hello", 1),
+        _old_event("b2", "blank-stop", "Stop", " \n", 2),
+        _old_event("b3", "blank-stop", "Stop", None, 3),
+        _old_event("o1", "tools-only", "PreToolUse", "Bash: ls", 1),
+        _old_event("o2", "tools-only", "SessionStart", "started", 2),
+        # Same timestamp: the one received last wins (as at ingest), not
+        # the greater event_id.
+        _old_event("e-b", "tie", "UserPromptSubmit", "first", 5, received=RECEIVED_EARLY),
+        _old_event("e-a", "tie", "Stop", "second", 5, received=RECEIVED_LATE),
+        # A clock a month ahead is clamped to five minutes past receipt
+        # (12:15), as at ingest, so the later real prompt (12:20) wins.
+        _old_event("s1", "skewed", "Stop", "ahead", 0, at=MONTH_AHEAD, received=RECEIVED_AT_TEN),
+        _old_event("s2", "skewed", "UserPromptSubmit", "on time", 20, received="now()"),
+        _old_event("w1", "waiting", "UserPromptSubmit", "deploy it", 3),
+    ):
+        execute(settings, statement)
+
+
+def _last_turns(settings: Settings) -> list[tuple[object, ...]]:
+    rows = fetch(
+        settings,
+        "SELECT session_id, last_turn_kind, last_turn_message, last_turn_at "
+        "FROM sessions ORDER BY session_id",
+    )
+    return [tuple(row) for row in rows]
+
+
+@pytest.fixture
+def last_turn_migration(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The 0018 migration module that the next ``run_migrations`` executes.
+
+    Alembic loads every migration file afresh for each command, so patching a
+    loaded module changes nothing unless the command reuses that load: every
+    command in the test gets this one ``ScriptDirectory``.
+    """
+    script = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
+    monkeypatch.setattr(ScriptDirectory, "from_config", lambda config: script)
+    migration = script.get_revision("0018")
+    assert migration is not None
+    return migration.module
+
+
 def test_sessions_that_already_have_events_get_their_last_turn_backfilled(
     settings: Settings,
 ) -> None:
     """Per session: the newest prompt or final answer with words in it."""
     run_migrations(settings.database_url, "0017", downgrade=True)
     try:
-        for session_id in ("answered", "tool-last", "blank-stop", "tools-only", "tie", "skewed"):
-            execute(settings, _old_session(session_id))
-        for statement in (
-            _old_event("a1", "answered", "UserPromptSubmit", "fix it", 1),
-            _old_event("a2", "answered", "Stop", "fixed", 2),
-            _old_event("t1", "tool-last", "UserPromptSubmit", "run tests", 1),
-            _old_event("t2", "tool-last", "PreToolUse", "Bash: pytest", 2),
-            _old_event("b1", "blank-stop", "UserPromptSubmit", "hello", 1),
-            _old_event("b2", "blank-stop", "Stop", " \n", 2),
-            _old_event("b3", "blank-stop", "Stop", None, 3),
-            _old_event("o1", "tools-only", "PreToolUse", "Bash: ls", 1),
-            _old_event("o2", "tools-only", "SessionStart", "started", 2),
-            # Same timestamp: the one received last wins (as at ingest), not
-            # the greater event_id.
-            _old_event("e-b", "tie", "UserPromptSubmit", "first", 5, received=RECEIVED_EARLY),
-            _old_event("e-a", "tie", "Stop", "second", 5, received=RECEIVED_LATE),
-            # A clock a month ahead is clamped to five minutes past receipt
-            # (12:15), as at ingest, so the later real prompt (12:20) wins.
-            _old_event(
-                "s1", "skewed", "Stop", "ahead", 0, at=MONTH_AHEAD, received=RECEIVED_AT_TEN
-            ),
-            _old_event("s2", "skewed", "UserPromptSubmit", "on time", 20, received="now()"),
-        ):
-            execute(settings, statement)
+        _insert_old_turns(settings)
 
         run_migrations(settings.database_url, "head")
 
-        rows = fetch(
-            settings,
-            "SELECT session_id, last_turn_kind, last_turn_message, last_turn_at "
-            "FROM sessions ORDER BY session_id",
-        )
-        assert [tuple(row) for row in rows] == [
-            ("answered", "finished", "fixed", _minute(2)),
-            ("blank-stop", "prompt", "hello", _minute(1)),
-            ("skewed", "prompt", "on time", _minute(20)),
-            ("tie", "finished", "second", _minute(5)),
-            ("tool-last", "prompt", "run tests", _minute(1)),
-            ("tools-only", None, None, None),
-        ]
+        assert _last_turns(settings) == BACKFILLED
         # Alone, the clock running ahead is stored clamped, never as reported.
         execute(settings, "DELETE FROM events WHERE event_id = 's2'")
         run_migrations(settings.database_url, "0017", downgrade=True)
         run_migrations(settings.database_url, "head")
         [skewed] = fetch(settings, "SELECT last_turn_at FROM sessions WHERE session_id = 'skewed'")
         assert skewed.last_turn_at == _minute(15)
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_a_backfill_in_many_small_batches_picks_the_same_turns(
+    settings: Settings, last_turn_migration: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seven sessions in batches of two: three full batches and a partial one."""
+    monkeypatch.setattr(last_turn_migration, "BATCH_SIZE", 2)
+    run_migrations(settings.database_url, "0017", downgrade=True)
+    try:
+        _insert_old_turns(settings)
+
+        run_migrations(settings.database_url, "head")
+
+        assert _last_turns(settings) == BACKFILLED
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+@dataclass(frozen=True)
+class _OldEvent:
+    event_id: str
+    session_id: str
+    hook: str
+    message: str | None
+    at: datetime
+    received: datetime
+
+
+def _random_old_events(rng: random.Random, sessions: int) -> list[_OldEvent]:
+    """Few distinct minutes, so equal times and equal receipts are common; a
+    clock a month ahead on some events; blank and missing messages."""
+    start = datetime(2026, 11, 30, 12, tzinfo=UTC)
+    hooks = ["UserPromptSubmit", "Stop", "PreToolUse", "SessionStart"]
+    messages = [None, "", " \n", "fix it", "done", "Bash: ls"]
+    events = []
+    for s in range(sessions):
+        for _ in range(rng.randint(0, 10)):
+            received = start + timedelta(minutes=rng.randint(0, 4))
+            behind = timedelta(minutes=rng.randint(0, 3))
+            ahead = rng.random() < 0.2
+            at = received + timedelta(days=30) if ahead else received - behind
+            events.append(
+                _OldEvent(
+                    event_id=f"e{len(events):04d}",
+                    session_id=f"s{s:02d}",
+                    hook=rng.choice(hooks),
+                    message=rng.choice(messages),
+                    at=at,
+                    received=received,
+                )
+            )
+    return events
+
+
+def _newest_turns(session_ids: list[str], events: list[_OldEvent]) -> list[tuple[object, ...]]:
+    """The expected backfill, computed in Python instead of SQL."""
+    expected: list[tuple[object, ...]] = []
+    for session_id in session_ids:
+        turns = [
+            e
+            for e in events
+            if e.session_id == session_id
+            and e.hook in ("UserPromptSubmit", "Stop")
+            and e.message
+            and e.message.strip()
+        ]
+        if not turns:
+            expected.append((session_id, None, None, None))
+            continue
+
+        def turn_at(e: _OldEvent) -> datetime:
+            return min(e.at, e.received + timedelta(minutes=5))
+
+        newest = max(turns, key=lambda e: (turn_at(e), e.received, e.event_id))
+        kind = "prompt" if newest.hook == "UserPromptSubmit" else "finished"
+        expected.append((session_id, kind, newest.message, turn_at(newest)))
+    return expected
+
+
+def test_a_batched_backfill_of_generated_history_matches_an_independent_oracle(
+    settings: Settings, last_turn_migration: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Forty sessions in batches of three: thirteen full batches and a partial one."""
+    monkeypatch.setattr(last_turn_migration, "BATCH_SIZE", 3)
+    session_ids = [f"s{s:02d}" for s in range(40)]
+    events = _random_old_events(random.Random(18), len(session_ids))
+    run_migrations(settings.database_url, "0017", downgrade=True)
+    try:
+        execute(
+            settings,
+            "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
+            "last_event_at, last_event_received_at) SELECT s, 'mac-mini', 'claude-code', "
+            "'idle', now(), now(), now() FROM unnest(CAST(:ids AS text[])) AS s",
+            ids=session_ids,
+        )
+        execute(
+            settings,
+            "INSERT INTO events (event_id, session_id, machine, tool, hook_event_name, status, "
+            "message, event_at, received_at) SELECT e, s, 'mac-mini', 'claude-code', h, 'idle', "
+            "m, a, r FROM unnest(CAST(:e AS text[]), CAST(:s AS text[]), CAST(:h AS text[]), "
+            "CAST(:m AS text[]), CAST(:a AS timestamptz[]), CAST(:r AS timestamptz[])) "
+            "AS t(e, s, h, m, a, r)",
+            e=[e.event_id for e in events],
+            s=[e.session_id for e in events],
+            h=[e.hook for e in events],
+            m=[e.message for e in events],
+            a=[e.at for e in events],
+            r=[e.received for e in events],
+        )
+
+        run_migrations(settings.database_url, "head")
+
+        assert _last_turns(settings) == _newest_turns(session_ids, events)
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+class Interrupted(Exception):
+    """Stands in for whatever stops a migration half-way (a crash, a kill)."""
+
+
+# A turn the live ingest records for 'tie' while the backfill runs.
+LIVE_TURN = (
+    "UPDATE sessions SET last_turn_kind = 'prompt', last_turn_message = 'live', "
+    "last_turn_at = :at WHERE session_id = 'tie'"
+)
+WITH_LIVE_TURN = [
+    ("tie", "prompt", "live", _minute(30)) if row[0] == "tie" else row for row in BACKFILLED
+]
+
+
+def test_a_backfill_interrupted_after_one_batch_resumes_on_the_next_run(
+    settings: Settings, last_turn_migration: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(last_turn_migration, "BATCH_SIZE", 2)
+    run_migrations(settings.database_url, "0017", downgrade=True)
+    try:
+        _insert_old_turns(settings)
+        backfill_batch = last_turn_migration._backfill_batch
+        batches_done: list[list[str]] = []
+
+        def one_batch_then_crash(bind: Connection, session_ids: list[str]) -> None:
+            if batches_done:
+                raise Interrupted
+            backfill_batch(bind, session_ids)
+            batches_done.append(session_ids)
+
+        with monkeypatch.context() as patch, pytest.raises(Interrupted):
+            patch.setattr(last_turn_migration, "_backfill_batch", one_batch_then_crash)
+            run_migrations(settings.database_url, "head")
+
+        # The schema step and the first batch are committed, 0018 is not
+        # stamped yet, so the next start runs the whole migration again.
+        [version] = fetch(settings, "SELECT version_num FROM alembic_version")
+        assert version.version_num == "0017"
+        assert _last_turns(settings) == [
+            *BACKFILLED[:2],
+            *[(session_id, None, None, None) for session_id, *_ in BACKFILLED[2:]],
+        ]
+        # Meanwhile a live ingest records a newer turn for a session the
+        # backfill has not reached: the next run must not overwrite it.
+        execute(settings, LIVE_TURN, at=_minute(30))
+
+        run_migrations(settings.database_url, "head")
+
+        assert _last_turns(settings) == WITH_LIVE_TURN
+        [version] = fetch(settings, "SELECT version_num FROM alembic_version")
+        assert version.version_num == "0018"
+        columns = fetch(
+            settings,
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'sessions' AND column_name LIKE 'last_turn%' ORDER BY 1",
+        )
+        assert [c.column_name for c in columns] == [
+            "last_turn_at",
+            "last_turn_kind",
+            "last_turn_message",
+        ]
+        constraints = fetch(
+            settings,
+            "SELECT conname FROM pg_constraint WHERE conname = 'ck_sessions_last_turn_kind'",
+        )
+        assert len(constraints) == 1
+    finally:
+        run_migrations(settings.database_url, "head")
+
+
+def test_a_turn_written_while_its_batch_runs_is_not_overwritten(
+    settings: Settings, last_turn_migration: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ingest may record a turn between a batch's choice of sessions and
+    its UPDATE; the backfilled turn is older and must not replace it."""
+    monkeypatch.setattr(last_turn_migration, "BATCH_SIZE", 2)
+    backfill_batch = last_turn_migration._backfill_batch
+
+    def ingest_then_backfill(bind: Connection, session_ids: list[str]) -> None:
+        if "tie" in session_ids:
+            # The migration's own connection is in autocommit mode, so this
+            # write is committed before the batch starts, as a live one would be.
+            bind.execute(text(LIVE_TURN), {"at": _minute(30)})
+        backfill_batch(bind, session_ids)
+
+    monkeypatch.setattr(last_turn_migration, "_backfill_batch", ingest_then_backfill)
+    run_migrations(settings.database_url, "0017", downgrade=True)
+    try:
+        _insert_old_turns(settings)
+
+        run_migrations(settings.database_url, "head")
+
+        assert _last_turns(settings) == WITH_LIVE_TURN
     finally:
         run_migrations(settings.database_url, "head")
 

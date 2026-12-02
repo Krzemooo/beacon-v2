@@ -649,17 +649,33 @@ export type StepState = "running" | "done" | "failed" | "waiting";
 
 type StepEvent = Pick<SessionEvent, "event_id" | "hook_event_name" | "status" | "message">;
 
-/** An event as one step of the session; a tool call's Pre and Post are one step. */
+/** An event as one step of the session; a tool call's Pre and its Post (or its failure) are one step. */
 export type EventStep<E extends StepEvent = SessionEvent> = E & {
   /** Every event merged into the step, newest first (the step's own `event_id` is the first). */
   eventIds: string[];
   state: StepState;
+  /**
+   * Set when a failure was paired with its call: the call's own message (the
+   * PreToolUse's, "Bash: make"), while the step's `message` is the failure's.
+   * Null for every other step.
+   */
+  callMessage: string | null;
 };
 
 // A permission prompt happens inside a tool call: Pre, PermissionRequest (and
 // the Notification that tells the user), then Post once it is allowed. They
 // belong to the call, so they do not end the run of tool events.
 const INSIDE_A_CALL: readonly string[] = ["PermissionRequest", "Notification"];
+
+/** True for the events a run of tool calls is made of; a prompt or a stop ends the run. */
+function continuesRun(hook: string | null): boolean {
+  return hook !== null && (TOOL_HOOKS.includes(hook) || INSIDE_A_CALL.includes(hook));
+}
+
+/** The tool a call's message names ("Bash: ls" -> "Bash"); null when it names none. */
+function toolOf(event: StepEvent): string | null {
+  return parseToolMessage(event.message ?? "", { trusted: true })?.name ?? null;
+}
 
 /** The Pre of the Post at `index`: the nearest older unclaimed PreToolUse with the same message. */
 function findPre(events: StepEvent[], index: number, claimed: Set<number>): number {
@@ -668,27 +684,66 @@ function findPre(events: StepEvent[], index: number, claimed: Set<number>): numb
     const hook = events[j].hook_event_name;
     // Parallel tool calls interleave (Pre A, Pre B, Post A, Post B), but a
     // prompt or a stop ends the run of tool events.
-    if (!hook || !(TOOL_HOOKS.includes(hook) || INSIDE_A_CALL.includes(hook))) return -1;
+    if (!continuesRun(hook)) return -1;
     if (hook === "PreToolUse" && !claimed.has(j) && events[j].message === post.message) return j;
   }
   return -1;
 }
 
-function stateOf(events: StepEvent[], index: number): StepState {
+/**
+ * The Pre of each PostToolUseFailure that can be named without guessing, as
+ * failure index -> Pre index. A failure carries only the tool's name and the
+ * error, never the command, so it belongs to a Pre only when that Pre is the
+ * one call of that tool still open when the failure came. Read oldest first:
+ * a Pre opens a call, the Post that matched it (`claimed`) closes it for good
+ * (a call that succeeded did not fail), a pairable failure closes the one open
+ * call, and a prompt or a stop ends the run (what was open is over). With two
+ * or more open calls of the tool the failure could be any of them, so it is
+ * left alone and so are they; they stay open, because one of them is still
+ * unaccounted for. With none open its call is not in the window. The same
+ * goes for a list that starts in the middle of a run (the API sends only the
+ * newest events): a call from before it may be the one that failed, so no
+ * failure is paired until a prompt or a stop has begun a run the list holds whole.
+ */
+function pairFailures(events: StepEvent[], claimed: Set<number>): Map<number, number> {
+  const pairs = new Map<number, number>();
+  let open: number[] = [];
+  let startsMidRun = events.length > 0 && continuesRun(events[events.length - 1].hook_event_name);
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const hook = events[index].hook_event_name;
+    if (hook === "PreToolUse") {
+      if (!claimed.has(index)) open.push(index);
+    } else if (hook === "PostToolUseFailure") {
+      const tool = toolOf(events[index]);
+      const candidates = tool === null || startsMidRun ? [] : open.filter((pre) => toolOf(events[pre]) === tool);
+      if (candidates.length === 1) {
+        pairs.set(index, candidates[0]);
+        open = open.filter((pre) => pre !== candidates[0]);
+      }
+    } else if (!continuesRun(hook)) {
+      open = [];
+      startsMidRun = false;
+    }
+  }
+  return pairs;
+}
+
+function stateOf(events: StepEvent[], index: number, pairedFailures: Set<number>): StepState {
   const event = events[index];
   if (event.hook_event_name === "PostToolUseFailure" || event.status === "error") return "failed";
   if (event.hook_event_name === "PreToolUse") {
     // A Pre with no Post is still running when everything newer is a Pre or a
-    // Post (parallel calls) or the permission prompt it is waiting on. Once a
-    // prompt, a stop or a failure (it names only the tool, so it cannot be
-    // matched to its Pre) followed, it is over: denied, interrupted, failed,
-    // or its Post was never sent.
+    // Post (parallel calls), the permission prompt it is waiting on, or the
+    // failure of another call that was matched to its own Pre. Once a prompt,
+    // a stop or a failure that could not be matched followed, it is over:
+    // denied, interrupted, failed, or its Post was never sent.
     const newer = events.slice(0, index);
     const running = newer.every(
-      (e) =>
+      (e, i) =>
         e.hook_event_name === "PreToolUse" ||
         e.hook_event_name === "PostToolUse" ||
-        INSIDE_A_CALL.includes(e.hook_event_name ?? ""),
+        INSIDE_A_CALL.includes(e.hook_event_name ?? "") ||
+        pairedFailures.has(i),
     );
     return running ? "running" : "done";
   }
@@ -699,27 +754,77 @@ function stateOf(events: StepEvent[], index: number): StepState {
  * Merge each PreToolUse with its PostToolUse (the same message) into one
  * step, so a tool call is listed once. `events` come newest first and so
  * do the steps; a merged step keeps the Post's timestamp and both ids.
- * A PostToolUseFailure carries only the tool's name and `{}`, so it stays its
- * own (failed) step.
+ * A PostToolUseFailure is merged the same way into a failed step, but only
+ * when its call is certain (`pairFailures`); otherwise it stays its own
+ * failed step and its Pre stays a step of its own.
  */
 export function collapseToolPairs<E extends StepEvent>(eventsNewestFirst: E[]): EventStep<E>[] {
+  const events = eventsNewestFirst;
   const claimed = new Set<number>();
-  const steps: EventStep<E>[] = [];
-  eventsNewestFirst.forEach((event, index) => {
-    if (claimed.has(index)) return;
-    if (event.hook_event_name === "PostToolUse") {
-      const pre = findPre(eventsNewestFirst, index, claimed);
-      if (pre !== -1) {
-        claimed.add(pre);
-        steps.push({
-          ...event,
-          eventIds: [event.event_id, eventsNewestFirst[pre].event_id],
-          state: "done",
-        });
-        return;
-      }
+  const postPre = new Map<number, number>();
+  events.forEach((event, index) => {
+    if (event.hook_event_name !== "PostToolUse") return;
+    const pre = findPre(events, index, claimed);
+    if (pre !== -1) {
+      claimed.add(pre);
+      postPre.set(index, pre);
     }
-    steps.push({ ...event, eventIds: [event.event_id], state: stateOf(eventsNewestFirst, index) });
+  });
+  const failurePre = pairFailures(events, claimed);
+  const merged = new Set([...claimed, ...failurePre.values()]);
+  const pairedFailures = new Set(failurePre.keys());
+
+  const steps: EventStep<E>[] = [];
+  events.forEach((event, index) => {
+    if (merged.has(index)) return;
+    const post = postPre.get(index);
+    if (post !== undefined) {
+      steps.push({ ...event, eventIds: [event.event_id, events[post].event_id], state: "done", callMessage: null });
+      return;
+    }
+    const failedCall = failurePre.get(index);
+    if (failedCall !== undefined) {
+      steps.push({
+        ...event,
+        eventIds: [event.event_id, events[failedCall].event_id],
+        state: "failed",
+        callMessage: events[failedCall].message,
+      });
+      return;
+    }
+    steps.push({
+      ...event,
+      eventIds: [event.event_id],
+      state: stateOf(events, index, pairedFailures),
+      callMessage: null,
+    });
   });
   return steps;
+}
+
+/** What a failed call reported: the lines of the error text (none when it gave none). */
+export type StepError = { detailLines: string[]; truncated: boolean };
+
+/**
+ * Describe a step for display. A failure paired with its call is described
+ * as the call (`description`, from the Pre's message) and the error text
+ * (`error`, from the failure's): the command and what went wrong. Any other
+ * step is just `describeEvent` and has no `error`.
+ */
+export function describeStep<E extends StepEvent>(
+  step: EventStep<E>,
+  context: Context = {},
+): { description: EventDescription; error: StepError | null } {
+  if (step.callMessage === null) return { description: describeEvent(step, context), error: null };
+  const description = describeEvent(
+    { hook_event_name: "PreToolUse", status: "working", message: step.callMessage },
+    context,
+  );
+  const raw = (step.message ?? "").trim();
+  const truncated = raw.endsWith(CUT_MARK);
+  const text = truncated ? raw.slice(0, -CUT_MARK.length).trimEnd() : raw;
+  // The reporter has nothing to say for a tool that returned no text: it sends "{}".
+  const argument = parseToolMessage(text, { trusted: true })?.argument ?? "";
+  const lines = argument === "" || argument === "{}" ? [] : argument.replace(/\r\n?/g, "\n").split("\n");
+  return { description, error: { detailLines: trimBlankEnds(lines), truncated } };
 }

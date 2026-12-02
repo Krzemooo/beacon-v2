@@ -51,7 +51,8 @@ class Rule:
 # a lookahead on the first character ("<", "$", "{", "*") would also exempt
 # real values that happen to start with one. Each form must be the whole
 # value (``_VALUE_END``), so "changeme123" or "$uper-secret" are still caught.
-_VALUE_END = r"""(?![^\s"',;])"""
+# A backslash ends a value too: it starts the escaped quote of JSON text.
+_VALUE_END = r"""(?![^\s"',;\\])"""
 _PLACEHOLDER = (
     r"(?:<[^<>\r\n]{0,80}>"  # <your password>
     r"|\$\{[^}\r\n]{0,80}\}"  # ${SECRET}
@@ -72,9 +73,14 @@ def _assignment(keywords: str, min_length: int) -> re.Pattern[str]:
     ``export X_TOKEN='...'`` and a quoted value that contains spaces. The
     keyword has deliberately no ``\\b`` before it: "_" is a word character, so
     ``\\b`` would miss every environment-variable name with a prefix.
+
+    A quote may be escaped by backslashes (``\\*``, one per level of nesting):
+    JSON inside a string (tool-call arguments, a tool's output) writes
+    ``"password": "..."`` as ``\\"password\\": \\"...\\"``, and
+    ``PGPASSWORD="..."`` in a command as ``PGPASSWORD=\\"...\\"``.
     """
-    separator = r"""["']?\s{0,20}[:=]\s{0,20}"""
-    quoted = rf"""["'](?!{_PLACEHOLDER})[^"'\r\n]{{{min_length},}}["']?"""
+    separator = r"""\\*["']?\s{0,20}[:=]\s{0,20}"""
+    quoted = rf"""\\*["'](?!{_PLACEHOLDER})[^"'\r\n]{{{min_length},}}["']?"""
     bare = rf"""(?!{_PLACEHOLDER})[^\s"',;]{{{min_length},}}"""
     return re.compile(rf"(?:{keywords}){separator}(?:{quoted}|{bare})", re.IGNORECASE)
 
@@ -123,12 +129,13 @@ ENTRY_RULES: tuple[Rule, ...] = (
     # with a value of 6+ characters that is not an explicit placeholder.
     # Only "pwd" keeps a guard (no letter before it): it is a common substring.
     Rule("credential-assignment", _assignment(_CREDENTIAL_KEYWORDS, 6)),
-    # Authorization: Bearer <token> / Basic <base64> (an agent pasting a curl).
+    # Authorization: Bearer <token> / Basic <base64> (an agent pasting a curl);
+    # the quotes may be JSON-escaped, as in ``_assignment``.
     Rule("bearer-header", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{20,}")),
     Rule(
         "authorization-basic",
         re.compile(
-            r"(?i)\bauthorization[\"']?\s{0,20}[:=]\s{0,20}[\"']?basic\s+[A-Za-z0-9+/=]{8,}"
+            r"(?i)\bauthorization\\*[\"']?\s{0,20}[:=]\s{0,20}\\*[\"']?basic\s+[A-Za-z0-9+/=]{8,}"
         ),
     ),
     # scheme://user:password@host, including an empty user (redis://:pw@host).

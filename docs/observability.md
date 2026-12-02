@@ -32,7 +32,7 @@ the trace in Phoenix.
 | none of the below | No Phoenix traffic at all. `GET /api/llm/status` answers `{"configured": false}`; the list and detail endpoints answer 409. |
 | `BEACON_PHOENIX_URL` | The tab lists the calls Phoenix holds. |
 | `+ BEACON_PHOENIX_API_KEY` | Sent as a bearer token (a Phoenix with login needs one). Use the read-only key from `docker/phoenix-keys.sh`. |
-| `+ BEACON_PHOENIX_PROJECT` | The Phoenix project to read; default `default`. Set it to the project your proxy exports to. |
+| `+ BEACON_PHOENIX_PROJECT` | The Phoenix project to read; default `default`. Set it to the project your proxy exports to. Beacon asks for it by name, so a name with a `/` in it is refused at start (Phoenix's REST API cannot reach such a project). |
 | `+ BEACON_PHOENIX_BROWSE_URL` | Where a human opens Phoenix (it can differ from the address Beacon's containers use). Gives each call an "Open in Phoenix" link. |
 
 Only `http://` and `https://` URLs are accepted. The key is never logged and never part of a
@@ -167,6 +167,11 @@ to the trace store:
 - **Keep Phoenix on your network**, behind its login, and keep its keys private.
 - **With a hosted model, leave content capture off** (`no_content`, the default) or redact before
   export. Never send traces with content to a service you do not run.
+- **The panel masks secrets.** The call detail passes every prompt, answer and tool argument
+  through the same scanner as the session events; a key or `password=...` shows as
+  `[withheld: possible secret]`. Phoenix keeps the original, so the privacy rules above still apply.
+  A call with a very large amount of text is masked up to a limit and the messages after it are
+  not shown (Phoenix has them).
 - Traces are deleted after `PHOENIX_RETENTION_DAYS` (30). Shorten it if you can.
 - Beacon never writes to Phoenix: its key is a viewer's, which can list and read but not
   change or delete.
@@ -198,4 +203,4 @@ All need a panel login. See the OpenAPI schema (`/openapi.json`) for the exact m
 |---|---|
 | `GET /api/llm/status` | `configured`, `reachable`, a `detail` (why it is unreachable, or that the project has no calls yet), the project and the browse URL. 200 even when off. |
 | `GET /api/llm/calls?limit=&cursor=` | One page of calls, newest first, and `next_cursor`. 409 when off; 422 for a cursor Phoenix rejects; 502 when Phoenix does not answer. |
-| `GET /api/llm/calls/{span_id}` | One call with its prompt and answer text (when captured). 409 when off; 422 for an id that is not 16 hex characters; 404 for an unknown call; 502 when Phoenix does not answer. |
+| `GET /api/llm/calls/{span_id}` | One call with its prompt and answer text (when captured), secrets masked. 409 when off; 422 for an id that is not 16 hex characters; 404 for an unknown call; 502 when Phoenix does not answer. |
