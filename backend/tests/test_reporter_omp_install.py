@@ -416,7 +416,10 @@ def _header_command(reporter: ModuleType, token_file: Path) -> str:
     return str(value[1:])
 
 
-@pytest.mark.parametrize("directory", ["plain", "with space", "it's quoted", "dollar$HOME `x`"])
+@pytest.mark.parametrize(
+    "directory",
+    ["plain", "with space", "it's quoted", "dollar$HOME `x`", "new\nline", "ünïcode ✓"],
+)
 def test_the_header_command_prints_exactly_the_bearer_header(
     reporter: ModuleType, tmp_path: Path, directory: str
 ) -> None:
