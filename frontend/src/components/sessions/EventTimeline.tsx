@@ -2,7 +2,7 @@ import { useRef, useState, type ComponentType } from "react";
 import type { SessionEvent } from "../../api/client";
 import {
   collapseToolPairs,
-  describeEvent,
+  describeStep,
   isTurnHook,
   type EventStep,
   type StepState,
@@ -108,7 +108,7 @@ export function EventTimeline({ events, cwd }: { events: SessionEvent[]; cwd: st
 }
 
 function StepRow({ step, cwd }: { step: EventStep; cwd: string | null }) {
-  const description = describeEvent(step, { cwd });
+  const { description, error } = describeStep(step, { cwd });
   const { Icon, word } = STATES[step.state];
   return (
     <li className={`step step-${step.state}`}>
@@ -125,7 +125,7 @@ function StepRow({ step, cwd }: { step: EventStep; cwd: string | null }) {
       </span>
       {/* The hook's own name is for the curious: a tooltip and a hidden word, not the headline. */}
       <KindChip description={description} title={step.hook_event_name ?? undefined} />
-      <EventContent description={description} />
+      <EventContent description={description} error={error} />
       {step.hook_event_name && <span className="visually-hidden">Hook: {step.hook_event_name}</span>}
     </li>
   );

@@ -235,6 +235,72 @@ test("a failure with no details reads as failed, with the tool and a plain reaso
   expect(within(row).queryByText("{}")).not.toBeInTheDocument();
 });
 
+test("a failed call is one step in an error state: the command, the error, and not done", async () => {
+  pageWith([
+    event({ event_id: "e3", hook_event_name: "PostToolUseFailure", message: "Bash: make: *** [test] Error 2", status: "error", received_at: "2026-11-21T12:00:03Z" }),
+    event({ event_id: "e2", hook_event_name: "PreToolUse", message: "Bash: make test", received_at: "2026-11-21T12:00:02Z" }),
+    event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "Run the tests", received_at: "2026-11-21T12:00:01Z" }),
+  ]);
+
+  const rows = await allSteps();
+
+  expect(rows).toHaveLength(2);
+  expect(within(rows[0]).getByText("make test")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("make: *** [test] Error 2")).toBeInTheDocument();
+  expect(within(rows[0]).getByText("State: failed")).toBeInTheDocument();
+  expect(within(rows[0]).queryByText("State: done")).not.toBeInTheDocument();
+  expect(screen.getByText(/3 events · 2 steps · newest first/)).toBeInTheDocument();
+});
+
+test("the error text of a failed call is shown as text, and a long one opens and closes", async () => {
+  const lines = ["<img src=x onerror=alert(1)>", "two", "three", "four", "five"];
+  pageWith([
+    event({ event_id: "e2", hook_event_name: "PostToolUseFailure", message: `Bash: ${lines.join("\n")}`, status: "error" }),
+    event({ event_id: "e1", hook_event_name: "PreToolUse", message: "Bash: make" }),
+    event({ event_id: "e0", hook_event_name: "UserPromptSubmit", message: "go" }),
+  ]);
+
+  const [row] = await allSteps();
+
+  expect(row).toHaveTextContent("<img src=x onerror=alert(1)>");
+  expect(row.querySelector("img")).toBeNull();
+  expect(within(row).queryByText(/five/)).not.toBeInTheDocument();
+  const more = within(row).getByRole("button", { name: "Show 2 more lines" });
+  await userEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(row).toHaveTextContent(/four\s+five/);
+});
+
+test("a failed call keeps its step in the header count and stays out of Prompts & answers", async () => {
+  pageWith([
+    event({ event_id: "e4", hook_event_name: "Stop", message: "Tests failed.", status: "idle", received_at: "2026-11-21T12:00:04Z" }),
+    event({ event_id: "e3", hook_event_name: "PostToolUseFailure", message: "Bash: Exit code 1", status: "error", received_at: "2026-11-21T12:00:03Z" }),
+    event({ event_id: "e2", hook_event_name: "PreToolUse", message: "Bash: make test", received_at: "2026-11-21T12:00:02Z" }),
+    event({ event_id: "e1", hook_event_name: "UserPromptSubmit", message: "Run the tests", received_at: "2026-11-21T12:00:01Z" }),
+  ]);
+
+  expect(await steps()).toHaveLength(2);
+  expect(screen.getByText(/4 events · 3 steps · 2 shown/)).toBeInTheDocument();
+  expect(screen.queryByText("make test")).not.toBeInTheDocument();
+});
+
+test("two parallel calls of one tool where one failed stay two rows, with no command marked failed", async () => {
+  pageWith([
+    event({ event_id: "e3", hook_event_name: "PostToolUseFailure", message: "Bash: Exit code 1", status: "error", received_at: "2026-11-21T12:00:03Z" }),
+    event({ event_id: "e2", hook_event_name: "PreToolUse", message: "Bash: ls b", received_at: "2026-11-21T12:00:02Z" }),
+    event({ event_id: "e1", hook_event_name: "PreToolUse", message: "Bash: ls a", received_at: "2026-11-21T12:00:01Z" }),
+    event({ event_id: "e0", hook_event_name: "UserPromptSubmit", message: "go", received_at: "2026-11-21T12:00:00Z" }),
+  ]);
+
+  const rows = await allSteps();
+
+  expect(rows).toHaveLength(4);
+  expect(within(rows[0]).getByText("State: failed")).toBeInTheDocument();
+  expect(within(rows[0]).queryByText(/ls [ab]/)).not.toBeInTheDocument();
+  expect(within(rows[1]).queryByText("State: failed")).not.toBeInTheDocument();
+  expect(within(rows[2]).queryByText("State: failed")).not.toBeInTheDocument();
+});
+
 test("an MCP tool reads as its server and tool", async () => {
   pageWith([event({ hook_event_name: "PreToolUse", message: "mcp__beacon__beacon_whoami" })]);
   const [row] = await allSteps();
