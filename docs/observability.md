@@ -113,9 +113,13 @@ owned by Beacon's database user. To move it:
    schema and everything in it; Phoenix restarts as that role and keeps its traces, projects,
    users and keys. The keys in `.env` keep working.
 3. If the admin's password is not `PHOENIX_ADMIN_PASSWORD` (for example, it is still
-   `PHOENIX_SECRET`, which the old setup used when no admin password was set), sign in to Phoenix
-   with the current one and change it to `PHOENIX_ADMIN_PASSWORD`. Until then
-   `docker/phoenix-keys.sh` cannot log in; nothing else depends on it.
+   `PHOENIX_SECRET`, which the old setup used when no admin password was set), run
+   `docker/phoenix-keys.sh --set-admin-password`. It signs in with the old password
+   (`PHOENIX_SECRET`, or `PHOENIX_CURRENT_ADMIN_PASSWORD` if you set that in your shell) and
+   changes it through Phoenix's API; run it again and it reports that there is nothing to do.
+   Until the password matches, `docker/phoenix-keys.sh` cannot log in; nothing else depends on
+   it. Phoenix answers `429` to logins for a while after several failed ones (restarting it
+   clears that), so do not retry in a loop.
 
 ## Exporting from LiteLLM
 

@@ -471,12 +471,16 @@ async def main() -> None:
     ai = AiClient(settings)
     try:
         async with create_session_factory(engine)() as db:
-            queued = await enqueue.scan(db, settings)
-            embedded = await embed_job.drain(db, ai, settings, max_batches=50)
+            # The worker's own periodic jobs also scan and embed, so how much THIS call queued
+            # or embedded depends on who got there first. What must hold either way: nothing
+            # waits for a vector, and the history is found by a hybrid search.
+            await enqueue.scan(db, settings)
+            await embed_job.drain(db, ai, settings, max_batches=50)
             await db.commit()
             found = await search.search(db, ai, settings, "smoke chat task")
-        print(f"queued {queued}, embedded {embedded}, mode {found.mode}")
-        assert queued > 0 and embedded == queued and found.mode == "hybrid"
+            backlog = await embed_job.backlog(db)
+        print(f"backlog {backlog}, mode {found.mode}, hits {len(found.hits)}")
+        assert backlog == 0 and found.mode == "hybrid"
         assert any("smoke chat task" in hit.content for hit in found.hits)
     finally:
         await ai.close()

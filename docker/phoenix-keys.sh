@@ -16,6 +16,12 @@
 #     Running it again ROTATES both keys (the old ones stop working), so it is also how you
 #     replace a leaked key.
 #
+#   docker/phoenix-keys.sh --set-admin-password
+#     Only for an install whose admin still has the old password (PHOENIX_SECRET, which was the
+#     fallback before PHOENIX_ADMIN_PASSWORD was required): changes it to PHOENIX_ADMIN_PASSWORD.
+#     The old one is read from PHOENIX_SECRET, or from PHOENIX_CURRENT_ADMIN_PASSWORD if you
+#     set that in the environment.
+#
 # Everything goes into .env and nothing is printed: run this in your own terminal, not in a
 # session whose transcript someone else reads.
 #
@@ -43,7 +49,8 @@ mode="keys"
 case "${1:-}" in
   "") ;;
   --init-secrets) mode="init-secrets" ;;
-  *) die "usage: $0 [--init-secrets]" ;;
+  --set-admin-password) mode="set-admin-password" ;;
+  *) die "usage: $0 [--init-secrets | --set-admin-password]" ;;
 esac
 
 tools="openssl"
@@ -153,6 +160,29 @@ gql() {
   fi
   printf '%s' "$answer"
 }
+
+# --- --set-admin-password ------------------------------------------------------------------------
+# Moving an install that used PHOENIX_SECRET as the admin's password (the old fallback): Phoenix
+# only knows the old one, while compose and this script now use PHOENIX_ADMIN_PASSWORD. Phoenix has
+# no setting that changes an existing user's password, so it is changed through its API, as the
+# admin themselves (which needs the current password).
+if [ "$mode" = "set-admin-password" ]; then
+  current="${PHOENIX_CURRENT_ADMIN_PASSWORD:-$(get_env PHOENIX_SECRET)}"
+  [ -n "$current" ] || die "the admin's current password is unknown: set PHOENIX_CURRENT_ADMIN_PASSWORD"
+  if login "admin@localhost" "$admin_password" "$jar_dir/new" 2>/dev/null; then
+    echo "The admin's password already is PHOENIX_ADMIN_PASSWORD; nothing to do."
+    exit 0
+  fi
+  login "admin@localhost" "$current" "$jar_dir/current" 2>/dev/null ||
+    die "the admin login failed with the current password (PHOENIX_SECRET unless you set PHOENIX_CURRENT_ADMIN_PASSWORD). After several failed logins Phoenix answers 429 for a while; restarting it clears that."
+  gql "$jar_dir/current" \
+    'mutation($i: PatchViewerInput!) { patchViewer(input: $i) { user { id } } }' \
+    "$(C="$current" N="$admin_password" jq -n '{i: {currentPassword: env.C, newPassword: env.N}}')" >/dev/null
+  login "admin@localhost" "$admin_password" "$jar_dir/check" ||
+    die "the password was changed, but logging in with PHOENIX_ADMIN_PASSWORD failed"
+  echo "The admin's password is now PHOENIX_ADMIN_PASSWORD."
+  exit 0
+fi
 
 admin_jar="$jar_dir/admin"
 login "admin@localhost" "$admin_password" "$admin_jar" ||

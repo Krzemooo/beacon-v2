@@ -144,7 +144,10 @@ def test_a_takeover_is_waited_out_and_retried(
         async with FakeBeacon(supersede) as beacon:
             agent = make_agent(make_config(tmp_path, beacon.port))
             run = asyncio.create_task(agent.run_forever())
-            await _until(lambda: beacon.connections >= 3)
+            # The third connection is counted when it is accepted, a moment before the agent
+            # has seen its 4409: wait for that too, or stop() can land on the way and leave
+            # another status ("connection closed") in place.
+            await _until(lambda: beacon.connections >= 3 and "took over" in agent.status.detail)
             agent.stop()
             return await asyncio.wait_for(run, 5), beacon.connections, agent.status.detail
 

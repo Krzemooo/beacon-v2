@@ -130,8 +130,9 @@ def upgrade() -> None:
         # statement for whoever runs the script.
         op.execute(BACKFILL_ALL)
         return
-    # Commits the schema step, which releases its lock on sessions, and runs
-    # the block in autocommit mode: every statement is its own transaction.
+    # Commits everything migrated so far in this run (the schema step above, and
+    # any earlier pending revision), which releases the lock on sessions, and
+    # runs the block in autocommit mode: every statement is its own transaction.
     with op.get_context().autocommit_block():
         _backfill_in_batches(op.get_bind())
 
