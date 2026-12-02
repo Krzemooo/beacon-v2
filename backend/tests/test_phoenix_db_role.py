@@ -62,6 +62,15 @@ def database(server: PostgresContainer) -> Iterator[str]:
         "GRANT CREATE ON SCHEMA public TO PUBLIC;",
     )
     yield name
+    # DROP OWNED also takes back the role's grants on objects every database shares (a server
+    # setting, say): a test that failed before the script revoked one must not leave the role
+    # undroppable for the next test.
+    superuser_sql(
+        server,
+        name,
+        "DO $$ BEGIN IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'phoenix') THEN"
+        " DROP OWNED BY phoenix; END IF; END $$",
+    )
     superuser_sql(server, "postgres", f"DROP DATABASE {name} WITH (FORCE)")
     superuser_sql(server, "postgres", "DROP ROLE IF EXISTS phoenix")
 
@@ -175,7 +184,9 @@ def test_a_role_of_that_name_from_before_loses_its_powers(
         "GRANT pg_read_all_data TO phoenix;"
         "GRANT SELECT ON public.sessions TO phoenix;"
         f"GRANT CREATE ON DATABASE {database} TO phoenix;"
-        "GRANT CREATE ON SCHEMA public TO phoenix;",
+        "GRANT CREATE ON SCHEMA public TO phoenix;"
+        # Would win over the role's own search_path, in this database.
+        f"ALTER ROLE phoenix IN DATABASE {database} SET search_path = public;",
     )
 
     init(server, database)
@@ -188,6 +199,122 @@ def test_a_role_of_that_name_from_before_loses_its_powers(
     for statement in ["SELECT * FROM public.sessions", "CREATE SCHEMA other"]:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             as_phoenix(server, database, statement)
+    assert as_phoenix(server, database, "SHOW search_path") == [("phoenix",)]
+
+
+@pytest.mark.parametrize(
+    ("grant", "after_init", "probe"),
+    [
+        (
+            "GRANT SELECT (title) ON public.sessions TO phoenix",
+            "",
+            "SELECT title FROM public.sessions",
+        ),
+        (
+            "CREATE FUNCTION public.titles() RETURNS SETOF text LANGUAGE sql SECURITY DEFINER"
+            " AS 'SELECT title FROM public.sessions';"
+            "REVOKE EXECUTE ON FUNCTION public.titles() FROM PUBLIC;"
+            "GRANT EXECUTE ON FUNCTION public.titles() TO phoenix",
+            "",
+            "SELECT public.titles()",
+        ),
+        # A table Beacon's next migration creates.
+        (
+            f"ALTER DEFAULT PRIVILEGES FOR ROLE {SUPERUSER} IN SCHEMA public"
+            " GRANT SELECT ON TABLES TO phoenix",
+            "CREATE TABLE public.later (id int)",
+            "SELECT * FROM public.later",
+        ),
+        # archive_command runs a program on the server.
+        (
+            "GRANT ALTER SYSTEM ON PARAMETER archive_command TO phoenix",
+            "",
+            "ALTER SYSTEM SET archive_command = 'true'",
+        ),
+    ],
+    ids=["column", "routine", "default-privileges", "parameter"],
+)
+def test_grants_of_a_role_from_before_are_taken_back(
+    server: PostgresContainer, database: str, grant: str, after_init: str, probe: str
+) -> None:
+    superuser_sql(server, database, f"CREATE ROLE phoenix; {grant}")
+
+    init(server, database)
+    if after_init:
+        superuser_sql(server, database, after_init)
+
+    with pytest.raises(asyncpg.InsufficientPrivilegeError):
+        as_phoenix(server, database, probe)
+
+
+def test_it_refuses_a_role_that_owns_something_outside_its_schema(
+    server: PostgresContainer, database: str
+) -> None:
+    # A schema named like Beacon's role comes first in Beacon's search_path: its tables would
+    # stand in for Beacon's own.
+    superuser_sql(
+        server, database, f"CREATE ROLE phoenix; CREATE SCHEMA {SUPERUSER} AUTHORIZATION phoenix"
+    )
+
+    exit_code, output = run_init(server, database)
+
+    assert exit_code != 0
+    assert f"schema {SUPERUSER}" in output
+    # Nothing of the run is kept: the role still cannot log in.
+    login = "SELECT rolcanlogin FROM pg_roles WHERE rolname = 'phoenix'"
+    assert superuser_sql(server, database, login) == "f"
+
+
+def test_it_refuses_a_grant_only_another_role_can_take_back(
+    server: PostgresContainer, database: str
+) -> None:
+    # A REVOKE by the superuser acts as the table's owner, and leaves a grant made by a role
+    # that had the grant option.
+    granter = f"{database}_granter"
+    superuser_sql(
+        server,
+        database,
+        f"CREATE ROLE phoenix; CREATE ROLE {granter};"
+        f"GRANT SELECT ON public.sessions TO {granter} WITH GRANT OPTION;"
+        f"SET ROLE {granter}; GRANT SELECT ON public.sessions TO phoenix; RESET ROLE;",
+    )
+    try:
+        exit_code, output = run_init(server, database)
+
+        assert exit_code != 0
+        assert "table public.sessions" in output
+    finally:
+        superuser_sql(
+            server,
+            database,
+            f"REVOKE ALL ON public.sessions FROM {granter} CASCADE; DROP ROLE {granter}",
+        )
+
+
+def test_its_own_large_objects_temporary_tables_and_defaults_are_no_obstacle(
+    server: PostgresContainer, database: str
+) -> None:
+    """What Phoenix may make outside its schema while it runs does not stop the next start."""
+    init(server, database)
+    as_phoenix(server, database, "SELECT lo_create(0)")
+    as_phoenix(server, database, "ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC")
+
+    async def init_while_a_session_holds_a_temporary_table() -> tuple[int, str]:
+        conn = await asyncpg.connect(
+            host=server.get_container_host_ip(),
+            port=int(server.get_exposed_port(5432)),
+            user="phoenix",
+            password=DB_PASSWORD,
+            database=database,
+        )
+        try:
+            await conn.execute("CREATE TEMP TABLE scratch (id int)")
+            return await asyncio.to_thread(run_init, server, database)
+        finally:
+            await conn.close()
+
+    exit_code, output = asyncio.run(init_while_a_session_holds_a_temporary_table())
+    assert exit_code == 0, output
 
 
 def test_objects_made_by_the_superuser_move_to_the_role_and_keep_working(

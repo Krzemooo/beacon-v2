@@ -74,13 +74,17 @@ ALTER ROLE phoenix WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION 
 -- EXISTS on every start, which needs CREATE on the whole database, and a role that may create
 -- schemas could create one that comes before `public` in the search_path of Beacon's own role.
 ALTER ROLE phoenix SET search_path = phoenix;
+-- A setting for this role in this database alone (ALTER ROLE ... IN DATABASE) would win over the
+-- one above, so there must be none. :"DBNAME" is psql's name of the current database, quoted.
+ALTER ROLE phoenix IN DATABASE :"DBNAME" RESET ALL;
 
 CREATE SCHEMA IF NOT EXISTS phoenix AUTHORIZATION phoenix;
 ALTER SCHEMA phoenix OWNER TO phoenix;
 
 -- A role of this name may have been given memberships or grants before (pg_read_all_data, say).
 -- Take them all back: the only way in is the schema above. Only grants that exist are revoked,
--- so the privileges of everything else stay exactly as they were.
+-- so the privileges of everything else stay exactly as they were. Whatever this cannot take
+-- back stops the run (the check at the end).
 DO $$
 DECLARE
     item record;
@@ -108,17 +112,68 @@ BEGIN
         EXECUTE format('REVOKE ALL ON SCHEMA %I FROM phoenix', item.name);
     END LOOP;
 
-    -- Tables, views and sequences; ALL TABLES-style grants show up here one by one.
+    -- Tables, views and sequences; ALL TABLES-style grants show up here one by one. A grant on
+    -- some columns only (GRANT SELECT (col) ON ...) goes with the REVOKE on its table.
     FOR item IN
-        SELECT DISTINCT c.oid::regclass AS name, c.relkind = 'S' AS is_sequence
-        FROM pg_class AS c, aclexplode(c.relacl) AS acl
-        WHERE acl.grantee = 'phoenix'::regrole AND c.relnamespace <> 'phoenix'::regnamespace
+        SELECT c.oid::regclass AS name, c.relkind = 'S' AS is_sequence
+        FROM pg_class AS c
+        WHERE c.relnamespace <> 'phoenix'::regnamespace
+          AND (
+              EXISTS (
+                  SELECT FROM aclexplode(c.relacl) AS acl WHERE acl.grantee = 'phoenix'::regrole
+              )
+              OR EXISTS (
+                  SELECT FROM pg_attribute AS a, aclexplode(a.attacl) AS acl
+                  WHERE a.attrelid = c.oid AND acl.grantee = 'phoenix'::regrole
+              )
+          )
     LOOP
         EXECUTE format(
             'REVOKE ALL ON %s %s FROM phoenix',
             CASE WHEN item.is_sequence THEN 'SEQUENCE' ELSE 'TABLE' END,
             item.name
         );
+    END LOOP;
+
+    FOR item IN
+        SELECT DISTINCT p.oid::regprocedure AS name
+        FROM pg_proc AS p, aclexplode(p.proacl) AS acl
+        WHERE acl.grantee = 'phoenix'::regrole AND p.pronamespace <> 'phoenix'::regnamespace
+    LOOP
+        EXECUTE format('REVOKE ALL ON ROUTINE %s FROM phoenix', item.name);
+    END LOOP;
+
+    -- Default privileges: what tables another role creates LATER (Beacon's next migration)
+    -- would grant to this one. Those the role sets for its own objects are its business.
+    FOR item IN
+        SELECT DISTINCT
+            d.defaclrole::regrole AS owner,
+            CASE WHEN d.defaclnamespace = 0 THEN ''
+                 ELSE format('IN SCHEMA %I', d.defaclnamespace::regnamespace) END AS scope,
+            CASE d.defaclobjtype
+                WHEN 'r' THEN 'TABLES'
+                WHEN 'S' THEN 'SEQUENCES'
+                WHEN 'f' THEN 'ROUTINES'
+                WHEN 'T' THEN 'TYPES'
+                WHEN 'n' THEN 'SCHEMAS'
+            END AS kind
+        FROM pg_default_acl AS d, aclexplode(d.defaclacl) AS acl
+        WHERE acl.grantee = 'phoenix'::regrole AND d.defaclrole <> 'phoenix'::regrole
+    LOOP
+        EXECUTE format(
+            'ALTER DEFAULT PRIVILEGES FOR ROLE %s %s REVOKE ALL ON %s FROM phoenix',
+            item.owner, item.scope, item.kind
+        );
+    END LOOP;
+
+    -- Server settings a superuser let it change (GRANT SET / ALTER SYSTEM ON PARAMETER): some
+    -- of them run programs on the server.
+    FOR item IN
+        SELECT DISTINCT p.parname AS name
+        FROM pg_parameter_acl AS p, aclexplode(p.paracl) AS acl
+        WHERE acl.grantee = 'phoenix'::regrole
+    LOOP
+        EXECUTE format('REVOKE ALL ON PARAMETER %s FROM phoenix', item.name);
     END LOOP;
 END
 $$;
@@ -180,6 +235,49 @@ BEGIN
     LOOP
         EXECUTE format('ALTER ROUTINE %s OWNER TO phoenix', item.name);
     END LOOP;
+END
+$$;
+
+-- Refuse to go on if the role still reaches anything outside its schema. pg_shdepend lists every
+-- object a role owns or holds a grant on (it is what stops DROP ROLE). What can still be there:
+-- a grant made by another role than the object's owner (only that role can take it back), a kind
+-- of grant the block above does not revoke, or an object the role owns elsewhere (a schema named
+-- like Beacon's role, say, would come first in Beacon's search_path).
+DO $$
+DECLARE
+    leftover text;
+BEGIN
+    SELECT string_agg(DISTINCT format('%s %s', o.type, o.identity), ', ')
+    INTO leftover
+    FROM (
+        -- Only this database and objects shared by all of them, except the other databases
+        -- and tablespaces (a grant there gives nothing in this one). OFFSET 0 keeps this a
+        -- subquery of its own, filtered first: pg_identify_object only knows this database.
+        SELECT * FROM pg_shdepend AS d
+        WHERE d.refclassid = 'pg_authid'::regclass
+          AND d.refobjid = 'phoenix'::regrole
+          AND (
+              d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+              OR (d.dbid = 0 AND d.classid = 'pg_parameter_acl'::regclass)
+          )
+          -- Its own large objects and the default privileges of its own future objects.
+          AND NOT (
+              d.deptype = 'o'
+              AND d.classid IN ('pg_largeobject'::regclass, 'pg_default_acl'::regclass)
+          )
+        OFFSET 0
+    ) AS d,
+    pg_identify_object(d.classid, d.objid, d.objsubid) AS o
+    WHERE o.schema IS DISTINCT FROM 'phoenix'
+      AND NOT (o.type = 'schema' AND o.identity = 'phoenix')
+      -- Its own sessions' temporary tables.
+      AND coalesce(o.schema, '') !~ '^pg_(toast_)?temp_';
+
+    IF leftover IS NOT NULL THEN
+        RAISE EXCEPTION USING MESSAGE = format(
+            'the role phoenix still reaches %s; revoke that (as the role that granted it) or '
+            'move it to another owner, then run this again', leftover);
+    END IF;
 END
 $$;
 
