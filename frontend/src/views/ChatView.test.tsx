@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { AiStatus, Conversation, ConversationDetail, Proposal } from "../api/chat";
@@ -322,6 +322,25 @@ test("Shift+Enter starts a new line instead of sending", async () => {
   const box = await screen.findByRole("textbox", { name: "Message" });
   await userEvent.type(box, "line one{Shift>}{Enter}{/Shift}line two");
   expect(box).toHaveValue("line one\nline two");
+  expect(messagePosts(fetchMock)).toHaveLength(0);
+});
+
+test("Enter that confirms an IME composition does not send", async () => {
+  const fetchMock = openConversation(detail());
+  renderWithProviders("/chat/c1");
+  const box = await screen.findByRole("textbox", { name: "Message" });
+  await userEvent.type(box, "konnichiwa");
+  fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+  expect(box).toHaveValue("konnichiwa");
+  expect(messagePosts(fetchMock)).toHaveLength(0);
+});
+
+test("Enter sends nothing while the AI status is still unknown", async () => {
+  const fetchMock = openConversation(detail(), { "GET /api/ai/status": never });
+  renderWithProviders("/chat/c1");
+  const box = await screen.findByRole("textbox", { name: "Message" });
+  await userEvent.type(box, "too early{Enter}");
+  expect(box).toHaveValue("too early");
   expect(messagePosts(fetchMock)).toHaveLength(0);
 });
 

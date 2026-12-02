@@ -285,8 +285,7 @@
 .task-page h2 {
   overflow-wrap: anywhere;
 }
-.task-page .panel > h2,
-.task-page .panel > .panel-title {
+.task-page .panel > h2 {
   margin-bottom: 0.5rem;
   font-size: 0.75rem;
   font-weight: 700;
