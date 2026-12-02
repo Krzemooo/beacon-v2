@@ -113,9 +113,11 @@ the process that runs the hook:
 `BEACON_TRANSCRIPT=1` also reads omp's session file (`transcript_path`), keeping only its user and
 assistant prose turns.
 
-The extension itself has one more switch, read from the environment omp starts with: `BEACON_OMP=0`
-turns it off entirely. `install --omp` puts it in place; see [`docs/omp.md`](../docs/omp.md) for
-what omp reports, what it cannot do and how sessions map.
+The extension itself reads `BEACON_OMP=0`, which turns it off entirely when omp starts, and the two
+switches above, which tell it whether an answer is worth waiting for. It reads them from the
+environment omp starts with and from the `BEACON_OMP...=value` lines of `~/.beacon/env`, which win as
+they do for the hook (it does not run that file). `install --omp` puts the extension in place; see
+[`docs/omp.md`](../docs/omp.md) for what omp reports, what it cannot do and how sessions map.
 
 ## What each hook says
 
@@ -164,7 +166,9 @@ Before printing an answer, the reporter checks it against an allowlist of exact 
   Beacon says it granted is the tool this prompt is about. Never `updatedInput` or
   `updatedPermissions`.
 
-Anything else prints nothing, and Claude Code carries on as if Beacon were not there.
+Anything else prints nothing, and Claude Code carries on as if Beacon were not there. omp's
+extension adds the context it gets to the omp session; how and when is in
+[`docs/omp.md`](../docs/omp.md#how-omps-answers-work).
 
 ## Beacon's MCP server
 

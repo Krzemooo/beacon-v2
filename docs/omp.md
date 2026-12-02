@@ -11,20 +11,34 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
 
 ## What you get
 
-- **The session on the board**, next to your Claude Code sessions, with the same states: working
-  while a prompt or a tool runs, waiting when omp asks you something, error when a tool or the
-  model fails, idle when the turn is finished, done when the session ends. The **Last message**
-  (the prompt, then the tool in use, then the finished answer) is shown as for Claude Code.
-- **Needs you and stale.** A session that is waiting or failed counts as *needs you* until you
-  acknowledge it; one that stops reporting turns *stale*.
+- **The session on the board**, next to your Claude Code sessions, with the same states:
+  - *working* from the moment a prompt is submitted, and while tools run;
+  - *waiting* when omp asks you to approve a tool (any approval mode but `yolo`), when its `ask`
+    tool waits for your answer, and while omp retries a request the model provider refused;
+  - *error* when a tool fails or is refused (denied at the approval prompt, blocked, or not
+    approvable without a UI), until the next tool runs, and when the turn ends on a model error;
+  - *idle* when the turn is finished, also when you interrupted it;
+  - *done* when the session ends.
+
+  The **Last message** follows along: the prompt, then the tool in use (`Bash: npm test`,
+  `Read: src/app.ts`), a failed tool's error, `omp is waiting for your answer`, and at the end the
+  answer, or omp's reason (`Interrupted by user`) for an interrupted turn, or the error type
+  (`authentication_failed`, `rate_limit`, ...) for a model error.
+- **Needs you and stale.** A session that is waiting, in error or done counts as *needs you* until
+  you acknowledge it or it moves on (a tool error stops counting once the next tool runs); one that
+  stops reporting turns *stale*.
 - **History search** (when the operator enabled it): prompts and finished answers are searchable
   like those of any other session.
 - **The ledger and the task tools.** The installer also adds Beacon's MCP server to omp, so the
   agent can use `ledger_append`, `ledger_digest`, `task_report` and the other
   [MCP tools](../reporter/README.md#beacons-mcp-server). omp names them after the server, for
   example `mcp__beacon_ledger_append`.
-- **Notes from Beacon.** On by default, a session gets the project digest and ledger notes at its
-  start, at each prompt and when it finishes, as extra context. See the switches below.
+- **Notes from Beacon.** On by default, a session gets what the server is set to send at its start
+  (the project digest, knowledge-base notes, the session's Beacon id) and, when a turn finishes, a
+  one-time reminder to record what it learnt in the ledger, which keeps omp going for one more
+  turn. With task briefs switched on, a brief arrives when a session starts or finishes a turn, and
+  a withdrawn task is announced with the next prompt. See
+  [How omp's answers work](#how-omps-answers-work) and the switches below.
 
 ## What it cannot do
 
@@ -32,8 +46,9 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   modes (`yolo`, `always-ask`, ...). A prompt it shows is reported as *waiting*; Beacon never
   answers it, and a task's tool grant does nothing for omp.
 - **A killed omp is not noticed at once.** On a normal exit, SIGINT or SIGTERM omp tells Beacon the
-  session ended. On SIGKILL (or a crash of the machine) it tells nothing: the session stays as it
-  was, then turns *stale* after the project's stale threshold.
+  session ended. On SIGKILL (or a crash of the machine) it tells nothing: the session stays in the
+  state it was in (*working* if a turn was running, else *idle*), then turns *stale* after the
+  project's stale threshold.
 - **No remote control.** The optional [machine agent](agent.md) starts and feeds Claude Code
   sessions only.
 - **Task briefs are off by default** for omp (see `BEACON_OMP_DIRECTIVES`).
@@ -90,12 +105,14 @@ relocation moves its data, state and cache but not this directory, so it needs n
 ## How sessions map
 
 - **One omp session is one Beacon session**, and its id is omp's session id (the UUID in the
-  session file's name). A session that is resumed (`omp -c`, `-r`) keeps its id, so it is the same
-  row on the board.
-- **`/new`, a fork, a branch or switching sessions** start a new Beacon session under the new omp
-  id; the one that was replaced ends.
+  session file's name). A session that is resumed (`omp -c`, `-r`, or switching back to it inside
+  omp) keeps its id, so it is the same row on the board.
+- **`/new`, a fork or a branch** start a new Beacon session under the new omp id, and the one that
+  was replaced ends; switching to another session ends the current one and resumes the other's
+  row. `/clear` keeps the session as it is.
 - **Subagents are not separate sessions.** omp runs them in the same process, and only the main
-  session reports. What a subagent does shows up as the `Task` tool of the main session.
+  session reports. A subagent shows up as the `Task` tool of the main session (and `Wait` while the
+  main session waits for it); the subagent's own tool calls are not reported.
 - **Same machine, same token.** omp reports under the machine's name and token from the plain
   install. The `tool` of a session (`omp` or `claude-code`) tells them apart; it is a label the
   machine reports, not something that gives it more rights.
@@ -105,15 +122,62 @@ How omp's events become Beacon's hooks:
 | omp | Beacon hook |
 |---|---|
 | a session starts (start of omp, `/new`, resume, fork, branch) | `SessionStart` |
-| a prompt is submitted | `UserPromptSubmit` |
+| a prompt is submitted, including one you send while a turn runs | `UserPromptSubmit` |
 | a tool is about to run / has run / failed or was refused | `PreToolUse` / `PostToolUse` / `PostToolUseFailure` |
-| omp asks to approve a tool; omp waits for your answer | `PermissionRequest`; `Notification` |
-| the session settles after a turn | `Stop` (`StopFailure` when the model failed) |
-| the process ends, or the session is replaced | `SessionEnd` |
+| omp asks you to approve a tool | `PermissionRequest` |
+| the `ask` tool waits for your answer; omp retries after a provider error | `Notification` |
+| the session settles after a turn, or a turn is interrupted | `Stop` (`StopFailure` when the model failed) |
+| omp exits (also on SIGINT and SIGTERM), or the session is replaced | `SessionEnd` |
 
-Tool names and inputs are translated to the names Beacon already knows (`bash` to `Bash`, `read`
-to `Read`, an MCP tool to `mcp__<server>__<tool>`, ...). A call to an MCP tool is reported once,
-as the MCP tool, not also as the `bash` call omp wraps it in.
+Tool names and inputs are translated to the names Beacon already knows, and the board shows the
+tool with its most telling input:
+
+| omp tool | On the board as | Shown with it |
+|---|---|---|
+| `bash` | `Bash` | the command |
+| `read` | `Read` | the path (with omp's line selector, such as `:50-80`) |
+| `edit`, `ast_edit` | `Edit` | the file |
+| `write` | `Write` | the file |
+| `grep`, `ast_grep` | `Grep` | the pattern |
+| `glob`, `find` | `Glob` | the pattern |
+| `web_search` | `WebSearch` | the query |
+| `task` | `Task` | the first subagent's name or task (`(+2 more)` for several) |
+| `eval` | `Eval` | the cell's title or first line |
+| `todo`, `ask`, `wait` | `TodoWrite`, `AskUserQuestion`, `Wait` | nothing |
+| an MCP tool, `mcp__<server>_<tool>` in omp | `mcp__<server>__<tool>`, Claude Code's form | a command, path, pattern or query among its inputs, if any |
+| anything else | its omp name | the same |
+
+omp runs an MCP tool as a `bash` command. When the command is only that call (`mcp__srv_tool
+"x"`, also piped into another command), it is reported once, as the MCP tool, not also as the
+`bash` call around it.
+
+## How omp's answers work
+
+Beacon may answer `SessionStart`, `UserPromptSubmit` and `Stop` with text for the session, already
+fenced as data (the reporter prints only the one shape it allows, see
+[Answers from Beacon](../reporter/README.md#answers-from-beacon)). The extension adds that text to
+the omp session as it is, as a message of type `beacon`; it never prints or runs it.
+
+| Answer to | How it reaches the model | omp waits |
+|---|---|---|
+| `SessionStart` (digest, notes, a task brief) | added to the model's next request; it starts no turn. When the first prompt is already running, the model sees it at its next step, or with the next prompt | never |
+| `UserPromptSubmit` (a withdrawn task) | as part of that prompt, before the model is asked | up to 1.5 s |
+| `Stop` (a task brief, or the ledger reminder) | omp runs one more turn with it (its stop-hook continuation). That turn's own `Stop` carries `stop_hook_active`, and Beacon never continues such a `Stop` again | up to 1.5 s |
+
+- omp waits only when the reporter will ask Beacon for an answer: with `BEACON_OMP_CONTEXT=0` and
+  without `BEACON_OMP_DIRECTIVES=1`, nothing waits and nothing is added. With the default (notes on),
+  each prompt and each finished turn waits for the reporter's round trip, about 0.1 s against a
+  Beacon on the same machine in our tests (0.3 s for the first prompt, which follows the session's
+  start through the same queue).
+- An answer that comes later than 1.5 s is not dropped, because Beacon may have handed out a task
+  with it: it is added to the model's next request like a `SessionStart` answer. A late `Stop`
+  answer therefore does not keep omp going; the model sees it with your next prompt.
+- An answer for a session that `/new`, a switch or the end of omp has replaced is dropped.
+- When the machine accepts task briefs (`BEACON_OMP_DIRECTIVES=1`), the messages are shown in the
+  omp session, because a brief changes what the session works on and you should see it. With
+  notes and digests only, they are hidden from you; the model still gets them. How the `Stop`
+  continuation looks is up to omp.
+- Nothing is ever added when a turn ends without settling (an interrupted turn).
 
 ## Switches
 
@@ -127,11 +191,18 @@ Beacon's own, in `~/.beacon/env` (the file the plain install writes; see
 | `BEACON_TRANSCRIPT=1` | also send the last few turns of omp's session file on the hooks a human looks at |
 | `BEACON_GIT=0` | do not send the git remote, branch and HEAD |
 
-`BEACON_OMP=0` in the environment omp starts with turns the extension off completely: it reports
-nothing and runs nothing. The Claude Code switches (`BEACON_HOOK_CONTEXT`, `BEACON_DIRECTIVES`,
-`BEACON_PERMISSIONS`) are not read for omp.
+`BEACON_OMP=0` turns the extension off completely: it reports nothing and runs nothing. The
+extension reads it when omp starts, from the environment omp starts with and from `~/.beacon/env`,
+where it wins as it does for the hook. It reads `BEACON_OMP_CONTEXT` and `BEACON_OMP_DIRECTIVES`
+the same way, at each prompt and each finished turn, to know whether an answer is worth waiting
+for. From `~/.beacon/env` it takes only `BEACON_OMP...=value` lines and never runs the file. The
+Claude Code switches (`BEACON_HOOK_CONTEXT`, `BEACON_DIRECTIVES`, `BEACON_PERMISSIONS`) are not
+read for omp.
 
-To stop reporting omp without uninstalling, set `BEACON_OMP=0`; to stop it for good, uninstall.
+To stop reporting omp without uninstalling, put `BEACON_OMP=0` in `~/.beacon/env` and start a new
+omp session; to stop it for good, uninstall. `BEACON_OMP_HOOK=/path/to/beacon-hook.sh` in omp's
+environment points the extension at another hook script, to try a Beacon setup without touching
+`~/.beacon`.
 
 ## Privacy
 
@@ -139,14 +210,18 @@ What leaves the machine is what Claude Code's hooks send, from omp's session:
 
 - the working directory's name and path, and the git remote (credentials in its URL are stripped),
   branch and HEAD;
-- each prompt (up to 2000 characters), each tool's name with the first of its command, path, pattern
-  or query (up to 1000 characters), the text of a failed tool's error, and the finished answer (up
-  to 8000 characters);
+- each prompt (up to 2000 characters), each tool's name with the first of its command, path, pattern,
+  query or description (up to 1000 characters), the text of a failed or refused tool's error, and
+  the finished answer (up to 8000 characters);
+- omp's approval mode (`always-ask`, ...) when it asks you to approve a tool, the provider's error
+  text when omp retries, and the error type when a model error ends the turn;
 - the last 20 lines (at most 2000 characters) of the tmux pane omp runs in, if it runs in tmux;
 - with `BEACON_TRANSCRIPT=1`, the last six turns of omp's session file (prose only, 600 characters
   each).
 
-What a tool returned is sent only when it failed. Everything goes to your Beacon, is stored there
+What a tool returned is sent only when it failed. The extension hands the reporter on the same
+machine a little more (tool inputs and results, each text cut at 4000 characters), but the reporter
+sends only what is listed here. Everything goes to your Beacon, is stored there
 and, when history search is on, goes into its search index. **Redaction happens on the server**:
 Beacon replaces text that looks like a credential before it stores it, but the text does travel to
 the server first, so do not put secrets on a command line you run under omp if the Beacon server
@@ -182,7 +257,24 @@ machine in the panel.
 
 - Start a **new** omp session after installing; a running one keeps what it loaded.
 - `/mcp list` and `/mcp test beacon` in omp show whether the MCP server connects.
-- `~/.beacon/env` must name this Beacon (`BEACON_URL`); the install checks the credential when it
-  runs, but not that omp loads the extension.
+- `~/.beacon/env` must name this Beacon (`BEACON_URL`) and must not say `BEACON_OMP=0`; the install
+  checks the credential when it runs, but not that omp loads the extension.
+- A missing `~/.beacon/beacon-hook.sh` (or one that cannot run) is written once to omp's log as a
+  `[beacon]` warning; the session itself carries on.
 - Use `--omp-dir` if you installed for another profile or agent directory than the one omp
   started with.
+
+## Known limitations
+
+- A `bash` command that runs an MCP tool inside a longer command (`cd x && mcp__srv_tool`,
+  `FOO=1 mcp__srv_tool`) is reported twice: as `Bash` and as the MCP tool.
+- An `eval` cell that calls tools is reported as `Eval` and as each of those calls.
+- A tool call whose arguments omp rejects before running it is not reported, as in Claude Code.
+- After `/new`, the old session's `SessionEnd` and the new session's `SessionStart` are sent
+  independently and may reach Beacon in either order. A turn running when `/new` replaces it gets
+  no `Stop`; the `SessionEnd` ends it.
+- In omp's TUI and RPC modes the prompt is reported as you typed it, so a prompt template such as
+  `/review` shows as `/review`, not as the text it expands to.
+- In one of eight test runs of a tool refused in print mode (`--approval-mode always-ask`), its
+  `PostToolUseFailure` did not reach Beacon, and the cause is not known; the turn's `Stop` that
+  followed set the session's state right.

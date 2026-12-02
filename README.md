@@ -739,7 +739,7 @@ released or deployed.
 | Chat actions `start_session`, `send_to_session`, `stop_session` reaching a machine | 🔜 Planned | The proposals exist; they end `failed` until the chat is wired to the agent. |
 | Panel controls for the machine agent | 🔜 Planned | The per-machine switch is an API call today. |
 | Notifications (Web Push, Telegram, webhook) | 🔜 Planned | No code yet. Today Beacon reaches you only through an open panel. |
-| omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. No permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
+| omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests and (opt-in) task briefs reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
 | Adapters for further agent CLIs | 🔜 Planned | Claude Code and omp are wired. The ledger already takes entries from any agent. |
 | Packaging, upgrade path, operator docs, a release | 🔜 Planned | The backend's version is still `0.1.0`. |
 | Panel redesign: dark shell, summary tiles, session detail page, Tasks lanes with leases, Chat, Review | ✅ Merged | Checked by tests, a build and a headless browser against a fake API; not yet against a live deployment. |
