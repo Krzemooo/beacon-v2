@@ -1,10 +1,12 @@
 """Phoenix settings, the client and GET /api/llm/* (against the fake server)."""
 
+import asyncio
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr, ValidationError
@@ -579,3 +581,42 @@ def test_a_refused_key_is_a_502_and_never_echoed(
     assert response.json() == GENERIC_FAILURE
     assert "another-key" not in caplog.text
     assert "another-key" not in response.text
+
+
+def test_an_address_httpx_cannot_parse_is_unreachable_not_a_500(open_app: OpenApp) -> None:
+    # It starts with http://, so the settings accept it; the request cannot be built.
+    with open_app(phoenix_url="http://[::1") as c:
+        status = c.get("/api/llm/status").json()
+        calls = c.get("/api/llm/calls")
+
+    assert status["reachable"] is False
+    assert status["detail"] == "the tracing server could not be reached"
+    assert calls.status_code == 502
+    assert calls.json() == GENERIC_FAILURE
+
+
+def test_a_server_that_drips_its_answer_is_cut_off_by_the_overall_deadline(
+    phoenix_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every byte arrives quickly, so no per-read timeout would ever fire; only
+    # the deadline for the whole exchange stops it. The answer does end (after
+    # about 10 s, 50 times the deadline), so a missing deadline fails the test
+    # instead of hanging it.
+    monkeypatch.setattr(phoenix_module, "STATUS_TIMEOUT_SECONDS", 0.2)
+
+    async def drip() -> AsyncIterator[bytes]:
+        for _ in range(200):
+            await asyncio.sleep(0.05)
+            yield b" "
+
+    app = create_app(phoenix_settings)
+    app.state.phoenix = PhoenixClient(
+        phoenix_settings,
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(200, content=drip())),
+    )
+    with TestClient(app) as c:
+        assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
+        body = c.get("/api/llm/status").json()
+
+    assert body["reachable"] is False
+    assert body["detail"] == "the tracing server did not answer in time"

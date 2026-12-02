@@ -135,7 +135,9 @@ class PhoenixClient:
                     if not response.is_success:
                         raise _refusal(response.status_code)
                     body = await _read_capped(response)
-        except (httpx2.HTTPError, TimeoutError) as exc:
+        # InvalidURL is not an HTTPError: a configured address httpx cannot
+        # parse ("http://[::1") would otherwise be a 500 with the URL in the log.
+        except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError) as exc:
             raise _failure(exc) from None
         try:
             return json.loads(body)
