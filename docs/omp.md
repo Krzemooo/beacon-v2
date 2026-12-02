@@ -288,6 +288,8 @@ machine in the panel.
   no `Stop`; the `SessionEnd` ends it.
 - In omp's TUI and RPC modes the prompt is reported as you typed it, so a prompt template such as
   `/review` shows as `/review`, not as the text it expands to.
-- In one of eight test runs of a tool refused in print mode (`--approval-mode always-ask`), its
-  `PostToolUseFailure` did not reach Beacon, and the cause is not known; the turn's `Stop` that
-  followed set the session's state right.
+- In print mode (`omp -p`) omp exits right after the last turn, and the extension has 1.5 s of
+  omp's 2-second shutdown budget. Tool events that still wait for a slow hook at that moment are
+  dropped, so that the turn's `Stop` and the session's `SessionEnd` go out (unwaited, if need be):
+  the session's state on the board is right, but those tool events, a refused tool's
+  `PostToolUseFailure` for example, are missing from its history.
