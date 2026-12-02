@@ -828,6 +828,29 @@ function childEnv(): Record<string, string | undefined> {
 	return env;
 }
 
+// Beacon's answer is at most 10 000 characters, JSON-escaped: anything much longer is not an answer,
+// and reading it all would let a broken hook fill omp's memory (`yes` grows it by ~100 MB a second).
+const MAX_STDOUT_BYTES = 256 * 1024;
+
+/** All of `stream` as text, or undefined once it passes `MAX_STDOUT_BYTES` (`onOverflow` runs). */
+async function readBounded(stream: ReadableStream<Uint8Array>, onOverflow: () => void): Promise<string | undefined> {
+	const reader = stream.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	for (;;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		size += value.byteLength;
+		if (size > MAX_STDOUT_BYTES) {
+			onOverflow();
+			reader.cancel().catch(() => undefined);
+			return undefined;
+		}
+		chunks.push(value);
+	}
+	return Buffer.concat(chunks).toString("utf8");
+}
+
 /**
  * Runs the hook script once and returns what it printed. `Bun.spawn` and not `pi.exec`: the
  * latter ignores `env`, and the reporter needs `BEACON_TOOL=omp`. Never throws.
@@ -851,14 +874,17 @@ export async function runHook(job: Job, options: TransportOptions): Promise<stri
 		return undefined;
 	}
 	const child = proc;
-	const output = new Response(child.stdout).text().catch(() => "");
-	const timeout = Promise.withResolvers<undefined>();
-	const timer = job.timers.set(() => {
+	const kill = (): void => {
 		try {
 			child.kill("SIGKILL");
 		} catch {
 			// Already gone.
 		}
+	};
+	const output = readBounded(child.stdout, kill).catch(() => undefined);
+	const timeout = Promise.withResolvers<undefined>();
+	const timer = job.timers.set(() => {
+		kill();
 		timeout.resolve(undefined);
 	}, options.timeoutMs);
 	try {

@@ -29,6 +29,7 @@ import beacon, {
 	parseHookAnswer,
 	readSwitches,
 	register,
+	runHook,
 	sessionIdFromFile,
 } from "./beacon-omp";
 
@@ -790,6 +791,31 @@ describe("wiring", () => {
 		}
 		expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual({ BEACON_URL: "http://beacon.example", BEACON_TOOL: "omp" });
 		expect(existsSync(markers)).toBe(false);
+	});
+
+	test("a hook that floods stdout is cut off at once instead of read into memory", async () => {
+		const hook = fakeHook("exec yes flood");
+		// The hook timeout is a minute and bun's test timeout 5 s: only the size cap can end this in time.
+		expect(await runHook(job("Stop"), { hookPath: hook.path, timeoutMs: 60_000, log: () => undefined })).toBeUndefined();
+	});
+
+	test("tool_call never throws, whatever its input holds", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi();
+		const { dispatcher } = register(pi, options(hook.path));
+		fire("agent_start");
+		const cyclic: Record<string, unknown> = { big: 10n, list: [1n, "ok"] };
+		cyclic.self = cyclic;
+		expect(fire("tool_call", { toolName: "custom", toolCallId: "c1", input: cyclic })).toBeUndefined();
+		const hostile = {
+			get boom(): string {
+				throw new Error("getter");
+			},
+		};
+		expect(fire("tool_call", { toolName: "custom", toolCallId: "c2", input: hostile })).toBeUndefined();
+		await dispatcher.queue(ID)?.idle();
+		const first = recorded(hook.log).find((r) => r.payload.tool_use_id === "c1");
+		expect(first?.payload.tool_input).toMatchObject({ list: [null, "ok"] });
 	});
 
 	test("a hung hook is killed at the timeout and the queue goes on", async () => {
