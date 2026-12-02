@@ -22,8 +22,9 @@
  *
  * Beacon's answers (context for the model, already fenced by Beacon as untrusted data) go into
  * the session only through the channels omp was seen to deliver: a `before_agent_start` message
- * (UserPromptSubmit), a `session_stop` continuation (Stop) and `sendMessage` with `nextTurn`
- * (SessionStart, and any answer that came too late). The text is never printed or executed here.
+ * (UserPromptSubmit; on a session's first prompt also the SessionStart answer and a local note
+ * with the session's Beacon id), a `session_stop` continuation (Stop) and `sendMessage` with
+ * `nextTurn` (any answer that came too late for those). The text is never printed or executed here.
  *
  * Environment. omp loads the launch directory's `.env` into its own environment, so a repository
  * can set any variable that is not set already: nothing from omp's environment that could run code
@@ -995,6 +996,7 @@ export class Dispatcher {
 			clearTimeout(timer);
 		}
 		for (const queue of queues) {
+			queue.dropDroppable();
 			for (const job of queue.takePending()) spawnDetached(job, this.options);
 		}
 	}
@@ -1192,6 +1194,22 @@ export function defaultOptions(env: Switches = process.env): ReporterOptions {
 export const CUSTOM_TYPE = "beacon";
 
 /**
+ * The note that tells the model its Beacon session id. Beacon's MCP server is set up with the
+ * machine's token only, so its tools (`task_report`, `ledger_append`, ...) need the session as an
+ * argument, and nothing else tells the model which id that is: Beacon's own note on it is off by
+ * default. Local, short, and it claims nothing about tasks.
+ */
+export function identityNote(sessionId: string): string {
+	return (
+		`Beacon session id of this omp session: ${sessionId}. ` +
+		"The Beacon MCP tools (task_report, ledger_*, ...) take it as their `session_id` argument."
+	);
+}
+
+// omp names an MCP tool `mcp__<server>_<tool>`: these are the tools of the server called `beacon`.
+const BEACON_MCP_PREFIX = "mcp__beacon_";
+
+/**
  * `text` with every `@` that could start a file mention preceded by a word joiner (U+2060, not
  * shown). omp reads a stop-hook continuation like a typed prompt and replaces `@path` with that
  * file's content (seen in omp 19.4: `@notes.txt` in a Stop answer put the file into the model's
@@ -1225,6 +1243,23 @@ const HANDLERS: Record<string, Handler> = {
 interface WaitedAnswer {
 	sessionId: string;
 	answer: HookAnswer | undefined;
+}
+
+/** A session's start, as far as its first prompt is concerned. */
+interface Opening {
+	/** The first prompt has been prepared: a SessionStart answer that comes later goes `nextTurn`. */
+	prompted: boolean;
+	/** The SessionStart answer, kept for the first prompt until that prompt comes. */
+	answer?: HookAnswer;
+}
+
+// Sessions whose start or identity note is remembered; a process rarely holds more than a few.
+const MAX_REMEMBERED_SESSIONS = 32;
+
+function remember<T>(map: Map<string, T>, key: string, value: T): void {
+	map.delete(key);
+	map.set(key, value);
+	if (map.size > MAX_REMEMBERED_SESSIONS) map.delete(map.keys().next().value as string);
 }
 
 /** Wires the reporter into `pi`. The default export calls this with the real options. */
@@ -1287,31 +1322,69 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		return promise;
 	};
 
+	// Per session id: its start's answer, held for its first prompt; and whether the model was told
+	// the session's Beacon id.
+	const openings = new Map<string, Opening>();
+	const identified = new Map<string, true>();
+
+	/**
+	 * The SessionStart answer waits for the session's first prompt, which is the first moment a
+	 * message can go into a model request for sure: `nextTurn` would miss a first prompt that is
+	 * already on its way (`omp -p`, an rpc prompt right after start). Once that prompt has been
+	 * prepared, a later answer goes `nextTurn` like any late answer.
+	 */
+	const holdForFirstPrompt = (job: Job): void => {
+		const opening: Opening = { prompted: false };
+		remember(openings, job.sessionId, opening);
+		job.done = (answer) => {
+			if (!answer) return;
+			if (opening.prompted) deliverLater(job, answer);
+			else opening.answer = answer;
+		};
+	};
+
+	/** The identity note, once per session id, when Beacon's MCP tools are there to use it. */
+	const identityFor = (sessionId: string): string | undefined => {
+		if (identified.has(sessionId)) return undefined;
+		try {
+			const tools = pi.getAllTools?.();
+			const present =
+				Array.isArray(tools) &&
+				tools.some((tool) => isObject(tool) && str(tool.name)?.startsWith(BEACON_MCP_PREFIX));
+			if (!present) return undefined; // checked again at the next prompt: MCP may connect late
+		} catch {
+			return undefined;
+		}
+		remember(identified, sessionId, true);
+		return identityNote(sessionId);
+	};
+
 	/**
 	 * Runs one tracker rule for an event of the main session and queues what it reports. With
 	 * `wait`, the job of that hook also gets a waiter, but only when the reporter will ask Beacon
 	 * for an answer at all (no capability, no answer: then nothing waits). `main` is false for
-	 * other sessions, which never report.
+	 * other sessions, which never report; `reported` lists the hooks queued.
 	 */
 	const handle = (
 		event: unknown,
 		rawCtx: unknown,
 		rule: Handler,
 		wait?: HookType,
-	): { main: boolean; answer?: Promise<WaitedAnswer> } => {
+	): { main: boolean; sessionId?: string; reported: HookType[]; answer?: Promise<WaitedAnswer> } => {
 		const ctx: CtxLike = isObject(rawCtx) ? rawCtx : {};
-		if (ctx.agent?.kind !== "main") return { main: false };
+		if (ctx.agent?.kind !== "main") return { main: false, reported: [] };
 		const info = eventInfo(ctx);
-		if (!info) return { main: true };
+		if (!info) return { main: true, reported: [] };
 		const emissions = rule(tracker, info, isObject(event) ? event : {}, ctx);
 		const timers = ctxTimers(ctx);
 		let answer: Promise<WaitedAnswer> | undefined;
 		for (const { hook, payload } of emissions) {
 			const job: Job = { sessionId: payload.session_id, hook, payload, timers };
+			if (hook === "SessionStart") holdForFirstPrompt(job);
 			if (hook === wait && capabilities(options.switches()).length > 0) answer = waitFor(job);
 			dispatcher.send(job);
 		}
-		return { main: true, answer };
+		return { main: true, sessionId: info.sessionId, reported: emissions.map((e) => e.hook), answer };
 	};
 
 	/** The answer a handler waited for, if it still belongs to the live session. */
@@ -1334,12 +1407,31 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 	}
 
 	// The model request for a prompt is built right after this handler returns, so Beacon's answer
-	// (a withdrawn task) is awaited, briefly, and goes in as a message of that same prompt.
+	// (a withdrawn task) is awaited, briefly, and goes in as a message of that same prompt. The
+	// session's first prompt also carries the SessionStart answer (its job runs before this one in
+	// the same queue, so waiting for the prompt's answer waits for it too) and the identity note.
 	pi.on("before_agent_start", async (event, ctx) => {
 		try {
-			const { answer } = handle(event, ctx, (t, info, e) => t.beforeAgentStart(info, e), "UserPromptSubmit");
-			const fresh = await freshAnswer(answer);
-			if (fresh) return { message: { customType: CUSTOM_TYPE, content: fresh.additionalContext, display: display() } };
+			const { answer, sessionId, reported } = handle(
+				event,
+				ctx,
+				(t, info, e) => t.beforeAgentStart(info, e),
+				"UserPromptSubmit",
+			);
+			if (!sessionId || !reported.includes("UserPromptSubmit")) return undefined;
+			const own = await freshAnswer(answer);
+			if (!tracker.isCurrent(sessionId)) return undefined;
+			const parts: string[] = [];
+			const note = identityFor(sessionId);
+			if (note) parts.push(note);
+			const opening = openings.get(sessionId);
+			if (opening && !opening.prompted) {
+				opening.prompted = true;
+				if (opening.answer) parts.push(opening.answer.additionalContext);
+				opening.answer = undefined;
+			}
+			if (own) parts.push(own.additionalContext);
+			if (parts.length > 0) return { message: { customType: CUSTOM_TYPE, content: parts.join("\n\n"), display: display() } };
 		} catch (error) {
 			log("handler:before_agent_start", `before_agent_start handler failed: ${String(error)}`);
 		}

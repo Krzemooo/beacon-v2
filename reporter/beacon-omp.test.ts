@@ -26,6 +26,7 @@ import beacon, {
 	clip,
 	defaultOptions,
 	hookOverride,
+	identityNote,
 	parseEnvSwitches,
 	parseHookAnswer,
 	readSwitches,
@@ -1011,8 +1012,11 @@ describe("Beacon's answers", () => {
 		register(pi, options(hook.path, { switches: withDirectives }));
 		fire("session_start");
 		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
-		// A machine that takes task briefs shows what Beacon added.
-		expect(result).toEqual({ message: { customType: "beacon", content: "note for UserPromptSubmit", display: true } });
+		// A machine that takes task briefs shows what Beacon added. The first prompt also carries the
+		// SessionStart answer, which came first through the same queue.
+		expect(result).toEqual({
+			message: { customType: "beacon", content: "note for SessionStart\n\nnote for UserPromptSubmit", display: true },
+		});
 	});
 
 	test("with context only, the added message is not shown", async () => {
@@ -1035,8 +1039,9 @@ describe("Beacon's answers", () => {
 		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["UserPromptSubmit", "Stop"]);
 	});
 
-	test("a prompt goes on without the answer at the deadline; the late answer comes on the next turn", async () => {
-		const hook = answeringHook("UserPromptSubmit");
+	test("a prompt goes on without the answer at the deadline; the late answers come on the next turn", async () => {
+		// Gated at SessionStart: the prompt's hook waits behind it in the same queue.
+		const hook = answeringHook("SessionStart");
 		const { pi, fire, sent } = fakePi();
 		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly, answerWaitMs: 50 }));
 		fire("session_start");
@@ -1086,18 +1091,32 @@ describe("Beacon's answers", () => {
 		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["Stop", "Stop"]);
 	});
 
-	test("the SessionStart answer is added for the next turn, without starting one", async () => {
+	test("a SessionStart answer that came before the first prompt goes with that prompt, once", async () => {
 		const hook = answeringHook();
 		const { pi, fire, sent } = fakePi();
 		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly }));
 		fire("session_start");
 		await dispatcher.queue(ID)?.idle();
-		expect(sent).toEqual([
-			{
-				message: { customType: "beacon", content: "note for SessionStart", display: false },
-				options: { deliverAs: "nextTurn" },
-			},
-		]);
+		// Held, not sent `nextTurn`: a first prompt already on its way would never see that.
+		expect(sent).toEqual([]);
+		const first = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		expect(first).toEqual({
+			message: { customType: "beacon", content: "note for SessionStart\n\nnote for UserPromptSubmit", display: false },
+		});
+		const second = await fire("before_agent_start", { reason: "prompt", prompt: "again" });
+		expect(second).toEqual({ message: { customType: "beacon", content: "note for UserPromptSubmit", display: false } });
+		expect(sent).toEqual([]);
+	});
+
+	test("the first prompt carries a SessionStart answer alone when the prompt itself gets none", async () => {
+		const hook = fakeHook(
+			`[ "$1" = SessionStart ] && printf '{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "digest"}}'`,
+		);
+		const { pi, fire } = fakePi();
+		register(pi, options(hook.path, { switches: contextOnly }));
+		fire("session_start");
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		expect(result).toEqual({ message: { customType: "beacon", content: "digest", display: false } });
 	});
 
 	test("an answer for a session that was replaced in the meantime is dropped", async () => {
@@ -1110,9 +1129,13 @@ describe("Beacon's answers", () => {
 		hook.open();
 		await dispatcher.queue(ID)?.idle();
 		await dispatcher.queue(NEW_ID)?.idle();
-		// Neither the old session's SessionStart answer nor its prompt's answer reaches the new one.
+		// Neither the old session's answers reach the new one; the new one's waits for its first prompt.
 		expect(await prompt).toBeUndefined();
-		expect(sent.map((s) => s.message.content)).toEqual(["note for SessionStart"]);
+		expect(sent).toEqual([]);
+		const next = await fire("before_agent_start", { reason: "prompt", prompt: "hi" }, mainCtx("main", NEW_ID));
+		expect(next).toEqual({
+			message: { customType: "beacon", content: "note for SessionStart\n\nnote for UserPromptSubmit", display: false },
+		});
 	});
 
 	test("subagents never wait", async () => {
@@ -1124,14 +1147,98 @@ describe("Beacon's answers", () => {
 	});
 
 	test("a failing sendMessage costs the answer, never the session", async () => {
-		const hook = answeringHook();
+		const hook = answeringHook("SessionStart");
 		const { pi, fire, warnings } = fakePi({
 			sendMessage: () => Promise.reject(new Error("session closed")),
 		});
-		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly }));
+		const { dispatcher } = register(pi, options(hook.path, { switches: contextOnly, answerWaitMs: 50 }));
 		fire("session_start");
+		// The prompt gives up waiting, so the answers come late, through `sendMessage`.
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "hi" })).toBeUndefined();
+		hook.open();
 		await dispatcher.queue(ID)?.idle();
 		await until(() => warnings.length > 0);
 		expect(warnings.length).toBe(1);
+	});
+});
+
+describe("the session's Beacon id", () => {
+	const beaconTools = () => [{ name: "mcp__srv_shout" }, { name: "mcp__beacon_task_report" }];
+	const off = () => ({ BEACON_OMP_CONTEXT: "0" });
+
+	test("the first prompt tells the model its session id when Beacon's MCP tools are there", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi({ getAllTools: beaconTools });
+		register(pi, options(hook.path, { switches: off }));
+		fire("session_start");
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		expect(result).toEqual({ message: { customType: "beacon", content: identityNote(ID), display: false } });
+		expect(identityNote(ID)).toContain(ID);
+		// Once per session id.
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "again" })).toBeUndefined();
+	});
+
+	test("the note adds no waiting when the switches are off", async () => {
+		const gate = join(dir, "identity-gate");
+		const hook = fakeHook(`[ "$1" = UserPromptSubmit ] && while [ ! -f '${gate}' ]; do sleep 0.02; done`);
+		const { pi, fire } = fakePi({ getAllTools: beaconTools });
+		const { dispatcher } = register(pi, options(hook.path, { switches: off }));
+		// The prompt's hook is still blocked at its gate, yet the handler has its answer.
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		expect(result).toEqual({ message: { customType: "beacon", content: identityNote(ID), display: false } });
+		writeFileSync(gate, "");
+		await dispatcher.queue(ID)?.idle();
+	});
+
+	test("note, SessionStart answer and the prompt's answer go together, each once", async () => {
+		const hook = fakeHook(
+			`case "$1" in SessionStart|UserPromptSubmit) printf '{"hookSpecificOutput": {"hookEventName": "%s", "additionalContext": "note for %s"}}' "$1" "$1";; esac`,
+		);
+		const { pi, fire } = fakePi({ getAllTools: beaconTools });
+		register(pi, options(hook.path, { switches: () => ({}) }));
+		fire("session_start");
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		expect(result).toEqual({
+			message: {
+				customType: "beacon",
+				content: `${identityNote(ID)}\n\nnote for SessionStart\n\nnote for UserPromptSubmit`,
+				display: false,
+			},
+		});
+	});
+
+	test("without Beacon's MCP tools there is no note, until they appear", async () => {
+		const hook = fakeHook();
+		let tools: unknown[] = [{ name: "mcp__srv_shout" }];
+		const { pi, fire } = fakePi({ getAllTools: () => tools });
+		register(pi, options(hook.path, { switches: off }));
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "hi" })).toBeUndefined();
+		// An MCP server that connects late: the note comes with the next prompt.
+		tools = beaconTools();
+		const later = await fire("before_agent_start", { reason: "prompt", prompt: "again" });
+		expect(later).toEqual({ message: { customType: "beacon", content: identityNote(ID), display: false } });
+	});
+
+	test("a new session after /new gets its own note", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi({ getAllTools: beaconTools });
+		register(pi, options(hook.path, { switches: off }));
+		fire("session_start");
+		await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		const newCtx = mainCtx("main", NEW_ID);
+		fire("session_switch", { reason: "new", previousSessionFile: `/s/_${ID}.jsonl` }, newCtx);
+		const result = await fire("before_agent_start", { reason: "prompt", prompt: "hi" }, newCtx);
+		expect(result).toEqual({ message: { customType: "beacon", content: identityNote(NEW_ID), display: false } });
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "more" }, newCtx)).toBeUndefined();
+	});
+
+	test("a continuation prompt gets no note", async () => {
+		const hook = fakeHook();
+		const { pi, fire } = fakePi({ getAllTools: beaconTools });
+		register(pi, options(hook.path, { switches: off }));
+		fire("agent_start");
+		fire("session_stop", { last_assistant_message: assistant("done") });
+		fire("agent_end", { willContinue: true, messages: [] });
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "injected" })).toBeUndefined();
 	});
 });
