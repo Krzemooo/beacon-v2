@@ -25,7 +25,7 @@ export function OrchestratorMessage({
   return (
     // aria-busy while streaming: a screen reader waits for the finished
     // answer instead of re-reading the message on every new word.
-    <div className="msg msg-orchestrator" aria-busy={streaming || undefined}>
+    <div className="msg-orchestrator" aria-busy={streaming || undefined}>
       <span className="msg-avatar">
         <SparkleIcon />
       </span>
@@ -82,7 +82,7 @@ export function StoredMessage({ message }: { message: ChatMessage }) {
   }
   if (message.role === "user") {
     return (
-      <div className="msg msg-user">
+      <div className="msg-user">
         <span className="visually-hidden">You:</span>
         <div className="msg-body">{message.content}</div>
       </div>
