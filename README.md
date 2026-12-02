@@ -135,7 +135,7 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Live.** Each change is announced with Postgres `NOTIFY` inside the transaction that made it
   and reaches open panels over one server-sent-events stream. A panel that falls behind gets one
   `resync` message and reloads.
-- **Redacted.** The one line of text each event carries (a command, a path, a notification) has
+- **Redacted.** The text each event carries (a command, a path, a notification, an answer) has
   credential-shaped text replaced by `[withheld: possible secret]` before it is stored.
 - **Where the panel differs from the picture:** a waiting tool call reads `wants to run` /
   `wants to read` / `wants to edit`, but a working row has no `running` / `editing` verb, because
@@ -897,7 +897,7 @@ curl -X PATCH http://localhost:8000/api/projects/<slug> -b <cookie-jar> \
 **Background jobs.** A job attempt is cancelled after `BEACON_JOB_TIMEOUT_SECONDS` (300) unless
 the job or its kind sets its own limit (`enqueue ... --timeout 30`).
 
-**Hook text.** Each event carries one line of text (the command, the file path, the
+**Hook text.** Each event carries a piece of text (the command, the file path, the
 notification; see [what each hook says](reporter/README.md#what-each-hook-says)). Beacon redacts
 credential-shaped text in it, in transcript turns and in the tmux capture before storing it: the
 board, the live stream, the AI chat and the digests see `[withheld: possible secret]` in its

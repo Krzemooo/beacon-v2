@@ -34,10 +34,18 @@ async def _session_message(db: AsyncSession, session_id: str, settings: Settings
     return {"type": "session", "session": summary.model_dump(mode="json")}
 
 
-async def _summary(db: AsyncSession, row: AgentSession, settings: Settings) -> SessionSummary:
+async def _summary(
+    db: AsyncSession, row: AgentSession, settings: Settings, *, full_message: bool = False
+) -> SessionSummary:
     linked = await started_by_beacon(db, [row.session_id])
     stale_after = await projects.stale_after_for(db, row.project_id, settings.stale_after)
-    return SessionSummary.build(row, utcnow(), stale_after, started_by_beacon=bool(linked))
+    return SessionSummary.build(
+        row,
+        utcnow(),
+        stale_after,
+        started_by_beacon=bool(linked),
+        full_message=full_message,
+    )
 
 
 LIST_LIMIT = 500
@@ -84,7 +92,7 @@ async def get_session(session_id: str, db: Db, settings: SettingsDep) -> Session
         .order_by(Event.received_at.desc())
         .limit(RECENT_EVENTS)
     )
-    summary = await _summary(db, row, settings)
+    summary = await _summary(db, row, settings, full_message=True)
     # `**summary.model_dump()` unpacks the summary's fields as keyword
     # arguments, so the detail is "the summary plus recent_events".
     return SessionDetail(

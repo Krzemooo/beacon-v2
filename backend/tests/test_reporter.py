@@ -12,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import ModuleType
 
@@ -91,7 +91,10 @@ def test_built_events_are_valid_ingest_bodies(reporter: ModuleType, hook: str) -
         pytest.param("Bash", "ls -la", "Bash", id="string-input"),
         pytest.param("Bash", ["ls"], "Bash", id="list-input"),
         pytest.param(
-            "Bash", {"command": "x" * 500}, ("Bash: " + "x" * 500)[:200], id="long-command"
+            "Bash",
+            {"command": "x" * 1500},
+            ("Bash: " + "x" * 1500)[:999] + "…",
+            id="long-command",
         ),
     ],
 )
@@ -123,6 +126,59 @@ def test_a_failed_tool_still_reports_the_response(reporter: ModuleType) -> None:
     }
 
     assert reporter.build_message("PostToolUseFailure", payload) == "Bash: exit status 1"
+
+
+# Per hook: how a text of the given length is put into the hook's payload, what the message starts
+# with before that text, and the longest message the hook may send.
+LIMITS: dict[str, tuple[Callable[[str], dict], str, int]] = {
+    "PreToolUse": (lambda t: {"tool_name": "Bash", "tool_input": {"command": t}}, "Bash: ", 1000),
+    "PostToolUse": (lambda t: {"tool_name": "Bash", "tool_input": {"command": t}}, "Bash: ", 1000),
+    "PermissionRequest": (
+        lambda t: {"tool_name": "Bash", "tool_input": {"command": t}},
+        "Bash: ",
+        1000,
+    ),
+    "PostToolUseFailure": (lambda t: {"tool_name": "Bash", "tool_response": t}, "Bash: ", 1000),
+    "UserPromptSubmit": (lambda t: {"prompt": t}, "", 2000),
+    "Notification": (lambda t: {"message": t}, "", 2000),
+    "Stop": (lambda t: {"last_assistant_message": t}, "", 8000),
+}
+
+
+@pytest.mark.parametrize("hook", LIMITS)
+def test_a_message_at_its_limit_is_sent_whole(reporter: ModuleType, hook: str) -> None:
+    payload_for, prefix, limit = LIMITS[hook]
+    body = "x" * (limit - len(prefix))
+
+    message = reporter.build_message(hook, payload_for(body))
+
+    assert message == prefix + body
+    assert len(message) == limit
+    assert not message.endswith("…")
+
+
+@pytest.mark.parametrize("hook", LIMITS)
+@pytest.mark.parametrize("extra", [1, 5000])
+def test_a_message_over_its_limit_is_cut_and_marked(
+    reporter: ModuleType, hook: str, extra: int
+) -> None:
+    payload_for, prefix, limit = LIMITS[hook]
+    body = "x" * (limit - len(prefix) + extra)
+
+    message = reporter.build_message(hook, payload_for(body))
+
+    # The marker counts towards the limit: the total is still at most `limit`.
+    assert message == (prefix + body)[: limit - 1] + "…"
+    assert len(message) == limit
+
+
+@pytest.mark.parametrize("hook", ["UserPromptSubmit", "Stop", "Notification"])
+def test_an_empty_or_absent_text_is_not_marked(reporter: ModuleType, hook: str) -> None:
+    assert reporter.build_message(hook, {}) in ("", None)
+
+
+def test_the_error_type_is_sent_as_it_is(reporter: ModuleType) -> None:
+    assert reporter.build_message("StopFailure", {"error_type": "rate_limit"}) == "rate_limit"
 
 
 def test_transcript_tail_keeps_only_prose(reporter: ModuleType, tmp_path: Path) -> None:

@@ -1,7 +1,6 @@
 import type { ComponentType } from "react";
 import type { SessionEvent } from "../../api/client";
 import {
-  MESSAGE_LIMIT,
   collapseToolPairs,
   describeEvent,
   type EventStep,
@@ -46,8 +45,8 @@ export function EventTimeline({ events, cwd }: { events: SessionEvent[]; cwd: st
         <div>
           <h3 className="card-title">Recent events</h3>
           <p className="meta">
-            {count(events.length, "event")} · {count(steps.length, "step")} · newest first · each
-            message is cut to {MESSAGE_LIMIT} characters
+            {count(events.length, "event")} · {count(steps.length, "step")} · newest first · a message
+            longer than the reporter's limit is cut and ends in …
           </p>
         </div>
       </div>

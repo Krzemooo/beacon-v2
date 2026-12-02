@@ -1,5 +1,5 @@
 import type { SessionStatus } from "../../api/client";
-import { MESSAGE_LIMIT, describeEvent } from "../../eventText";
+import { describeEvent } from "../../eventText";
 import { describeMessage } from "../../sessions";
 import { EventContent } from "./EventContent";
 import { KindChip } from "./EventParts";
@@ -31,7 +31,7 @@ export function LastMessage({
         {verb && <span className={`msg-verb verb-${status}`}>{verb}</span>}
       </div>
       <EventContent description={description} clamp={false} />
-      {description.truncated && <p className="hint last-cut">Cut to {MESSAGE_LIMIT} characters.</p>}
+      {description.truncated && <p className="hint last-cut">Cut by the reporter.</p>}
       <details className="raw-text">
         <summary>Show raw text</summary>
         <pre>{message}</pre>

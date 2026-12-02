@@ -2,8 +2,8 @@ import type { SessionEvent } from "./api/client";
 import {
   cleanCommand,
   collapseToolPairs,
+  CUT_MARK,
   describeEvent,
-  MESSAGE_LIMIT,
   parseMarkdown,
   plainLines,
   shortenPath,
@@ -95,10 +95,30 @@ test("a failed tool with no text says so; one with text keeps it", () => {
   });
 });
 
-test("a message as long as the limit was cut by the server", () => {
-  expect(describe_("UserPromptSubmit", "x".repeat(MESSAGE_LIMIT)).truncated).toBe(true);
-  expect(describe_("UserPromptSubmit", "x".repeat(MESSAGE_LIMIT - 1)).truncated).toBe(false);
-  expect(describe_("PreToolUse", `Bash: ${"a".repeat(MESSAGE_LIMIT)}`).truncated).toBe(true);
+test("a message that ends in the cut mark was cut, and the mark is taken off the text", () => {
+  const prompt = describe_("UserPromptSubmit", `${"x".repeat(50)}${CUT_MARK}`);
+  expect(prompt.truncated).toBe(true);
+  expect(prompt.text).toBe("x".repeat(50));
+  expect(prompt.summary).toBe("x".repeat(50));
+
+  const command = describe_("PreToolUse", `Bash: ${"a".repeat(50)}${CUT_MARK}`);
+  expect(command.truncated).toBe(true);
+  expect(command.detailLines).toEqual(["a".repeat(50)]);
+
+  const answer = describe_("Stop", `Done.\n\n- one\n- two${CUT_MARK}`, "idle");
+  expect(answer.truncated).toBe(true);
+  expect(answer.detailLines).toEqual(["Done.", "one", "two"]);
+});
+
+test("a long message without the mark is not cut, whatever its length", () => {
+  expect(describe_("UserPromptSubmit", "x".repeat(200)).truncated).toBe(false);
+  expect(describe_("UserPromptSubmit", "x".repeat(2000)).truncated).toBe(false);
+  expect(describe_("PreToolUse", `Bash: ${"a".repeat(200)}`).truncated).toBe(false);
+  expect(describe_("Stop", "y".repeat(8000), "idle").truncated).toBe(false);
+});
+
+test("an ellipsis in the middle of a message is not a cut", () => {
+  expect(describe_("UserPromptSubmit", `wait${CUT_MARK} what`).truncated).toBe(false);
 });
 
 // --- Bash cleanup ----------------------------------------------------------------------

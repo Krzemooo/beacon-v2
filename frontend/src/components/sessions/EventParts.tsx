@@ -1,5 +1,5 @@
 import type { ComponentType, ReactNode } from "react";
-import { MESSAGE_LIMIT, type Block, type EventDescription, type Inline } from "../../eventText";
+import type { Block, EventDescription, Inline } from "../../eventText";
 import {
   BellIcon,
   CheckIcon,
@@ -65,12 +65,13 @@ export function KindChip({ description, title }: { description: EventDescription
 }
 
 /**
- * The mark of a message the server cut: a muted "…" (tooltip and a hidden
- * "(cut)" say why), placed at the end of the text it follows.
+ * The mark of a message that was cut: a muted "…" (tooltip and a hidden
+ * "(cut)" say why), placed at the end of the text it follows. The text itself
+ * has no "…" of its own (`describeEvent` takes it off), so it shows once.
  */
 export function CutMark() {
   return (
-    <span className="cut" title={`Beacon keeps only the first ${MESSAGE_LIMIT} characters of a message`}>
+    <span className="cut" title="The reporter cut this message here">
       <span aria-hidden="true">{"\u2026"}</span>
       <span className="visually-hidden"> (cut)</span>
     </span>

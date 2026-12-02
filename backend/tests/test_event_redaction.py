@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from beacon import secret_scan
 from beacon.config import Settings
+from beacon.ingest.redaction import redact_text
 from beacon.secret_scan import WITHHELD
 from tests.board_helpers import fetch
 from tests.conftest import auth_for, live_stream, make_event
@@ -174,23 +175,131 @@ def test_an_oversize_message_is_redacted_and_truncated(
 
     event = _post(user_client, hook_event_name="Notification", message=message)
 
-    expected = (f"Bash: deploy --{WITHHELD} " + "x" * 10_000)[:2000]
+    # Cut to the limit, ending in the cut marker, and the secret is gone.
+    expected = (f"Bash: deploy --{WITHHELD} " + "x" * 10_000)[:7999] + "…"
     assert _stored(settings, event) == (expected, expected)
+
+
+def test_a_secret_in_a_long_finished_answer_is_still_redacted(
+    user_client: TestClient, settings: Settings
+) -> None:
+    # The 8000-character limit applies to the whole answer: a secret deep inside is replaced.
+    message = "Done.\n" + "x" * 5000 + f"\nexport GITHUB_TOKEN={GITHUB_TOKEN}\n" + "y" * 2000
+
+    event = _post(user_client, hook_event_name="Stop", status="idle", message=message)
+
+    last_message, stored = _stored(settings, event)
+    assert last_message == stored
+    assert stored is not None
+    assert GITHUB_TOKEN not in stored
+    assert WITHHELD in stored
+    assert stored.startswith("Done.\n" + "x" * 5000)
+    assert stored.endswith("y" * 2000)
 
 
 def test_redaction_never_makes_a_message_longer_than_the_limit(
     user_client: TestClient, settings: Settings
 ) -> None:
     # Each short secret becomes the longer marker.
-    message = " ".join(["password=hunter2"] * 200)[:2000]
+    message = " ".join(["password=hunter2"] * 600)[:8000]
 
     event = _post(user_client, hook_event_name="Notification", message=message)
 
     last_message, stored = _stored(settings, event)
     assert last_message == stored
     assert stored is not None
-    assert len(stored) == 2000
+    assert len(stored) == 8000
+    assert stored.endswith("…")
     assert "hunter2" not in stored
+
+
+def test_redact_text_marks_a_cut_and_keeps_a_text_that_fits() -> None:
+    assert redact_text("a" * 20, 10) == "a" * 9 + "…"
+    assert redact_text("a" * 10, 10) == "a" * 10
+    assert redact_text("Bash: ls", 10) == "Bash: ls"
+
+
+def test_a_text_that_is_replaced_entirely_is_not_cut() -> None:
+    assert redact_text(f"{PEM_HEADER}\n" + "A" * 9000, 8000) == WITHHELD
+
+
+# What the reporter's cut can leave of a secret: too short for any rule, so the end of the text
+# would be kept as it is. Each is cut right after the last character shown.
+CUT_SECRETS = [
+    pytest.param("ghp_aB3dE5gH7j", id="github-token"),
+    pytest.param("github_pat_11AB", id="github-pat"),
+    pytest.param("sk-proj-abc1", id="api-key"),
+    pytest.param("xoxb-1234", id="slack-token"),
+    pytest.param("AKIAIOSFODNN7", id="aws-key"),
+    pytest.param("AIzaSyA-ab", id="google-key"),
+    pytest.param("eyJhbGciOiJIUzI1", id="jwt-header"),
+    pytest.param("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIx", id="jwt-payload"),
+    pytest.param("Bearer abcDEF123", id="bearer-value"),
+    pytest.param("Bearer ", id="bearer-keyword-only"),
+    pytest.param("password=hunt", id="password-assignment"),
+    pytest.param("export GITHUB_TOKEN=ghp_aB", id="token-assignment"),
+    pytest.param("postgres://user:hunter2", id="url-password"),
+]
+
+
+@pytest.mark.parametrize("fragment", CUT_SECRETS)
+def test_a_secret_the_cut_interrupted_leaves_nothing_behind(fragment: str) -> None:
+    # A long message, as the reporter sends it: all of it prose, cut inside a secret.
+    prose = "Ran the deploy and found " * 300
+
+    redacted = redact_text(prose + fragment + "…", 8000)
+
+    # What is left of the secret is replaced (from its start: a keyword goes with its value),
+    # the cut mark stays, and nothing before it is touched.
+    assert redacted.endswith(WITHHELD + "…")
+    assert redacted.startswith(prose)
+    assert len(redacted) <= 8000
+
+
+@pytest.mark.parametrize("fragment", CUT_SECRETS)
+def test_withholding_a_cut_secret_is_idempotent(fragment: str) -> None:
+    once = redact_text("Found it: " + fragment + "…", 8000)
+
+    assert redact_text(once, 8000) == once
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I thought about it…",
+        "Done. The tests pass and the build is green…",
+        "Next, see https://example.com/docs/setup…",
+        "The password…",  # a keyword without a value
+        "Ran the task-runner…",  # "sk-" inside a word is not a prefix
+        "x" * 500 + "…",
+    ],
+)
+def test_ordinary_text_ending_in_the_cut_mark_is_unchanged(text: str) -> None:
+    assert redact_text(text, 8000) == text
+
+
+def test_a_word_that_looks_like_a_secret_is_kept_where_the_text_is_not_cut() -> None:
+    # The tail rule runs only for a text that ends in the cut mark.
+    for text in ("Ran ghp_aB3dE5gH7j", "Bearer ", "password=hunt"):
+        assert redact_text(text, 8000) == text
+
+
+def test_a_secret_the_server_cut_is_withheld_too(
+    user_client: TestClient, settings: Settings
+) -> None:
+    # The message is longer than the limit, so the server cuts it (no reporter involved) and the
+    # cut falls inside the token.
+    token = "ghp_" + "a1" * 20
+    before = "y " * 3993 + " "  # 7987 characters, so 12 of the token's characters stay
+    message = before + token
+
+    event = _post(user_client, hook_event_name="Stop", status="idle", message=message)
+
+    last_message, stored = _stored(settings, event)
+    # The marker is longer than what is left of the token, so the text is cut once more.
+    assert last_message == stored == (before + WITHHELD + "…")[:7999] + "…"
+    assert stored is not None
+    assert "ghp_" not in stored
 
 
 def test_a_retried_post_with_a_credential_is_still_stored_once(
