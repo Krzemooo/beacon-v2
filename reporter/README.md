@@ -92,7 +92,9 @@ shows only the first 600 characters of a session's last message (the session pag
 
 Beacon redacts credential-shaped text (tokens, keys, passwords, `Authorization` headers) in these
 lines, in transcript turns and in the tmux capture before it stores them; the board shows
-`[withheld: possible secret]` in its place. The line still travels to the server as it is: do not
+`[withheld: possible secret]` in its place. A message the reporter cut (it ends in `…`) may end
+inside a secret that is too short to recognise, so Beacon withholds its last word as well when it
+could be the start of one (`ghp_`, `sk-`, `Bearer`, `password=`, ...). The line still travels to the server as it is: do not
 put secrets on a command line you run under Claude Code if the Beacon server is not yours.
 
 ## Git context and the cache
