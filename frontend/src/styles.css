@@ -961,7 +961,6 @@
   .tab.active {
     color: var(--fg);
     background: var(--surface-2);
-    border-color: var(--control-border);
   }
   /* A list of cards (ledger entries on the Review page and a project's Ledger tab). */
   .ledger-list {

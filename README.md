@@ -786,7 +786,7 @@ backend/
     mcp/             the /mcp endpoint: auth wrapper, tool registry, tools
     worker/          the background worker: jobs queue, registry, built-in jobs
     spa.py           serves the built panel with a client-side-routing fallback
-  migrations/        Alembic (17 revisions; each has a tested downgrade)
+  migrations/        Alembic (each revision has a tested downgrade)
   tests/
 reporter/            the hook script machines run, and the beacon-log CLI
 agent/               beacon-agent, the machine agent (its own Python project), protocol fixtures
