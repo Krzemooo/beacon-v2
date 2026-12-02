@@ -25,9 +25,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # omp runs its extensions on Bun; this is the version the extension was written against.
+      # omp runs its extensions on the Bun it embeds: 1.4.5 in omp 19.4 (`BUN_BE_BUN=1 omp
+      # --version` prints it). Test on that one.
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.4.3"
+          bun-version: "1.4.5"
       # The extension has no dependencies, so there is nothing to install.
       - run: bun test reporter/beacon-omp.test.ts
