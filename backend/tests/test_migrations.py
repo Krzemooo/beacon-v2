@@ -263,13 +263,29 @@ def _old_session(session_id: str) -> str:
     )
 
 
-def _old_event(event_id: str, session_id: str, hook: str, message: str | None, minute: int) -> str:
+RECEIVED_EARLY = "'2026-11-30 12:05:01+00'"
+RECEIVED_LATE = "'2026-11-30 12:05:02+00'"
+RECEIVED_AT_TEN = "'2026-11-30 12:10:00+00'"
+MONTH_AHEAD = "'2026-12-30 12:00:00+00'"
+
+
+def _old_event(
+    event_id: str,
+    session_id: str,
+    hook: str,
+    message: str | None,
+    minute: int,
+    *,
+    at: str | None = None,
+    received: str = "now()",
+) -> str:
+    """``at`` and ``received`` are SQL timestamps; ``at`` replaces the minute."""
     quoted = "NULL" if message is None else f"'{message}'"
+    event_at = at if at is not None else f"'2026-11-30 12:{minute:02d}:00+00'"
     return (
         "INSERT INTO events (event_id, session_id, machine, tool, hook_event_name, status, "
         f"message, event_at, received_at) VALUES ('{event_id}', '{session_id}', 'mac-mini', "
-        f"'claude-code', '{hook}', 'idle', {quoted}, "
-        f"'2026-11-30 12:{minute:02d}:00+00', now())"
+        f"'claude-code', '{hook}', 'idle', {quoted}, {event_at}, {received})"
     )
 
 
@@ -279,7 +295,7 @@ def test_sessions_that_already_have_events_get_their_last_turn_backfilled(
     """Per session: the newest prompt or final answer with words in it."""
     run_migrations(settings.database_url, "0017", downgrade=True)
     try:
-        for session_id in ("answered", "tool-last", "blank-stop", "tools-only", "tie"):
+        for session_id in ("answered", "tool-last", "blank-stop", "tools-only", "tie", "skewed"):
             execute(settings, _old_session(session_id))
         for statement in (
             _old_event("a1", "answered", "UserPromptSubmit", "fix it", 1),
@@ -291,9 +307,16 @@ def test_sessions_that_already_have_events_get_their_last_turn_backfilled(
             _old_event("b3", "blank-stop", "Stop", None, 3),
             _old_event("o1", "tools-only", "PreToolUse", "Bash: ls", 1),
             _old_event("o2", "tools-only", "SessionStart", "started", 2),
-            # Same timestamp: the greater event_id wins.
-            _old_event("e-a", "tie", "UserPromptSubmit", "first", 5),
-            _old_event("e-b", "tie", "Stop", "second", 5),
+            # Same timestamp: the one received last wins (as at ingest), not
+            # the greater event_id.
+            _old_event("e-b", "tie", "UserPromptSubmit", "first", 5, received=RECEIVED_EARLY),
+            _old_event("e-a", "tie", "Stop", "second", 5, received=RECEIVED_LATE),
+            # A clock a month ahead is clamped to five minutes past receipt
+            # (12:15), as at ingest, so the later real prompt (12:20) wins.
+            _old_event(
+                "s1", "skewed", "Stop", "ahead", 0, at=MONTH_AHEAD, received=RECEIVED_AT_TEN
+            ),
+            _old_event("s2", "skewed", "UserPromptSubmit", "on time", 20, received="now()"),
         ):
             execute(settings, statement)
 
@@ -307,10 +330,17 @@ def test_sessions_that_already_have_events_get_their_last_turn_backfilled(
         assert [tuple(row) for row in rows] == [
             ("answered", "finished", "fixed", _minute(2)),
             ("blank-stop", "prompt", "hello", _minute(1)),
+            ("skewed", "prompt", "on time", _minute(20)),
             ("tie", "finished", "second", _minute(5)),
             ("tool-last", "prompt", "run tests", _minute(1)),
             ("tools-only", None, None, None),
         ]
+        # Alone, the clock running ahead is stored clamped, never as reported.
+        execute(settings, "DELETE FROM events WHERE event_id = 's2'")
+        run_migrations(settings.database_url, "0017", downgrade=True)
+        run_migrations(settings.database_url, "head")
+        [skewed] = fetch(settings, "SELECT last_turn_at FROM sessions WHERE session_id = 'skewed'")
+        assert skewed.last_turn_at == _minute(15)
     finally:
         run_migrations(settings.database_url, "head")
 

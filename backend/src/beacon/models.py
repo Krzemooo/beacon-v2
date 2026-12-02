@@ -102,7 +102,8 @@ class AgentSession(Base):
     # so the monitor can show what the session is doing, not its last Bash call.
     last_turn_kind: Mapped[TurnKind | None] = mapped_column(Text)
     last_turn_message: Mapped[str | None] = mapped_column(Text)
-    # The turn event's own (reporter) timestamp: orders late retries.
+    # The turn event's own (reporter) timestamp, clamped like last_event_at
+    # (MAX_CLOCK_SKEW): orders late retries.
     last_turn_at: Mapped[datetime | None] = mapped_column(Timestamp)
     first_seen_at: Mapped[datetime] = mapped_column(Timestamp)
     # The reporter's clock: orders events from one machine.

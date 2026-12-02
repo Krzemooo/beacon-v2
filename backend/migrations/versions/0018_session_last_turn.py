@@ -26,6 +26,14 @@ depends_on: str | Sequence[str] | None = None
 
 # Spelled out, not imported: a migration is a snapshot of the schema on the
 # day it was written.
+#
+# ``events.event_at`` is the reporter's own clock, unclamped. The ingest stores
+# ``last_turn_at`` clamped to five minutes past receipt (MAX_CLOCK_SKEW in
+# api/events.py), so the backfill clamps the same way: an unclamped time from a
+# clock running ahead would make every later live turn look older and pin the
+# backfilled one. On a tie the event received last wins, as at ingest, where
+# the later upsert replaces a turn with the same time; event_id only makes the
+# pick deterministic.
 BACKFILL = """
 UPDATE sessions
 SET last_turn_kind = CASE newest.hook_event_name
@@ -33,15 +41,15 @@ SET last_turn_kind = CASE newest.hook_event_name
                          ELSE 'finished'
                      END,
     last_turn_message = newest.message,
-    last_turn_at = newest.event_at
+    last_turn_at = newest.turn_at
 FROM (
     -- DISTINCT ON keeps the first row per session in the ORDER BY: the newest.
-    -- event_id breaks a tie between two events with the same timestamp.
-    SELECT DISTINCT ON (session_id) session_id, hook_event_name, message, event_at
+    SELECT DISTINCT ON (session_id) session_id, hook_event_name, message,
+           LEAST(event_at, received_at + interval '5 minutes') AS turn_at
     FROM events
     WHERE hook_event_name IN ('UserPromptSubmit', 'Stop')
       AND message ~ '\\S'
-    ORDER BY session_id, event_at DESC, event_id DESC
+    ORDER BY session_id, turn_at DESC, received_at DESC, event_id DESC
 ) AS newest
 WHERE sessions.session_id = newest.session_id
 """
