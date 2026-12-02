@@ -994,7 +994,18 @@ def _json_indent(path: Path) -> str | int:
     return 2
 
 
-def omp_preflight(source_dir: Path, omp_dir: Path, token_file: Path) -> None:
+def _check_writable_dir(directory: Path) -> None:
+    """Raise unless ``directory`` is, or can be created as, a directory this user can write in."""
+    existing = directory
+    while not os.path.lexists(existing):
+        existing = existing.parent
+    if not existing.is_dir() or not os.access(existing, os.W_OK | os.X_OK):
+        raise InstallError(
+            f"{existing} is not a directory this user can write to, and omp's files go there."
+        )
+
+
+def omp_preflight(source_dir: Path, target_dir: Path, omp_dir: Path) -> None:
     """Everything that can make the omp part fail, checked before the install changes anything
     (the enrollment token is single use, so failing after it would cost a new one)."""
     if not (source_dir / OMP_EXTENSION_SOURCE).is_file():
@@ -1002,15 +1013,24 @@ def omp_preflight(source_dir: Path, omp_dir: Path, token_file: Path) -> None:
             f"{OMP_EXTENSION_SOURCE} is not available: this Beacon server is older than its omp "
             "support. Update Beacon, or install without --omp."
         )
-    _omp_mcp_state(omp_dir / "mcp.json", token_file)
+    # The extension always runs ~/.beacon/beacon-hook.sh; installed anywhere else, omp would
+    # report nothing.
+    if target_dir.resolve() != DEFAULT_TARGET_DIR.resolve():
+        raise InstallError(
+            f"--omp needs the default --target-dir ({DEFAULT_TARGET_DIR}): omp's extension runs "
+            "the hook script from there."
+        )
+    _omp_mcp_state(omp_dir / "mcp.json", omp_token_path(target_dir))
+    _check_writable_dir(omp_dir)
+    _check_writable_dir(omp_dir / "extensions")
 
 
 def install_omp(source_dir: Path, target_dir: Path, omp_dir: Path, beacon_url: str) -> list[str]:
     """Install the extension and the MCP entry; the lines to print."""
+    source = source_dir / OMP_EXTENSION_SOURCE
     known = target_dir / OMP_EXTENSION_SOURCE
     previous = known.read_bytes() if known.is_file() else None
-    copy_into(source_dir / OMP_EXTENSION_SOURCE, known)
-    wanted = known.read_bytes()
+    wanted = source.read_bytes()
 
     lines = []
     extension = omp_dir / "extensions" / OMP_EXTENSION_TARGET
@@ -1022,10 +1042,13 @@ def install_omp(source_dir: Path, target_dir: Path, omp_dir: Path, beacon_url: s
         # somebody's own file under our name, so it is kept next to it.
         saved = backup(extension) if current is not None and current != previous else None
         extension.parent.mkdir(parents=True, exist_ok=True)
-        _replace_with_copy(known, extension, 0o644)
+        _replace_with_copy(source, extension, 0o644)
         lines.append(f"omp: extension installed as {extension} (copy of {known}).")
         if saved:
             lines.append(f"omp: the file that was there is kept as {saved}")
+    # The copy uninstall compares with changes only now: if the line above failed, the old copy
+    # still matches the extension that is installed.
+    copy_into(source, known)
 
     token_file = omp_token_path(target_dir)
     mcp_path = omp_dir / "mcp.json"
@@ -1109,7 +1132,7 @@ def cmd_install(args: argparse.Namespace) -> None:
     source_dir = Path(__file__).resolve().parent
     omp_dir = omp_agent_dir(args.omp_dir) if args.omp else None
     if omp_dir:
-        omp_preflight(source_dir, omp_dir, omp_token_path(target_dir))
+        omp_preflight(source_dir, target_dir, omp_dir)
 
     # 0700: the token lives here, which is why settings.json never holds it.
     target_dir.mkdir(parents=True, exist_ok=True)

@@ -329,6 +329,84 @@ def test_omp_from_a_server_without_the_extension_is_refused_before_anything_chan
     assert not machine.omp.exists()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+@pytest.mark.parametrize(
+    "case", ["agent-dir-read-only", "extensions-read-only", "extensions-a-file"]
+)
+def test_an_omp_directory_that_cannot_be_written_is_refused_before_anything_changes(
+    machine: Machine, case: str
+) -> None:
+    machine.omp.mkdir()
+    extensions = machine.omp / "extensions"
+    locked = None
+    if case == "extensions-a-file":
+        extensions.write_text("not a directory")
+    else:
+        locked = machine.omp
+        if case == "extensions-read-only":
+            extensions.mkdir()
+            locked = extensions
+        locked.chmod(0o555)
+    try:
+        done = machine.install("--omp")
+    finally:
+        if locked is not None:
+            locked.chmod(0o755)
+
+    assert done.returncode == 1
+    assert str(machine.omp) in done.stderr
+    assert machine.server.enrollments == []  # type: ignore[attr-defined]
+    assert not machine.beacon.exists()
+
+
+def test_omp_with_another_target_directory_is_refused_before_anything_changes(
+    machine: Machine,
+) -> None:
+    # The extension always runs ~/.beacon/beacon-hook.sh: installed elsewhere, omp would report
+    # nothing while the install said it would.
+    elsewhere = machine.home / "elsewhere"
+
+    done = machine.install("--target-dir", str(elsewhere), "--omp")
+
+    assert done.returncode == 1
+    assert "--target-dir" in done.stderr
+    assert machine.server.enrollments == []  # type: ignore[attr-defined]
+    assert not elsewhere.exists()
+    assert not machine.omp.exists()
+
+
+def test_the_default_target_directory_spelled_out_is_accepted_with_omp(machine: Machine) -> None:
+    done = machine.install("--target-dir", f"{machine.home}/./.beacon/", "--omp")
+
+    assert done.returncode == 0, done.stderr
+    assert _extension(machine).read_text() == EXTENSION_V1
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
+def test_an_extension_that_could_not_be_replaced_is_still_recognised_by_uninstall(
+    reporter: ModuleType, tmp_path: Path
+) -> None:
+    download = tmp_path / "download"
+    download.mkdir()
+    (download / EXTENSION).write_text(EXTENSION_V2)
+    kept = tmp_path / "beacon"
+    kept.mkdir()
+    (kept / EXTENSION).write_text(EXTENSION_V1)
+    extensions = tmp_path / "omp" / "extensions"
+    extensions.mkdir(parents=True)
+    (extensions / "beacon.ts").write_text(EXTENSION_V1)
+
+    extensions.chmod(0o555)  # the update of the installed copy fails
+    try:
+        with pytest.raises(PermissionError):
+            reporter.install_omp(download, kept, tmp_path / "omp", "https://beacon.example")
+    finally:
+        extensions.chmod(0o755)
+    reporter.uninstall_omp(kept, tmp_path / "omp")
+
+    assert not (extensions / "beacon.ts").exists()
+
+
 # --- the header command ---------------------------------------------------------
 
 
