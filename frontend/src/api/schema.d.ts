@@ -486,7 +486,7 @@ export interface paths {
         };
         /**
          * Get Call
-         * @description One call with its prompt and answer, each message clipped.
+         * @description One call with its prompt and answer, each message clipped and masked.
          */
         get: operations["get_call_api_llm_calls__span_id__get"];
         put?: never;
