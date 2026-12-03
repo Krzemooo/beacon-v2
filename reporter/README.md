@@ -1,7 +1,9 @@
 # Beacon reporter
 
 A standalone Python script (standard library only, Python 3.9+) that Claude Code runs on every
-hook. It turns the hook into a Beacon event and sends it to `POST /events`.
+hook. It turns the hook into a Beacon event and sends it to `POST /events`. omp (oh-my-pi) has no
+shell hooks; an extension that `install --omp` sets up runs the same script for it (see
+[Other agents (omp)](#other-agents-omp) and [`docs/omp.md`](../docs/omp.md)).
 
 It never breaks the session it reports on. On the `report` path every error is swallowed, the exit
 code is always 0, and Beacon gets at most `BEACON_TIMEOUT` seconds (default 2).
@@ -17,7 +19,7 @@ curl -fsSL https://beacon.example/install.sh | sh -s -- be_xxxxxxxx
 The token is single use and expires after 30 minutes. The command:
 
 1. downloads `beacon_reporter.py`, `beacon-hook.sh`, `beacon_log.py` and `beacon-log.sh` from
-   Beacon,
+   Beacon (and `beacon-omp.ts`, which only `--omp` uses),
 2. copies them into `~/.beacon` (mode 0700),
 3. trades the token for this machine's own token (`~/.beacon/token`, mode 0600),
 4. writes `~/.beacon/env` (URL, machine name),
@@ -25,13 +27,23 @@ The token is single use and expires after 30 minutes. The command:
    other entry alone,
 6. checks that Beacon accepts the new credential.
 
-Options go after the token: `--machine NAME` reports under a name other than the hostname. If
+Options go after the token: `--omp` also sets up omp (opt-in, see below), `--machine NAME`
+reports under a name other than the hostname. If
 Beacon uses a private CA and the machine's Python is 3.13 or newer, put
 `BEACON_TLS_ALLOW_LEGACY_CA=1` before `sh`. Python 3.13 rejects CA certificates without a
 `keyUsage` extension, and the installer remembers the setting in `~/.beacon/env`.
 
 Running the command again with a new token re-installs. The machine's old credential is revoked,
 and the hook entries are replaced, not duplicated.
+
+With `--omp` the install does three more things for omp, and only then: it keeps `beacon-omp.ts` in
+`~/.beacon`, copies it to `extensions/beacon.ts` in omp's agent directory (`~/.omp/agent`, or where
+`PI_CODING_AGENT_DIR`, `OMP_PROFILE` or `--omp-dir` point) and adds a `beacon` MCP server to the
+`mcp.json` there. That entry authenticates with a command omp runs to read `~/.beacon/token`, so
+the token is not copied into omp's files. Other servers and keys in `mcp.json` are kept, a backup
+is made, and a file that is not valid JSON, or already has a `beacon` server this installer did not
+write, makes the install stop before it changes anything. Start a new omp session afterwards.
+Everything about omp is in [`docs/omp.md`](../docs/omp.md).
 
 ### Updating a machine's reporter
 
@@ -41,7 +53,8 @@ machine** (a fresh token) on each machine; use the same `--machine NAME` if the 
 installed with one, because the default is the hostname. It is safe to repeat: the four files are
 downloaded from your Beacon and overwritten, the machine's old credential is retired and a new
 one written, `~/.beacon/env` keeps the settings it has and the hook entries are replaced in place
-(with a backup of `settings.json`). Hooks start a fresh `beacon-hook.sh` every time, so a session
+(with a backup of `settings.json`). Add `--omp` again to update omp's extension too: the copy in
+omp's `extensions` directory is replaced. Hooks start a fresh `beacon-hook.sh` every time, so a session
 that is already running uses the new reporter from its next hook on.
 
 Until then an old reporter keeps working, but cuts messages at 200 characters and without the `…`
@@ -53,6 +66,11 @@ marker (see below).
 python3 ~/.beacon/beacon_reporter.py uninstall   # removes exactly the entries it added
 rm -rf ~/.beacon                                  # and the credential
 ```
+
+`uninstall` also removes what `--omp` added to omp's agent directory, but only what it can
+recognise as its own: the extension when it is byte for byte the copy in `~/.beacon`, the `beacon`
+MCP server when it is exactly the entry the install wrote. Add `--omp-dir` if you installed into a
+directory other than the default.
 
 Revoke the machine in the panel as well.
 
@@ -71,6 +89,37 @@ Revoke the machine in the panel as well.
 | `BEACON_DIRECTIVES=1` | accept task briefs from Beacon's board (off by default) |
 | `BEACON_PERMISSIONS=1` | let Beacon auto-allow a permission prompt for a tool the current task was granted (off by default) |
 | `BEACON_TLS_ALLOW_LEGACY_CA=1` | accept a private CA without `keyUsage` |
+
+## Other agents (omp)
+
+The reporter also serves other agents that can pipe a Claude-Code-shaped hook payload into
+`beacon-hook.sh`; omp (oh-my-pi) is the first. Three things differ, all through the environment of
+the process that runs the hook:
+
+- `BEACON_TOOL=omp` makes the events carry `"tool": "omp"` instead of `"claude-code"`. The name is
+  1 to 64 characters of `A-Z a-z 0-9 . _ -`; anything else is ignored and the events say
+  `claude-code`.
+- omp has its own switches, because `~/.beacon/env` holds Claude Code's: `BEACON_OMP_CONTEXT=0`
+  turns off notes and digests (on by default) and `BEACON_OMP_DIRECTIVES=1` accepts task briefs
+  from the board (off by default). The Claude Code switches are not read for omp. omp never sends
+  the `permissions` capability and Beacon never answers its permission prompts: omp keeps its own
+  approval modes.
+- The payload may carry `beacon_timestamp`, the moment the event happened, as an ISO-8601 time with
+  a timezone (`2026-01-01T12:00:00.123Z` or `+01:00`). The reporter uses it as the event's
+  timestamp only when it parses, has a timezone, and is at most 24 hours ahead of or 7 days behind
+  the clock; any other value is ignored and the timestamp is the moment the reporter ran. This
+  matters for an agent that queues its hooks and reports them late.
+
+`BEACON_TRANSCRIPT=1` also reads omp's session file (`transcript_path`), keeping only its user and
+assistant prose turns.
+
+The extension itself reads `BEACON_OMP=0`, which turns it off entirely when omp starts, and the two
+switches above, which tell it whether an answer is worth waiting for. It reads them from the
+`BEACON_OMP...=value` lines of `~/.beacon/env` (it does not run that file), and `BEACON_OMP=0` also
+from the environment omp starts with. omp's environment does not reach the hook: the extension
+passes on only `HOME`, `PATH`, the user, locale and tmux variables. `install --omp` puts the
+extension in place; see
+[`docs/omp.md`](../docs/omp.md) for what omp reports, what it cannot do and how sessions map.
 
 ## What each hook says
 
@@ -119,7 +168,9 @@ Before printing an answer, the reporter checks it against an allowlist of exact 
   Beacon says it granted is the tool this prompt is about. Never `updatedInput` or
   `updatedPermissions`.
 
-Anything else prints nothing, and Claude Code carries on as if Beacon were not there.
+Anything else prints nothing, and Claude Code carries on as if Beacon were not there. omp's
+extension adds the context it gets to the omp session; how and when is in
+[`docs/omp.md`](../docs/omp.md#how-omps-answers-work).
 
 ## Beacon's MCP server
 
@@ -133,6 +184,10 @@ claude mcp add-json --scope user beacon \
   '{"type":"http","url":"https://beacon.example/mcp","headersHelper":"python3 ~/.beacon/beacon_reporter.py mcp-headers"}'
 claude mcp list          # beacon should show as connected
 ```
+
+For omp, `install --omp` writes the equivalent entry into omp's `mcp.json` itself, with a command
+that prints the same `Authorization` header instead of `headersHelper` (omp's tools are named
+`mcp__beacon_<tool>`).
 
 Then ask the agent to call `beacon_whoami`. Without a session id it answers as the machine
 (`"kind": "machine"`). Passing the session's Beacon id as the `session_id` argument (Beacon tells a

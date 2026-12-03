@@ -77,13 +77,11 @@ test("a failed read says why, with no board to mislead", async () => {
   expect(screen.queryByRole("region", { name: "Session monitor" })).not.toBeInTheDocument();
 });
 
-test("no sessions says how to get one, and nothing needs you", async () => {
+test("no sessions leaves the monitor with its empty hint, and nothing needs you", async () => {
   routes();
   renderWithProviders("/sessions");
 
-  expect(
-    await screen.findByText("No sessions yet. Connect a machine and start Claude Code."),
-  ).toBeInTheDocument();
+  expect((await monitor()).querySelector(".empty")).not.toBeNull();
   expect(within(await needsYou()).getByText(/Nothing needs you/)).toBeInTheDocument();
 });
 

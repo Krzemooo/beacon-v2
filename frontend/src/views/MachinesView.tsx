@@ -152,7 +152,8 @@ export function MachinesView() {
           </div>
           <p className="hint">
             To report under another name than the hostname, append{" "}
-            <code>--machine NAME</code>. If the machine's Python is 3.13 or newer and Beacon uses a
+            <code>--machine NAME</code>. To report omp sessions as well (Claude Code is always
+            set up), append <code>--omp</code>. If the machine's Python is 3.13 or newer and Beacon uses a
             private CA, put <code>BEACON_TLS_ALLOW_LEGACY_CA=1</code> before <code>sh</code>.
           </p>
         </div>

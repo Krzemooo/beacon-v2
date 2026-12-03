@@ -19,6 +19,10 @@ token for this machine's own credential, and adds one hook entry per hook
 type to ~/.claude/settings.json without touching anything else in it.
 `uninstall` removes exactly those entries.
 
+`install --omp` (opt-in) also sets up omp (oh-my-pi): it keeps beacon-omp.ts in ~/.beacon, copies
+it to <omp agent dir>/extensions/beacon.ts and adds a `beacon` MCP server to <omp agent
+dir>/mcp.json. `uninstall` removes only what it can recognise as its own there.
+
 Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
 
     BEACON_URL                  where Beacon is
@@ -34,6 +38,12 @@ Configuration (read from the environment; beacon-hook.sh sources ~/.beacon/env):
     BEACON_DIRECTIVES=1         accept task briefs from Beacon's board
     BEACON_PERMISSIONS=1        let Beacon auto-allow a permission prompt for
                                 a tool the current task was granted
+    BEACON_TOOL                 which agent this is (default: claude-code); the
+                                extension that reports omp sessions sets omp
+    BEACON_OMP_CONTEXT=0        omp only: do not accept context from Beacon
+                                (default: on)
+    BEACON_OMP_DIRECTIVES=1     omp only: accept task briefs from Beacon's board
+                                (default: off; omp never gets permission answers)
     BEACON_GIT=0                do not send the git remote, branch and HEAD
                                 (default: sent, so Beacon can group sessions
                                 by repository)
@@ -52,6 +62,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -62,7 +73,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +82,14 @@ DEFAULT_TARGET_DIR = HOME / ".beacon"
 DEFAULT_SETTINGS = HOME / ".claude" / "settings.json"
 HOOK_SCRIPT_NAME = "beacon-hook.sh"
 LEDGER_CLI_FILES = ("beacon_log.py", "beacon-log.sh")
+# omp (oh-my-pi) is reported by an extension: its source of truth is kept in ~/.beacon and installed
+# into omp's extensions directory under the name omp discovers it by.
+OMP_EXTENSION_SOURCE = "beacon-omp.ts"
+OMP_EXTENSION_TARGET = "beacon.ts"
+OMP_MCP_SERVER = "beacon"
+# omp's own rule for a profile name; omp refuses to start with any other ("Invalid OMP profile").
+OMP_PROFILE_NAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+OMP_RESERVED_NAME = re.compile(r"(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?", re.IGNORECASE)
 
 BEACON_URL = os.environ.get("BEACON_URL", "http://127.0.0.1:8000")
 MACHINE = os.environ.get("BEACON_MACHINE", "") or socket.gethostname()
@@ -81,6 +100,9 @@ INGEST_SECRET = os.environ.get("BEACON_INGEST_SECRET", "")
 INGEST_TOKEN_TTL_SECONDS = 300
 TRANSCRIPT_ENABLED = os.environ.get("BEACON_TRANSCRIPT", "") == "1"
 GIT_ENABLED = os.environ.get("BEACON_GIT", "1") != "0"
+DEFAULT_TOOL = "claude-code"
+# The server accepts any 1-64 character name; this is the subset the reporter will send.
+TOOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 CACHE_FILE = Path(os.environ.get("BEACON_CACHE_FILE", str(DEFAULT_TARGET_DIR / "cache.json")))
 
 
@@ -205,7 +227,11 @@ def _turn_text(message: dict[str, Any]) -> str:
 
 
 def read_transcript(path: str | None) -> list[dict[str, str]] | None:
-    """The last few prose turns of a Claude Code transcript (JSONL), or None.
+    """The last few prose turns of a Claude Code or omp transcript (JSONL), or None.
+
+    Claude Code writes ``{"type": "user" | "assistant", "message": {...}}``; omp writes
+    ``{"type": "message", "message": {"role": ...}}`` and also uses the role ``toolResult``,
+    which is not a turn.
 
     Only the tail of the file is read: transcripts reach several megabytes.
     """
@@ -226,16 +252,18 @@ def read_transcript(path: str | None) -> list[dict[str, str]] | None:
     for line in raw.splitlines():
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError
             continue
-        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant"):
+        if not isinstance(entry, dict) or entry.get("type") not in ("user", "assistant", "message"):
             continue
         message = entry.get("message")
         if not isinstance(message, dict):
             continue
+        role = str(message.get("role") or entry["type"])
+        if role not in ("user", "assistant"):
+            continue
         text = _turn_text(message)
         if text:
-            role = str(message.get("role") or entry["type"])
             turns.append({"role": role, "text": text[:TRANSCRIPT_CHARS]})
     return turns[-TRANSCRIPT_TURNS:] or None
 
@@ -428,12 +456,46 @@ def _request(
         return response.status, response.read()
 
 
+def reporting_tool(env: Any = None) -> str:
+    """The agent this run reports for: ``BEACON_TOOL`` if it is a valid name, else Claude Code."""
+    env = os.environ if env is None else env
+    name = env.get("BEACON_TOOL") or ""
+    return name if TOOL_NAME.fullmatch(name) else DEFAULT_TOOL
+
+
+# An agent that cannot run a hook script at the moment of the event (omp's extension queues them)
+# may say when the event happened. The value is untrusted, so only a plausible one is used.
+TIMESTAMP_MAX_AHEAD = timedelta(hours=24)
+TIMESTAMP_MAX_AGE = timedelta(days=7)
+
+
+def event_timestamp(payload: dict[str, Any], now: datetime | None = None) -> str:
+    """``beacon_timestamp`` from the payload as an ISO-8601 UTC string when it is a valid,
+    timezone-aware datetime within the last 7 days and the next 24 hours; otherwise now."""
+    now = now or datetime.now(timezone.utc)
+    value = payload.get("beacon_timestamp")
+    if isinstance(value, str):
+        # Python 3.9's fromisoformat does not know the "Z" suffix that JavaScript writes.
+        text = value.strip()
+        if text[-1:] in ("Z", "z"):
+            text = text[:-1] + "+00:00"
+        try:
+            moment = datetime.fromisoformat(text)
+            if moment.tzinfo is not None and moment.utcoffset() is not None:
+                moment = moment.astimezone(timezone.utc)
+                if now - TIMESTAMP_MAX_AGE <= moment <= now + TIMESTAMP_MAX_AHEAD:
+                    return moment.isoformat()
+        except (ValueError, OverflowError):
+            pass
+    return now.isoformat()
+
+
 def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     cwd = payload.get("cwd")
     event: dict[str, Any] = {
         "event_id": str(uuid.uuid4()),
         "machine": MACHINE,
-        "tool": "claude-code",
+        "tool": reporting_tool(),
         "session_id": str(payload.get("session_id") or "unknown"),
         "project": Path(cwd).name if cwd else None,
         "cwd": cwd,
@@ -442,7 +504,7 @@ def build_event(hook_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         "tool_name": payload.get("tool_name") if hook_type == "PermissionRequest" else None,
         "message": build_message(hook_type, payload),
         "permission_mode": payload.get("permission_mode"),
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": event_timestamp(payload),
     }
     if hook_type == "Stop":
         # True when this Stop follows a Stop hook that already kept the
@@ -493,9 +555,19 @@ def capabilities(env: Any = None) -> list[str]:
     ``context`` (notes and digests: text only) is on unless turned off;
     ``directives`` and ``permissions`` change what a session does, so they
     stay off until this machine's owner turns them on.
+
+    omp has switches of its own (``BEACON_OMP_CONTEXT``, ``BEACON_OMP_DIRECTIVES``) because
+    ~/.beacon/env holds Claude Code's; omp never gets ``permissions``, it keeps its own
+    approval modes.
     """
     env = os.environ if env is None else env
     caps = []
+    if reporting_tool(env) == "omp":
+        if _switch(env, "BEACON_OMP_CONTEXT", True):
+            caps.append("context")
+        if _switch(env, "BEACON_OMP_DIRECTIVES", False):
+            caps.append("directives")
+        return caps
     legacy = _switch(env, "BEACON_LEDGER_DIGEST", True)
     if _switch(env, "BEACON_HOOK_CONTEXT", legacy):
         caps.append("context")
@@ -835,16 +907,245 @@ def verify(beacon_url: str, token: str, machine: str) -> None:
     print(f"Verified: {beacon_url} accepts this machine as {machine!r}.")
 
 
+# --- omp (oh-my-pi): opt-in, `install --omp` ----------------------------------
+#
+# Nothing here runs unless `--omp` is given (install) or finds something of ours (uninstall).
+
+
+def omp_agent_dir(explicit: str | None = None, env: Any = None) -> Path:
+    """omp's user-level config directory, by omp's own rules (its docs: "Configuration Discovery").
+
+    ``--omp-dir`` wins. Otherwise the profile decides (``OMP_PROFILE``, else ``PI_PROFILE``;
+    ``default`` or empty is the default profile): a named profile lives in
+    ``<root>/profiles/<name>/agent``, the default profile in ``<root>/agent``, and only the default
+    profile honours ``PI_CODING_AGENT_DIR``. ``<root>`` is ``~/.omp`` unless ``PI_CONFIG_DIR``
+    names another directory, which omp always takes as relative to the home. XDG relocation only
+    moves omp's data, state and cache, not this directory.
+    """
+    if explicit:
+        return Path(explicit).expanduser()
+    env = os.environ if env is None else env
+    # omp joins PI_CONFIG_DIR to the home even when it is absolute (Node's path.join); Path's
+    # `/` would let an absolute value replace the home instead.
+    root = HOME / (env.get("PI_CONFIG_DIR") or ".omp").lstrip("/")
+    profile = env["OMP_PROFILE"] if "OMP_PROFILE" in env else env.get("PI_PROFILE", "")
+    profile = profile.strip()
+    if profile and profile != "default":
+        # omp's rule also keeps the name one path component inside <root>/profiles.
+        if (
+            not OMP_PROFILE_NAME.fullmatch(profile)
+            or profile.endswith(".")
+            or OMP_RESERVED_NAME.fullmatch(profile)
+        ):
+            raise InstallError(f"{profile!r} is not a profile name omp accepts; pass --omp-dir.")
+        return root / "profiles" / profile / "agent"
+    if env.get("PI_CODING_AGENT_DIR"):
+        return Path(env["PI_CODING_AGENT_DIR"]).expanduser()
+    return root / "agent"
+
+
+def omp_token_path(target_dir: Path) -> Path:
+    """Where this machine's token is, spelled the same way at install and uninstall."""
+    return Path(os.path.abspath(target_dir / "token"))
+
+
+def omp_header_command(token_file: Path) -> str:
+    """A shell command that prints exactly ``Bearer <token>`` and nothing else, from any
+    directory. omp runs a header value that starts with ``!`` and uses its trimmed output, so the
+    token never lands in mcp.json. A missing or empty token file fails the command: omp then
+    leaves the header out instead of sending ``Bearer`` with nothing after it."""
+    path = _shell_quote(str(token_file))
+    return f't=$(cat {path} 2>/dev/null) && [ -n "$t" ] && printf \'Bearer %s\' "$t"'
+
+
+def omp_mcp_entry(beacon_url: str, token_file: Path) -> dict[str, Any]:
+    return {
+        "type": "http",
+        "url": f"{beacon_url}/mcp",
+        "headers": {"Authorization": "!" + omp_header_command(token_file)},
+    }
+
+
+def _is_beacon_mcp_entry(entry: object, token_file: Path) -> bool:
+    """True for an MCP entry this installer wrote: the same three keys, and the header command
+    for this machine's token. The URL is not compared, so a re-install against a moved Beacon
+    still recognises it; an entry somebody edited (an extra key) is theirs."""
+    if not isinstance(entry, dict) or set(entry) != {"type", "url", "headers"}:
+        return False
+    wanted = {"Authorization": "!" + omp_header_command(token_file)}
+    return entry["type"] == "http" and isinstance(entry["url"], str) and entry["headers"] == wanted
+
+
+def _omp_mcp_state(path: Path, token_file: Path) -> tuple[dict[str, Any], dict[str, Any], Any]:
+    """mcp.json, its ``mcpServers`` and our current entry (None if absent). Raises when the file
+    cannot be edited without risking the user's own content."""
+    doc = read_settings(path)
+    servers = doc.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise InstallError(f'"mcpServers" in {path} is not an object; refusing to rewrite it.')
+    current = servers.get(OMP_MCP_SERVER)
+    if current is not None and not _is_beacon_mcp_entry(current, token_file):
+        raise InstallError(
+            f"{path} already has an MCP server named {OMP_MCP_SERVER!r} that this installer did "
+            "not write; rename or remove it, then run the install again."
+        )
+    return doc, servers, current
+
+
+def _json_indent(path: Path) -> str | int:
+    """The file's own indentation (omp writes tabs), so the diff shows only our entry."""
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line[:1] == "\t":
+                return "\t"
+            if line[:1] == " ":
+                return len(line) - len(line.lstrip(" "))
+    return 2
+
+
+def _check_writable_dir(directory: Path) -> None:
+    """Raise unless ``directory`` is, or can be created as, a directory this user can write in."""
+    existing = directory
+    while not os.path.lexists(existing):
+        existing = existing.parent
+    if not existing.is_dir() or not os.access(existing, os.W_OK | os.X_OK):
+        raise InstallError(
+            f"{existing} is not a directory this user can write to, and omp's files go there."
+        )
+
+
+def omp_preflight(source_dir: Path, target_dir: Path, omp_dir: Path) -> None:
+    """Everything that can make the omp part fail, checked before the install changes anything
+    (the enrollment token is single use, so failing after it would cost a new one)."""
+    if not (source_dir / OMP_EXTENSION_SOURCE).is_file():
+        raise InstallError(
+            f"{OMP_EXTENSION_SOURCE} is not available: this Beacon server is older than its omp "
+            "support. Update Beacon, or install without --omp."
+        )
+    # The extension always runs ~/.beacon/beacon-hook.sh; installed anywhere else, omp would
+    # report nothing.
+    if target_dir.resolve() != DEFAULT_TARGET_DIR.resolve():
+        raise InstallError(
+            f"--omp needs the default --target-dir ({DEFAULT_TARGET_DIR}): omp's extension runs "
+            "the hook script from there."
+        )
+    _omp_mcp_state(omp_dir / "mcp.json", omp_token_path(target_dir))
+    _check_writable_dir(omp_dir)
+    _check_writable_dir(omp_dir / "extensions")
+
+
+def install_omp(source_dir: Path, target_dir: Path, omp_dir: Path, beacon_url: str) -> list[str]:
+    """Install the extension and the MCP entry; the lines to print."""
+    source = source_dir / OMP_EXTENSION_SOURCE
+    known = target_dir / OMP_EXTENSION_SOURCE
+    previous = known.read_bytes() if known.is_file() else None
+    wanted = source.read_bytes()
+
+    lines = []
+    extension = omp_dir / "extensions" / OMP_EXTENSION_TARGET
+    current = extension.read_bytes() if extension.is_file() else None
+    if current == wanted:
+        lines.append(f"omp: extension {extension} is already up to date.")
+    else:
+        # An earlier Beacon copy is simply replaced (that is the update path); anything else is
+        # somebody's own file under our name, so it is kept next to it.
+        saved = backup(extension) if current is not None and current != previous else None
+        extension.parent.mkdir(parents=True, exist_ok=True)
+        _replace_with_copy(source, extension, 0o644)
+        lines.append(f"omp: extension installed as {extension} (copy of {known}).")
+        if saved:
+            lines.append(f"omp: the file that was there is kept as {saved}")
+    # The copy uninstall compares with changes only now: if the line above failed, the old copy
+    # still matches the extension that is installed.
+    copy_into(source, known)
+
+    token_file = omp_token_path(target_dir)
+    mcp_path = omp_dir / "mcp.json"
+    doc, servers, existing = _omp_mcp_state(mcp_path, token_file)
+    entry = omp_mcp_entry(beacon_url, token_file)
+    if existing == entry:
+        lines.append(f"omp: MCP server {OMP_MCP_SERVER!r} in {mcp_path} is already up to date.")
+    else:
+        servers[OMP_MCP_SERVER] = entry
+        saved = backup(mcp_path)
+        write_json(mcp_path, doc)
+        lines.append(f"omp: MCP server {OMP_MCP_SERVER!r} written to {mcp_path}, no token in it.")
+        if saved:
+            lines.append(f"omp: previous {mcp_path.name} saved as {saved}")
+    lines.append("omp: start a new omp session to report to Beacon.")
+    return lines
+
+
+def write_json(path: Path, data: dict[str, Any]) -> None:
+    """Write the file the way it was laid out (omp's own files use tabs), 0600 when new."""
+    text = json.dumps(data, indent=_json_indent(path), ensure_ascii=False) + "\n"
+    write_atomic(path, text, 0o600)
+
+
+def _replace_with_copy(src: Path, dst: Path, mode: int) -> None:
+    """Copy byte for byte through a temp file, so omp never loads half an extension."""
+    fd, tmp_name = tempfile.mkstemp(dir=str(dst.parent), prefix=dst.name + ".", suffix=".tmp")
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        shutil.copyfile(src, tmp)
+        tmp.chmod(mode)
+        os.replace(tmp, dst)
+    except BaseException:
+        if tmp.exists():
+            tmp.unlink()
+        raise
+
+
+def uninstall_omp(target_dir: Path, omp_dir: Path) -> list[str]:
+    """Remove what `install --omp` added and can still be recognised as its own: the extension
+    when it is byte for byte the copy kept in ~/.beacon, the MCP entry when it is the one written
+    here. Anything edited since stays, and is said so."""
+    lines = []
+    extension = omp_dir / "extensions" / OMP_EXTENSION_TARGET
+    known = target_dir / OMP_EXTENSION_SOURCE
+    if extension.is_file():
+        if known.is_file() and extension.read_bytes() == known.read_bytes():
+            extension.unlink()
+            lines.append(f"Removed the omp extension {extension}.")
+        else:
+            lines.append(
+                f"Left {extension} alone: it is not the copy Beacon installed (or that copy "
+                f"in {target_dir} is gone)."
+            )
+
+    mcp_path = omp_dir / "mcp.json"
+    try:
+        doc = read_settings(mcp_path)
+    except InstallError as exc:
+        return [*lines, f"Left {mcp_path} alone: {exc}"]
+    servers = doc.get("mcpServers")
+    current = servers.get(OMP_MCP_SERVER) if isinstance(servers, dict) else None
+    if current is None:
+        return lines
+    if not _is_beacon_mcp_entry(current, omp_token_path(target_dir)):
+        return [*lines, f"Left the MCP server {OMP_MCP_SERVER!r} in {mcp_path} alone: not ours."]
+    del servers[OMP_MCP_SERVER]
+    if not servers:
+        del doc["mcpServers"]
+    saved = backup(mcp_path)
+    write_json(mcp_path, doc)
+    return [*lines, f"Removed the MCP server {OMP_MCP_SERVER!r} from {mcp_path} (backup: {saved})."]
+
+
 def cmd_install(args: argparse.Namespace) -> None:
     beacon_url = args.beacon_url.rstrip("/")
     target_dir = Path(args.target_dir).expanduser()
     settings_path = Path(args.settings).expanduser()
     machine = args.machine or socket.gethostname()
+    source_dir = Path(__file__).resolve().parent
+    omp_dir = omp_agent_dir(args.omp_dir) if args.omp else None
+    if omp_dir:
+        omp_preflight(source_dir, target_dir, omp_dir)
 
     # 0700: the token lives here, which is why settings.json never holds it.
     target_dir.mkdir(parents=True, exist_ok=True)
     target_dir.chmod(0o700)
-    source_dir = Path(__file__).resolve().parent
     reporter_dst = target_dir / "beacon_reporter.py"
     hook_dst = target_dir / HOOK_SCRIPT_NAME
     copy_into(Path(__file__).resolve(), reporter_dst)
@@ -884,6 +1185,9 @@ def cmd_install(args: argparse.Namespace) -> None:
         print(f"  Skipped (existing value is not a list): {', '.join(skipped)}")
     if saved:
         print(f"Previous settings saved as {saved}")
+    if omp_dir:
+        for line in install_omp(source_dir, target_dir, omp_dir, beacon_url):
+            print(line)
     verify(beacon_url, token, machine)
     print("New Claude Code sessions will report to Beacon.")
     if (target_dir / "beacon-log.sh").is_file():
@@ -902,6 +1206,15 @@ def cmd_uninstall(args: argparse.Namespace) -> None:
         print(f"Removed {removed} Beacon hook entries from {settings_path} (backup: {saved}).")
     else:
         print(f"No Beacon hook entries in {settings_path}; nothing changed.")
+    # omp is opt-in, so this finds nothing on a machine that never used it. A profile or a
+    # directory other than the default is found the way install found it (--omp-dir, the
+    # environment). A problem there never stops the rest of the uninstall.
+    try:
+        omp_lines = uninstall_omp(target_dir, omp_agent_dir(args.omp_dir))
+    except InstallError as exc:
+        omp_lines = [f"omp was not checked: {exc}"]
+    for line in omp_lines:
+        print(line)
     print(f"{target_dir} was left in place; delete it to remove the credential too.")
 
 
@@ -922,11 +1235,22 @@ def main() -> None:
     install.add_argument("--machine", help="name to report as (default: hostname)")
     install.add_argument("--settings", default=str(DEFAULT_SETTINGS))
     install.add_argument("--target-dir", default=str(DEFAULT_TARGET_DIR))
+    install.add_argument(
+        "--omp",
+        action="store_true",
+        help="also set up omp (oh-my-pi): its extension and Beacon's MCP server",
+    )
+    install.add_argument(
+        "--omp-dir",
+        help="omp's agent directory (default: omp's own rule, ~/.omp/agent; honours "
+        "PI_CODING_AGENT_DIR and OMP_PROFILE)",
+    )
     install.set_defaults(func=cmd_install)
 
     uninstall = sub.add_parser("uninstall", help="remove Beacon's hook entries")
     uninstall.add_argument("--settings", default=str(DEFAULT_SETTINGS))
     uninstall.add_argument("--target-dir", default=str(DEFAULT_TARGET_DIR))
+    uninstall.add_argument("--omp-dir", help="omp's agent directory, if not the default one")
     uninstall.set_defaults(func=cmd_uninstall)
 
     headers = sub.add_parser(

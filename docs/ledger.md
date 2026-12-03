@@ -122,8 +122,8 @@ the session's id), Beacon's one-line how-to-write instruction, then the fenced e
 sections, in priority order: decisions and conventions a human accepted; open questions and
 proposed decisions; entries new since this reader's cursor, newest first (status entries only
 while fresh). An entry appears once, in its first section. When the budget runs out the rest is
-counted in a footer (`K older entries omitted`). Budgets in characters: Claude Code 10000, Codex
-8000, other CLIs 6000, `lan` machines 5000; a client may ask for less (at least
+counted in a footer (`K older entries omitted`). Budgets in characters: Claude Code and omp 10000,
+Codex 8000, other CLIs 6000, `lan` machines 5000; a client may ask for less (at least
 500).
 
 Rendering is a pure function of a frozen input (golden-file tested), so the same ledger always
@@ -132,7 +132,7 @@ renders the same digest. Reading a digest may advance the reader's cursor (`sess
 
 Delivery:
 
-- **Claude Code** gets it in the `SessionStart` hook answer when the server sets
+- **Claude Code and omp** get it in the `SessionStart` hook answer when the server sets
   `BEACON_LEDGER_DIGEST_ENABLED=true` (and the machine opted into hook output). It shares the hook
   budget with the board, and a board stop directive always wins.
 - **Everything else** asks for it: `beacon-log digest`, the `ledger_digest` MCP tool, or

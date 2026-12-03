@@ -89,6 +89,9 @@ Beacon does, so:
   with the stored hook answer. A retried POST replays the stored bytes.
 - **Only to a reporter that will act on it.** The reporter lists its capabilities in
   `X-Beacon-Hook-Output`; without `directives` nothing is claimed.
+- **Only for tools Beacon can answer.** Claude Code and omp (a session's `tool`). A session of any
+  other tool never gets an answer, whatever its header says. For omp the machine's switch is
+  `BEACON_OMP_DIRECTIVES`, separate from Claude Code's `BEACON_DIRECTIVES`.
 - **Only on hooks that can carry it.** A brief on `SessionStart` or `Stop`; a withdrawal only on
   `UserPromptSubmit`, never on `Stop` (that would restart an idle session only to tell it to stop).
 - **The Stop loop guard.** On `Stop`, a brief keeps the session going (`additionalContext`, the same
@@ -106,7 +109,8 @@ An idle session that already stopped receives its brief only at its next `Sessio
 ## Tool grants
 
 A grant lets a session skip Claude Code's permission prompt for one tool. That bypasses the only
-human checkpoint the session has, so it is kept as narrow as possible:
+human checkpoint the session has, so it is kept as narrow as possible. Grants are Claude Code only:
+an omp session keeps its own approval modes, and Beacon never answers its permission prompts.
 
 - **Allow only.** There is no remote deny; without a grant the human is asked, which is the safe
   default.

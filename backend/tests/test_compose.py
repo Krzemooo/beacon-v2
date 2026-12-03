@@ -7,6 +7,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
 
@@ -134,6 +135,20 @@ def test_budget_is_per_tool_and_shrinks(client: TestClient, settings: Settings) 
     assert big.budgets == [8000]
     assert second.budgets == [8000 - 5000 - 2]  # minus the "\n\n" separator
     assert result is not None and len(result.context or "") == 8000  # hard-truncated
+
+
+@pytest.mark.parametrize(
+    ("tool", "budget"),
+    [("claude-code", 10_000), ("omp", 10_000), ("codex", 8_000), ("some-other-agent", 6_000)],
+)
+def test_each_tool_has_its_own_budget(
+    client: TestClient, settings: Settings, tool: str, budget: int
+) -> None:
+    post_event(client)
+    long = Fake("long", returns=_text("a" * 20_000))
+    result, _ = run(settings, [long], tool=tool)
+    assert long.budgets == [budget]
+    assert result is not None and len(result.context or "") == budget
 
 
 def test_an_exclusive_contribution_stops_the_rest(client: TestClient, settings: Settings) -> None:

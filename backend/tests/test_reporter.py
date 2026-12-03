@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 
@@ -203,6 +204,69 @@ def test_transcript_tail_keeps_only_prose(reporter: ModuleType, tmp_path: Path) 
     assert reporter.read_transcript(str(tmp_path / "missing")) is None
 
 
+def test_transcript_tail_reads_omp_session_files(reporter: ModuleType, tmp_path: Path) -> None:
+    """omp's lines are ``type: message`` with the role inside; tool results have their own role."""
+    lines = [
+        {"type": "session", "id": "sess-1", "cwd": "/work"},
+        {"type": "message", "message": {"role": "user", "content": "fix the tests"}},
+        {
+            "type": "message",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "private musings"},
+                    {
+                        "type": "toolCall",
+                        "id": "c1",
+                        "name": "bash",
+                        "arguments": {"command": "ls"},
+                    },
+                ],
+            },
+        },
+        {
+            "type": "message",
+            "message": {"role": "toolResult", "content": [{"type": "text", "text": "file.txt"}]},
+        },
+        {"type": "custom", "customType": "note", "data": {}},
+        {
+            "type": "message",
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "All"},
+                    {"type": "toolCall", "id": "c2", "name": "read", "arguments": {}},
+                    {"type": "text", "text": "green."},
+                ],
+            },
+        },
+        {
+            "type": "message",
+            "message": {"role": "user", "content": [{"type": "text", "text": "ok"}]},
+        },
+    ]
+    path = tmp_path / "omp.jsonl"
+    path.write_text("\n".join(json.dumps(line) for line in lines) + "\nnot json\n")
+    assert reporter.read_transcript(str(path)) == [
+        {"role": "user", "text": "fix the tests"},
+        {"role": "assistant", "text": "All\ngreen."},
+        {"role": "user", "text": "ok"},
+    ]
+
+
+def test_a_line_nested_too_deep_is_skipped_like_any_unreadable_line(
+    reporter: ModuleType, tmp_path: Path
+) -> None:
+    # json.loads raises RecursionError, not ValueError, on deep nesting; uncaught, it would drop
+    # the whole event, not just the transcript.
+    deep = '{"type": "message", "x": ' + "[" * 100_000 + "]" * 100_000 + "}"
+    turn = {"type": "message", "message": {"role": "user", "content": "still here"}}
+    path = tmp_path / "deep.jsonl"
+    path.write_text(deep + "\n" + json.dumps(turn) + "\n")
+
+    assert reporter.read_transcript(str(path)) == [{"role": "user", "text": "still here"}]
+
+
 def test_install_then_uninstall_leaves_settings_unchanged(
     reporter: ModuleType, tmp_path: Path
 ) -> None:
@@ -391,6 +455,51 @@ def test_capabilities(reporter: ModuleType, env: dict[str, str], expected: list[
     assert reporter.capabilities(env) == expected
 
 
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"BEACON_TOOL": "omp"}, ["context"]),
+        ({"BEACON_TOOL": "omp", "BEACON_OMP_CONTEXT": "0"}, []),
+        ({"BEACON_TOOL": "omp", "BEACON_OMP_DIRECTIVES": "1"}, ["context", "directives"]),
+        (
+            {"BEACON_TOOL": "omp", "BEACON_OMP_CONTEXT": "0", "BEACON_OMP_DIRECTIVES": "yes"},
+            ["directives"],
+        ),
+        # Claude Code's switches (they live in the same ~/.beacon/env) never reach omp.
+        (
+            {
+                "BEACON_TOOL": "omp",
+                "BEACON_HOOK_CONTEXT": "0",
+                "BEACON_DIRECTIVES": "1",
+                "BEACON_PERMISSIONS": "1",
+            },
+            ["context"],
+        ),
+        # ... and omp's switches never reach Claude Code.
+        ({"BEACON_OMP_CONTEXT": "0", "BEACON_OMP_DIRECTIVES": "1"}, ["context"]),
+        ({"BEACON_TOOL": "claude-code", "BEACON_DIRECTIVES": "1"}, ["context", "directives"]),
+        # An invalid tool name falls back to Claude Code's switches.
+        ({"BEACON_TOOL": "not valid!", "BEACON_OMP_CONTEXT": "0"}, ["context"]),
+    ],
+)
+def test_capabilities_per_tool(
+    reporter: ModuleType, env: dict[str, str], expected: list[str]
+) -> None:
+    assert reporter.capabilities(env) == expected
+
+
+@pytest.mark.parametrize("omp_directives", ["", "1"])
+def test_omp_never_asks_for_permissions(reporter: ModuleType, omp_directives: str) -> None:
+    env = {"BEACON_TOOL": "omp", "BEACON_OMP_DIRECTIVES": omp_directives, "BEACON_PERMISSIONS": "1"}
+    assert "permissions" not in reporter.capabilities(env)
+
+
+def test_an_omp_reporter_prints_no_permission_answer(reporter: ModuleType) -> None:
+    caps = reporter.capabilities({"BEACON_TOOL": "omp", "BEACON_OMP_DIRECTIVES": "1"})
+    out = reporter.checked_output("PermissionRequest", {"tool_name": "Bash"}, ALLOW_ANSWER, caps)
+    assert out is None
+
+
 def _with(answer: dict, **changes: object) -> dict:
     """A deep copy of ``answer`` with ``hookSpecificOutput`` fields changed;
     a value of ... removes the field."""
@@ -483,6 +592,95 @@ def test_anything_else_prints_nothing(
     assert reporter.checked_output(hook, payload, answer, caps) is None
 
 
+# --- which agent, and when ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (None, "claude-code"),
+        ("", "claude-code"),
+        ("omp", "omp"),
+        ("my_agent-2.0", "my_agent-2.0"),
+        ("a" * 64, "a" * 64),
+        ("a" * 65, "claude-code"),
+        ("has space", "claude-code"),
+        ("slash/name", "claude-code"),
+        ("omp\n", "claude-code"),
+        ("ömp", "claude-code"),
+    ],
+)
+def test_the_tool_comes_from_the_environment_if_valid(
+    reporter: ModuleType, monkeypatch: pytest.MonkeyPatch, value: str | None, expected: str
+) -> None:
+    if value is None:
+        monkeypatch.delenv("BEACON_TOOL", raising=False)
+    else:
+        monkeypatch.setenv("BEACON_TOOL", value)
+    event = reporter.build_event("Stop", {"session_id": "s-1"})
+    assert event["tool"] == expected
+    assert IngestEvent.model_validate(event).tool == expected
+
+
+NOW = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("2026-06-01T11:59:30.123Z", "2026-06-01T11:59:30.123000+00:00"),
+        ("2026-06-01T13:00:00+01:00", "2026-06-01T12:00:00+00:00"),
+        ("2026-06-01T11:00:00-02:00", "2026-06-01T13:00:00+00:00"),
+        ("2026-06-01T11:00:00+00:00", "2026-06-01T11:00:00+00:00"),
+        # Edges of the accepted window: a day ahead, a week back.
+        ("2026-06-02T11:59:59+00:00", "2026-06-02T11:59:59+00:00"),
+        ("2026-05-25T12:00:01+00:00", "2026-05-25T12:00:01+00:00"),
+    ],
+)
+def test_a_valid_beacon_timestamp_is_used(reporter: ModuleType, value: str, expected: str) -> None:
+    assert reporter.event_timestamp({"beacon_timestamp": value}, NOW) == expected
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-06-01T11:59:30",  # no timezone
+        "2026-06-01",  # a date only
+        "garbage",
+        "",
+        "2026-13-45T99:99:99Z",
+        "2026-06-02T12:00:01+00:00",  # more than 24 hours ahead
+        "2027-01-01T00:00:00Z",
+        "2026-05-25T11:59:59+00:00",  # more than 7 days old
+        "2020-01-01T00:00:00Z",
+        "0001-01-01T00:00:00+14:00",  # overflows when converted to UTC
+        None,
+        1_780_000_000,
+        ["2026-06-01T11:59:30Z"],
+        {"a": 1},
+        True,
+    ],
+)
+def test_any_other_beacon_timestamp_means_now(reporter: ModuleType, value: object) -> None:
+    assert reporter.event_timestamp({"beacon_timestamp": value}, NOW) == NOW.isoformat()
+
+
+def test_no_beacon_timestamp_means_now(reporter: ModuleType) -> None:
+    assert reporter.event_timestamp({}, NOW) == NOW.isoformat()
+    before = datetime.now(UTC)
+    stamped = datetime.fromisoformat(reporter.event_timestamp({}))
+    assert before <= stamped <= before + timedelta(minutes=5)
+
+
+def test_the_event_carries_the_agents_own_timestamp(reporter: ModuleType) -> None:
+    moment = (datetime.now(UTC) - timedelta(hours=2)).replace(microsecond=0)
+    event = reporter.build_event(
+        "PostToolUse", {"session_id": "s-1", "beacon_timestamp": moment.isoformat()}
+    )
+    assert event["timestamp"] == moment.isoformat()
+    assert IngestEvent.model_validate(event).timestamp == moment
+
+
 # --- end to end: the real script against a fake Beacon ------------------------
 
 
@@ -571,6 +769,28 @@ def test_no_capabilities_means_no_header_and_nothing_printed(
     assert (done.returncode, done.stdout) == (0, "")
     headers, _ = fake_beacon.seen[0]  # type: ignore[attr-defined]
     assert "X-Beacon-Hook-Output" not in headers
+
+
+def test_an_omp_hook_reports_as_omp_with_its_own_switches(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, CONTEXT_ANSWER)  # type: ignore[attr-defined]
+    moment = (datetime.now(UTC) - timedelta(minutes=3)).replace(microsecond=0)
+    done = _run_hook(
+        fake_beacon,
+        tmp_path,
+        "SessionStart",
+        {"session_id": "s", "cwd": "/w", "beacon_timestamp": moment.isoformat()},
+        BEACON_TOOL="omp",
+        BEACON_HOOK_CONTEXT="0",  # Claude Code's switch: ignored for omp
+        BEACON_PERMISSIONS="1",
+        BEACON_OMP_DIRECTIVES="1",
+    )
+    assert done.returncode == 0
+    assert done.stdout.splitlines() == [json.dumps(CONTEXT_ANSWER["hook_output"])]
+    headers, body = fake_beacon.seen[0]  # type: ignore[attr-defined]
+    assert headers["X-Beacon-Hook-Output"] == "context,directives"
+    assert (body["tool"], body["timestamp"]) == ("omp", moment.isoformat())
 
 
 PERMISSION = {"session_id": "s", "tool_name": "Bash", "tool_input": {"command": "make"}}

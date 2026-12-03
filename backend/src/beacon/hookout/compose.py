@@ -50,8 +50,9 @@ Capability = Literal["context", "directives", "permissions"]
 CAPABILITIES: frozenset[str] = frozenset(["context", "directives", "permissions"])
 
 # The most a tool accepts as injected context. Claude Code moves anything
-# over 10,000 characters to a file and shows only a preview.
-BUDGETS = {"claude-code": 10_000, "codex": 8_000}
+# over 10,000 characters to a file and shows only a preview; omp gets the same
+# budget (the reporter refuses anything longer anyway).
+BUDGETS = {"claude-code": 10_000, "omp": 10_000, "codex": 8_000}
 DEFAULT_BUDGET = 6_000
 
 # Per SQL statement a contributor runs (Postgres statement_timeout).
