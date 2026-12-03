@@ -33,6 +33,11 @@ PUBLIC_PREFIXES = ("/reporter/", "/api/reporter/")  # the reporter's own source 
 # Routes that read who is calling from the body: they need a well-formed body
 # before they get as far as the credential check.
 NEEDS_BODY = {"/events", "/api/events"}
+# Routes a reporter calls with the ingest credentials, naming its machine in
+# the query: like NEEDS_BODY, they need that before the credential check. They
+# are machine routes; which tokens they take is tested in
+# test_session_waiting_replies.py.
+NEEDS_QUERY = {"/api/sessions/x/waiting-replies": {"machine": "x"}}
 
 REFUSALS = {401, 403}
 
@@ -99,7 +104,7 @@ def test_every_non_public_route_refuses_anonymous_callers(settings: Settings) ->
             if _is_public(path):
                 continue
             body = make_event() if path in NEEDS_BODY else None
-            response = client.request(method, path, json=body)
+            response = client.request(method, path, json=body, params=NEEDS_QUERY.get(path))
             if response.status_code not in REFUSALS:
                 open_routes.append(f"{method} {path} -> {response.status_code}")
     assert not open_routes, "routes that answered an anonymous caller:\n" + "\n".join(open_routes)
@@ -144,7 +149,7 @@ MACHINE_PREFIXES = ("/events", "/api/events", "/machine", "/api/machine", "/mcp"
 
 
 def _machine_may_call(path: str) -> bool:
-    return path.startswith(MACHINE_PREFIXES) or "/ledger" in path
+    return path.startswith(MACHINE_PREFIXES) or "/ledger" in path or path in NEEDS_QUERY
 
 
 def test_a_machine_token_reaches_only_the_routes_meant_for_machines(settings: Settings) -> None:
@@ -179,7 +184,7 @@ def test_the_shared_ingest_secret_reaches_only_ingest(settings: Settings) -> Non
     with TestClient(app) as client:
         headers = {**auth_for(event), "X-Beacon-Session": event["session_id"]}
         for method, path in _calls(app):
-            if _is_public(path) or path in NEEDS_BODY:
+            if _is_public(path) or path in NEEDS_BODY or path in NEEDS_QUERY:
                 continue
             response = client.request(method, path, headers=headers)
             if response.status_code not in REFUSALS:

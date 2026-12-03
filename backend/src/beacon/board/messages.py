@@ -53,6 +53,9 @@ from beacon.realtime.bus import notify
 MAX_PENDING = 20
 # The panel's list of a session's replies; every pending one is always in it.
 LIST_LIMIT = 50
+# How many waiting reply ids a session's reporter is told about. It only
+# needs to know that one is waiting; the ids let it wake a session once per reply.
+WAITING_LIMIT = 10
 
 _KIND = DirectiveKind.OPERATOR_MESSAGE.value
 
@@ -183,6 +186,35 @@ async def recent(db: AsyncSession, session_id: str) -> list[Directive]:
         .limit(LIST_LIMIT)
     )
     return sorted(rows, key=lambda row: (row.created_at, row.directive_id), reverse=True)
+
+
+async def waiting(
+    db: AsyncSession, session_id: str, *, machine: str, settings: Settings
+) -> list[str]:
+    """Ids of the session's replies still waiting for a hook, oldest first,
+    at most ``WAITING_LIMIT``. A read only: nothing is claimed or recorded.
+
+    The session's own reporter asks, to wake an idle session so its next
+    hook carries the reply. The answer is empty for a session that is not
+    on ``machine``, whether it is unknown or another machine's, so it never
+    tells which one it is. It is empty while directives are off too: no hook
+    would carry the reply, so waking the session would be pointless.
+    """
+    if not settings.directives_enabled:
+        return []
+    ids = await db.scalars(
+        select(Directive.directive_id)
+        .join(AgentSession, AgentSession.session_id == Directive.session_id)
+        .where(
+            Directive.session_id == session_id,
+            AgentSession.machine == machine,
+            Directive.kind == _KIND,
+            _pending(utcnow()),
+        )
+        .order_by(Directive.created_at, Directive.directive_id)
+        .limit(WAITING_LIMIT)
+    )
+    return list(ids)
 
 
 async def cancel(db: AsyncSession, actor: Principal, session_id: str, message_id: str) -> Directive:
