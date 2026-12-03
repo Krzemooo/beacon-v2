@@ -282,6 +282,16 @@ test("what the parser does not recognise stays plain text", () => {
   expect(plain("a | b in the middle")).toBe("a | b in the middle");
 });
 
+test("a page that wants headings gets them with their level; the plain text has no hashes", () => {
+  const blocks = parseMarkdown("# Title\n\n### Deeper **x**", { headings: true });
+
+  expect(blocks).toEqual([
+    { kind: "heading", level: 1, inlines: [{ kind: "text", text: "Title" }] },
+    { kind: "heading", level: 3, inlines: [{ kind: "text", text: "Deeper **x**" }] },
+  ]);
+  expect(plainLines(blocks)).toEqual(["Title", "Deeper **x**"]);
+});
+
 test("paragraphs, headings, lists and a fence become blocks", () => {
   expect(parseMarkdown("# Title\n\nFirst\nsecond line\n\n- one\n- **two**\n\n1. a\n2. b")).toEqual([
     { kind: "paragraph", inlines: [{ kind: "bold", children: [{ kind: "text", text: "Title" }] }] },

@@ -452,6 +452,8 @@ export type Inline =
 
 export type Block =
   | { kind: "paragraph"; inlines: Inline[] }
+  // Only with `parseMarkdown(text, { headings: true })`; otherwise a heading is a bold paragraph.
+  | { kind: "heading"; level: number; inlines: Inline[] }
   | { kind: "list"; ordered: boolean; items: Inline[][] }
   | { kind: "table"; header: Inline[][]; rows: Inline[][][] }
   | { kind: "pre"; text: string };
@@ -489,7 +491,7 @@ export function parseInline(line: string, allowBold = true): Inline[] {
 }
 
 const FENCE = /^```/;
-const HEADING = /^#{1,6}\s+(.*)$/;
+const HEADING = /^(#{1,6})\s+(.*)$/;
 const LIST_ITEM = /^([-*+]|\d+[.)])\s+(.*)$/;
 const RULE = /^(?:-{3,}|\*{3,}|_{3,})$/;
 
@@ -521,8 +523,12 @@ function rowInlines(cells: string[]): Inline[] {
  * not recognise stays plain text. A table is a table only when its second
  * row is the `|---|---|` separator (a message cut by the server often is
  * not); otherwise each row becomes a line `cell · cell`.
+ *
+ * A heading is a bold paragraph, which suits a message squeezed into a list
+ * row. A page that shows the text as a document asks for `headings: true` and
+ * gets heading blocks that keep their level.
  */
-export function parseMarkdown(source: string): Block[] {
+export function parseMarkdown(source: string, { headings = false } = {}): Block[] {
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
   let paragraph: string[] = [];
@@ -561,8 +567,12 @@ export function parseMarkdown(source: string): Block[] {
       blocks.push({ kind: "pre", text: code.join("\n") });
     } else if (HEADING.test(line)) {
       flushParagraph();
-      const content = HEADING.exec(line)![1];
-      blocks.push({ kind: "paragraph", inlines: [{ kind: "bold", children: parseInline(content, false) }] });
+      const [, hashes, content] = HEADING.exec(line)!;
+      if (headings) {
+        blocks.push({ kind: "heading", level: hashes.length, inlines: parseInline(content, false) });
+      } else {
+        blocks.push({ kind: "paragraph", inlines: [{ kind: "bold", children: parseInline(content, false) }] });
+      }
       i += 1;
     } else if (line.startsWith("|")) {
       flushParagraph();
@@ -623,6 +633,9 @@ export function plainLines(blocks: Block[]): string[] {
   const lines: string[] = [];
   for (const block of blocks) {
     switch (block.kind) {
+      case "heading":
+        lines.push(inlineText(block.inlines));
+        break;
       case "paragraph":
         // Soft line breaks inside a paragraph read as spaces.
         lines.push(inlineText(block.inlines).replace(/\s*\n\s*/g, " "));

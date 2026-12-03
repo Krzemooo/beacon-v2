@@ -1,46 +1,14 @@
 import { useId, useState } from "react";
 import { parseMarkdown, type EventDescription, type StepError } from "../../eventText";
-import { CutMark, Markdown, PathText } from "./EventParts";
+import { Markdown, isLongProse } from "../Markdown";
+import { ShowMoreButton } from "../ShowMoreButton";
+import { CutMark, PathText } from "./EventParts";
 
 /** How many lines of a long command show before "Show N more lines". */
 export const CLAMP_LINES = 3;
 
-/**
- * A prompt or an answer shows this many lines (about; the CSS clamps by
- * height, because a paragraph wraps) before "Show more". A text longer than
- * PROSE_CLAMP_CHARS is clamped even with few lines: one long paragraph is one line here.
- */
-export const PROSE_CLAMP_LINES = 12;
-const PROSE_CLAMP_CHARS = 1200;
-
 function moreLabel(hidden: number): string {
   return `Show ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
-}
-
-function ShowMoreButton({
-  open,
-  controls,
-  onToggle,
-  label,
-  openLabel,
-}: {
-  open: boolean;
-  controls: string;
-  onToggle: () => void;
-  label: string;
-  openLabel: string;
-}) {
-  return (
-    <button
-      type="button"
-      className="btn-link btn-sm step-more"
-      aria-expanded={open}
-      aria-controls={controls}
-      onClick={onToggle}
-    >
-      {open ? openLabel : label}
-    </button>
-  );
 }
 
 /** A shell command: `$ command`, the first lines only until "Show N more lines" opens it all. */
@@ -144,7 +112,7 @@ function Prose({
   const [open, setOpen] = useState(false);
   const id = useId();
   if (d.text === "") return null;
-  const long = d.detailLines.length > PROSE_CLAMP_LINES || d.text.length > PROSE_CLAMP_CHARS;
+  const long = isLongProse(d.detailLines.length, d.text.length);
   const clamped = clamp && long;
   const body = (
     <div id={id} className={clamped && !open ? "prose prose-clamped" : "prose"}>

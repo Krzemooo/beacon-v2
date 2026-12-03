@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api, type TaskDetail, type TaskStatus } from "../api/client";
 import { AssignDialog } from "../components/AssignDialog";
+import { MarkdownText } from "../components/Markdown";
 import { StatusPill } from "../components/StatusPill";
 import { TaskForm } from "../components/TaskForm";
 import { TaskStatusChip } from "../components/TaskStatusChip";
@@ -85,20 +86,22 @@ function Detail({ task }: { task: TaskDetail }) {
       <Grants task={task} />
       <div className="panel">
         <h2>Brief</h2>
-        {/* Plain text in a <pre>: React escapes it, so nothing in it is markup. */}
-        <pre className="text">{task.brief}</pre>
+        <MarkdownText text={task.brief} />
         {task.acceptance && (
           <>
             <h2>Acceptance criteria</h2>
-            <pre className="text">{task.acceptance}</pre>
+            <MarkdownText text={task.acceptance} />
           </>
         )}
       </div>
-      {task.result !== null && (
+      {task.result?.trim() && (
         <div className="panel">
           <h2>Result</h2>
-          <p className="hint">Written by the session or a human; shown as plain text.</p>
-          <pre className="text">{task.result}</pre>
+          <p className="hint">
+            Written by the session or a human; formatted as Markdown, with the raw text under Show
+            raw text.
+          </p>
+          <MarkdownText text={task.result} />
         </div>
       )}
       <StatusActions task={task} />
