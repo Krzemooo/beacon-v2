@@ -663,9 +663,13 @@ def test_the_inbox_receives_the_auth_line_and_the_fixed_text_only(
 def test_an_inbox_that_is_gone_says_so(wake: ModuleType, short_dir: Path) -> None:
     assert wake.post_wake(str(short_dir / "missing.sock"), "t") == wake.GONE
 
-    closed = Inbox(str(short_dir / "closed.sock"))
-    closed.close()  # the file stays, nobody listens: a crashed session
-    assert wake.post_wake(closed.path, "t") == wake.GONE
+    # A crashed session: the socket file stays, nobody listens. Bound and closed without a
+    # thread inside accept(): on Linux a listener another thread still waits on keeps accepting
+    # connections after close(), which made this test depend on timing.
+    crashed = str(short_dir / "crashed.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stale:
+        stale.bind(crashed)
+    assert wake.post_wake(crashed, "t") == wake.GONE
 
 
 # --- end to end: the hook wrapper starts the real watcher ---------------------------
