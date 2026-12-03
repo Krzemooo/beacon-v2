@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Claude Code hook -> Beacon reporter. Usage (from settings.json): beacon-hook.sh <HookType>
+# omp's extension also runs `beacon-hook.sh @waiting` (not a hook): it prints
+# {"waiting": [reply ids]}, the operator's replies waiting for the idle session
+# named on stdin.
 #
 # Exists so the credential lives in ~/.beacon/env and ~/.beacon/token (mode
 # 0600), not in settings.json, which is readable by everyone and often shared.
@@ -23,6 +26,17 @@ fi
 # ${1:-}: under `set -u` a bare $1 with no argument would abort non-zero.
 HOOK_TYPE="${1:-}"
 [ -n "$HOOK_TYPE" ] || exit 0
+
+if [ "$HOOK_TYPE" = "@waiting" ]; then
+  # The extension always expects one JSON line, so a missing python3 or
+  # reporter answers "nothing is waiting" rather than nothing at all.
+  if command -v python3 >/dev/null 2>&1 && [ -f "$REPORTER" ]; then
+    python3 "$REPORTER" waiting && exit 0
+  fi
+  echo '{"waiting": []}'
+  exit 0
+fi
+
 command -v python3 >/dev/null 2>&1 || exit 0
 [ -f "$REPORTER" ] || exit 0
 

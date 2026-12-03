@@ -1125,6 +1125,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/waiting-replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waiting Replies
+         * @description Ids of the operator's replies still waiting for this session's next
+         *     hook, oldest first, at most 10. Read only; machine credentials only.
+         */
+        get: operations["waiting_replies_api_sessions__session_id__waiting_replies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/action-policies": {
         parameters: {
             query?: never;
@@ -2864,6 +2885,11 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** WaitingReplies */
+        WaitingReplies: {
+            /** Message Ids */
+            message_ids: string[];
         };
     };
     responses: never;
@@ -5033,6 +5059,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionMessage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    waiting_replies_api_sessions__session_id__waiting_replies_get: {
+        parameters: {
+            query: {
+                /** @description the machine the token is for */
+                machine: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingReplies"];
                 };
             };
             /** @description Validation Error */

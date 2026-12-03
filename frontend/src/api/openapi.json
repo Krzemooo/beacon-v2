@@ -5141,6 +5141,24 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "WaitingReplies": {
+        "additionalProperties": false,
+        "properties": {
+          "message_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Message Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "message_ids"
+        ],
+        "title": "WaitingReplies",
+        "type": "object"
       }
     }
   },
@@ -9058,6 +9076,80 @@
         "summary": "Cancel Message",
         "tags": [
           "sessions"
+        ]
+      }
+    },
+    "/api/sessions/{session_id}/waiting-replies": {
+      "get": {
+        "description": "Ids of the operator's replies still waiting for this session's next\nhook, oldest first, at most 10. Read only; machine credentials only.",
+        "operationId": "waiting_replies_api_sessions__session_id__waiting_replies_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "the machine the token is for",
+            "in": "query",
+            "name": "machine",
+            "required": true,
+            "schema": {
+              "description": "the machine the token is for",
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Machine",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingReplies"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Waiting Replies",
+        "tags": [
+          "ingest"
         ]
       }
     },
