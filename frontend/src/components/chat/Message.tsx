@@ -1,8 +1,22 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import type { ChatMessage } from "../../api/chat";
 import { shortTime, toolFailed, toolPreview } from "../../chat";
+import { parseMarkdown } from "../../eventText";
+import { Markdown } from "../Markdown";
 import { DotIcon, SparkleIcon } from "../icons";
 import { ToolCallRow } from "./ToolCallRow";
+
+/**
+ * The model's answer as formatted Markdown. The model writes Markdown, and
+ * what it writes may echo untrusted session text, so it goes through the same
+ * text-only parser as every other reported text: no HTML, no links. `tail` is
+ * the streaming cursor, which stays at the end of the last block while the
+ * answer grows (an unfinished fence or table is read as far as it goes).
+ */
+export function ChatMarkdown({ text, tail }: { text: string; tail?: ReactNode }) {
+  const blocks = useMemo(() => parseMarkdown(text, { headings: true }), [text]);
+  return <Markdown blocks={blocks} tail={tail} />;
+}
 
 /**
  * An answer of the orchestrator: the avatar mark, "Orchestrator · model ·
@@ -90,7 +104,7 @@ export function StoredMessage({ message }: { message: ChatMessage }) {
   }
   return (
     <OrchestratorMessage model={message.model} at={message.created_at} state={message.state}>
-      {message.content}
+      <ChatMarkdown text={message.content ?? ""} />
     </OrchestratorMessage>
   );
 }

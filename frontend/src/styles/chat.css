@@ -183,6 +183,10 @@
 .msg-orchestrator .msg-body {
   font-size: 0.9375rem;
 }
+/* The answer is Markdown: its blocks have their own spacing, so the raw text's pre-wrap would double it. */
+.msg-orchestrator .msg-body .md {
+  white-space: normal;
+}
 .msg-user {
   align-self: flex-end;
   max-width: min(36rem, 80%);

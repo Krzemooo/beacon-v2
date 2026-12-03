@@ -84,16 +84,138 @@ test("allowing a tool posts the chosen tool", async () => {
   );
 });
 
-test("the result is shown as plain text, never as markup", async () => {
-  const evil = '<img src=x onerror="alert(1)"><b>bold</b>';
+/** The formatted text of a card (the raw-text copy under "Show raw text" is left out). */
+function formatted(card: HTMLElement): HTMLElement {
+  return card.querySelector<HTMLElement>(".prose")!;
+}
+
+/** Opens a task page whose result is `result` and returns the Result card (the body when it has none). */
+async function resultCard(result: string | null): Promise<HTMLElement> {
   routeFetch({
-    "GET /api/tasks/t1": () => json(200, task({ status: "review", result: evil })),
+    "GET /api/tasks/t1": () => json(200, task({ status: "review", result })),
     "GET /api/tasks/t1/assignments": () => json(200, []),
   });
-  const { container } = renderWithProviders("/tasks/t1");
-  expect(await screen.findByText(evil)).toBeInTheDocument();
-  expect(container.querySelector("img")).toBeNull();
-  expect(container.querySelector("b")).toBeNull();
+  renderWithProviders("/tasks/t1");
+  await screen.findByRole("heading", { name: "Brief" });
+  if (!result?.trim()) return document.body;
+  return (await screen.findByRole("heading", { name: "Result" })).closest(".panel") as HTMLElement;
+}
+
+const REPORT = [
+  "# Done",
+  "",
+  "Fixed the **flaky** test in `test_x`.",
+  "",
+  "1. found the race",
+  "2. added a lock",
+  "",
+  "| Check | Outcome |",
+  "|---|---|",
+  "| ruff | ok |",
+  "| mypy | ok |",
+  "",
+  "```",
+  "make test",
+  "```",
+].join("\n");
+
+test("the result is formatted as markdown: heading, list, table and code", async () => {
+  const card = await resultCard(REPORT);
+
+  expect(within(card).getByRole("heading", { name: "Done" })).toBeInTheDocument();
+  expect(within(card).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(card).getByRole("table")).toBeInTheDocument();
+  expect(within(card).getAllByRole("row")).toHaveLength(3);
+  expect(within(card).getByRole("columnheader", { name: "Check" })).toBeInTheDocument();
+  expect(within(card).getByText("test_x").tagName).toBe("CODE");
+  expect(within(card).getByText("flaky").tagName).toBe("STRONG");
+  expect(within(card).getByText("make test").tagName).toBe("PRE");
+});
+
+test("a hostile result is text only: no element, no link", async () => {
+  const hostile = [
+    '<img src=x onerror="alert(1)">',
+    "",
+    "[click me](javascript:alert(1))",
+    "",
+    "<script>alert(1)</script>",
+  ].join("\n");
+
+  const card = await resultCard(hostile);
+
+  const text = within(formatted(card));
+  expect(text.getByText('<img src=x onerror="alert(1)">')).toBeInTheDocument();
+  expect(text.getByText("<script>alert(1)</script>")).toBeInTheDocument();
+  expect(text.getByText(/click me/)).toBeInTheDocument();
+  expect(card.querySelector("img, script, a, [onerror]")).toBeNull();
+  expect(within(card).queryByRole("link")).not.toBeInTheDocument();
+});
+
+test("the raw text of the result is one click away, exactly as written", async () => {
+  const card = await resultCard(REPORT);
+
+  const summary = within(card).getByText("Show raw text");
+  await userEvent.click(summary);
+
+  expect(summary.closest("details")).toHaveProperty("open", true);
+  expect(summary.closest("details")!.querySelector("pre")!.textContent).toBe(REPORT);
+});
+
+test("a long result is clamped until Show more, and Show less clamps it again", async () => {
+  const long = Array.from({ length: 40 }, (_, i) => `- point ${i + 1}`).join("\n");
+  const card = await resultCard(long);
+  const more = within(card).getByRole("button", { name: "Show more" });
+  const body = document.getElementById(more.getAttribute("aria-controls")!)!;
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(body).toHaveClass("prose-clamped");
+
+  await userEvent.click(more);
+
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  expect(more).toHaveTextContent("Show less");
+  expect(body).not.toHaveClass("prose-clamped");
+
+  await userEvent.click(more);
+
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(body).toHaveClass("prose-clamped");
+});
+
+test("a short result has nothing to expand", async () => {
+  const card = await resultCard("All good.");
+
+  expect(within(formatted(card)).getByText("All good.")).toBeInTheDocument();
+  expect(within(card).queryByRole("button", { name: /Show (more|less)/ })).not.toBeInTheDocument();
+});
+
+test("a result at the size limit renders all of its table", async () => {
+  const rows = Array.from({ length: 240 }, (_, i) => `| row ${i} | ok |`);
+  const result = ["| Name | Outcome |", "|---|---|", ...rows].join("\n");
+  expect(result.length).toBeGreaterThan(3000);
+
+  const card = await resultCard(result);
+
+  expect(within(card).getAllByRole("row")).toHaveLength(241);
+});
+
+test.each([null, "", "  \n "])("a task without a result (%j) shows no Result card", async (result) => {
+  await resultCard(result);
+
+  expect(screen.queryByRole("heading", { name: "Result" })).not.toBeInTheDocument();
+});
+
+test("the brief and the acceptance criteria are formatted as markdown too", async () => {
+  routeFetch({
+    "GET /api/tasks/t1": () =>
+      json(200, task({ brief: "Steps:\n\n- one\n- two", acceptance: "1. tests pass\n2. lint clean" })),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+  });
+  renderWithProviders("/tasks/t1");
+
+  const brief = (await screen.findByRole("heading", { name: "Brief" })).closest(".panel") as HTMLElement;
+
+  expect(within(brief).getAllByRole("listitem")).toHaveLength(4);
+  expect(within(brief).getAllByText("Show raw text")).toHaveLength(2);
 });
 
 test("offers only the moves the server allows, and shows a 409", async () => {
@@ -167,8 +289,9 @@ test("shows the task's facts, brief and a way back to the board", async () => {
   expect(screen.getByText("Machine").nextElementSibling).toHaveTextContent("any");
   expect(screen.getByText("Attempts").nextElementSibling).toHaveTextContent("1/3");
   expect(screen.getByRole("link", { name: "t0" })).toHaveAttribute("href", "/tasks/t0");
-  expect(screen.getByText("Find out why test_x fails.")).toBeInTheDocument();
-  expect(screen.getByText("All tests pass.")).toBeInTheDocument();
+  const brief = (await screen.findByRole("heading", { name: "Brief" })).closest(".panel") as HTMLElement;
+  expect(brief).toHaveTextContent("Find out why test_x fails.");
+  expect(brief).toHaveTextContent("All tests pass.");
   expect(screen.getByRole("link", { name: /Back to tasks/ })).toHaveAttribute("href", "/tasks");
 });
 

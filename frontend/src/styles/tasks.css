@@ -293,6 +293,10 @@
   text-transform: uppercase;
   color: var(--muted);
 }
+/* A second text under the first in one card (Brief, then Acceptance criteria). */
+.task-page .panel > .md-text + h2 {
+  margin-top: 1rem;
+}
 .task-back {
   font-size: 0.8125rem;
   color: var(--muted);

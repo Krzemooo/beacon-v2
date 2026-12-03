@@ -282,6 +282,32 @@ test("what the parser does not recognise stays plain text", () => {
   expect(plain("a | b in the middle")).toBe("a | b in the middle");
 });
 
+test("a page that wants headings gets them with their level; the plain text has no hashes", () => {
+  const blocks = parseMarkdown("# Title\n\n### Deeper **x**", { headings: true });
+
+  expect(blocks).toEqual([
+    { kind: "heading", level: 1, inlines: [{ kind: "text", text: "Title" }] },
+    {
+      kind: "heading",
+      level: 3,
+      inlines: [
+        { kind: "text", text: "Deeper " },
+        { kind: "bold", children: [{ kind: "text", text: "x" }] },
+      ],
+    },
+  ]);
+  expect(plainLines(blocks)).toEqual(["Title", "Deeper x"]);
+});
+
+test("bold inside a heading is bold in both forms, never literal asterisks", () => {
+  const line = "### \u2705 **Rules** of work";
+  const asHeading = parseMarkdown(line, { headings: true });
+  expect(plainLines(asHeading)).toEqual(["\u2705 Rules of work"]);
+  const asParagraph = parseMarkdown(line);
+  expect(plainLines(asParagraph)).toEqual(["\u2705 Rules of work"]);
+  expect(JSON.stringify(asParagraph)).not.toContain("**");
+});
+
 test("paragraphs, headings, lists and a fence become blocks", () => {
   expect(parseMarkdown("# Title\n\nFirst\nsecond line\n\n- one\n- **two**\n\n1. a\n2. b")).toEqual([
     { kind: "paragraph", inlines: [{ kind: "bold", children: [{ kind: "text", text: "Title" }] }] },

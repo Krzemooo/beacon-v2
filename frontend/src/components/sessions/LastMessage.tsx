@@ -1,6 +1,7 @@
 import type { SessionDetail } from "../../api/client";
 import { describeEvent, type EventDescription } from "../../eventText";
 import { describeMessage, shownMessage } from "../../sessions";
+import { RawText } from "../Markdown";
 import { EventContent } from "./EventContent";
 import { KindChip } from "./EventParts";
 
@@ -74,10 +75,7 @@ function Body({
     <>
       <EventContent description={description} clamp={false} />
       {description.truncated && <p className="hint last-cut">Cut by the reporter.</p>}
-      <details className="raw-text">
-        <summary>Show raw text</summary>
-        <pre>{message}</pre>
-      </details>
+      <RawText text={message} />
     </>
   );
 }
