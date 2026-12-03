@@ -179,7 +179,7 @@ would take for a file.
   our tests against a Beacon on the same machine, including an `omp -p` prompt and an rpc prompt sent
   right after start, whose model saw the start's answer.
 - **The identity note**: `Beacon session id of this omp session: <id>. The Beacon MCP tools
-  (task_report, ledger_*, ...) take it as their session_id argument.` It is written by the
+  (task_report, ledger_*, ...) take it as their `session_id` argument (`--session-id <id>` when you call one as a command).` It is written by the
   extension, not by Beacon, once per session id, and only when Beacon's MCP tools (`mcp__beacon_*`)
   are there; when they connect late, it comes with the first prompt that finds them. The installer's
   MCP entry authenticates as the machine, so those tools need the session id as an argument, and

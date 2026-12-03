@@ -1212,7 +1212,8 @@ export const CUSTOM_TYPE = "beacon";
 export function identityNote(sessionId: string): string {
 	return (
 		`Beacon session id of this omp session: ${sessionId}. ` +
-		"The Beacon MCP tools (task_report, ledger_*, ...) take it as their `session_id` argument."
+		"The Beacon MCP tools (task_report, ledger_*, ...) take it as their `session_id` argument " +
+		"(`--session-id <id>` when you call one as a command)."
 	);
 }
 
