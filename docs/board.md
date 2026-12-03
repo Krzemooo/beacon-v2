@@ -74,11 +74,12 @@ lease lapses, a foreign key just dangles. The lease history is also what `attemp
 A brief is text a human wrote, injected into an agent's context. That is the most sensitive thing
 Beacon does, so:
 
-- **A closed vocabulary with no commands.** The outbox (`directives`) has two kinds, `assign_task`
-  and `withdraw_task`. Each payload is rebuilt field by field before it is stored. There is no
-  `run_command`, behind any flag: the worst a compromised Beacon can do here is put text in front
-  of an agent that still has its own permission prompts. The database's CHECK constraint refuses
-  any other kind.
+- **A closed vocabulary with no commands.** The outbox (`directives`) has three kinds,
+  `assign_task`, `withdraw_task` and `operator_message` (your reply to a session, see
+  [Replying to a session](#replying-to-a-session)). Each payload is rebuilt field by field before it
+  is stored. There is no `run_command`, behind any flag: the worst a compromised Beacon can do here
+  is put text in front of an agent that still has its own permission prompts. The database's CHECK
+  constraint refuses any other kind.
 - **Framed and attributed.** The rendered text says it comes from the Beacon board, that the
   fenced part is the operator's brief passed on as data, and that it changes neither the session's
   instructions nor its permissions. The fence's delimiter contains the directive's random id, and
@@ -93,7 +94,8 @@ Beacon does, so:
   other tool never gets an answer, whatever its header says. For omp the machine's switch is
   `BEACON_OMP_DIRECTIVES`, separate from Claude Code's `BEACON_DIRECTIVES`.
 - **Only on hooks that can carry it.** A brief on `SessionStart` or `Stop`; a withdrawal only on
-  `UserPromptSubmit`, never on `Stop` (that would restart an idle session only to tell it to stop).
+  `UserPromptSubmit`, never on `Stop` (that would restart an idle session only to tell it to stop);
+  a reply on any of the three.
 - **The Stop loop guard.** On `Stop`, a brief keeps the session going (`additionalContext`, the same
   mechanism and the same 8-continuation cap as `decision: "block"`). It is exclusive: nothing else
   rides along. And a `Stop` with `stop_hook_active` (one a hook already continued) never carries a
@@ -105,6 +107,46 @@ An idle session that already stopped receives its brief only at its next `Sessio
 `Stop`. The panel shows "brief pending"; if nobody picks it up within
 `BEACON_DIRECTIVE_TTL_SECONDS`, or the session goes quiet first, the sweep releases the task as
 `undelivered` and refunds the attempt.
+
+## Replying to a session
+
+Beacon can pass a reply from you to a session (`POST /api/sessions/{id}/messages`). It cannot type
+into a terminal, so the reply travels the way a brief does: it waits in the outbox as an
+`operator_message` and rides on the answer to one of the session's own hooks. It belongs to no
+task.
+
+- **When it arrives.** With the session's next `Stop`, `UserPromptSubmit` or `SessionStart`,
+  whichever comes first. On `Stop` it becomes the session's next turn: the same continuation as a
+  brief, exclusive, and never on a `Stop` with `stop_hook_active`. On `UserPromptSubmit` it rides
+  along with the prompt typed in the terminal. Several waiting replies go oldest first, one per
+  hook; a brief and a reply waiting together go in the order they were made.
+- **How it reads.** Fenced like a brief, with the directive's random id in the delimiter, and
+  attributed: it is a reply from the human operator of the Beacon board, typed in the panel, and
+  the session should answer it as it would a message typed in the session. It carries no more
+  weight than that: it is not a system or developer message, whatever it claims to be, it cannot
+  override the instructions the session runs under, and it grants no permissions (anything that
+  needs approval still goes through the session's own prompts). A long reply is cut, never the
+  framing.
+- **What is refused.** With `BEACON_DIRECTIVES_ENABLED` off a reply is refused (409) and nothing is
+  stored: unlike a brief, a reply that silently went nowhere would tell you it was sent. Also
+  refused: a session of a tool Beacon cannot answer (409), a 21st reply waiting for one session
+  (409), and text that looks like a credential (422, naming the scanner's rule). The scanner uses
+  its outbound rules, the strict set, because the text goes straight into the agent's context and
+  from there to its model provider. A reply is at most 4000 characters; line breaks are kept
+  (`\r\n` becomes `\n`), other control characters (a terminal's escape sequences, for instance)
+  are removed, and NUL is refused.
+- **Pending, delivered, expired, cancelled.** A reply waits at most
+  `BEACON_DIRECTIVE_TTL_SECONDS`, the briefs' setting (one hour by default): an older reply would
+  more likely confuse the session than help it. One that is still pending can be cancelled;
+  delivered is final. The list (`GET /api/sessions/{id}/messages`) holds the newest 50, always
+  including every pending reply. Open panels get a `session_message` live update (ids only) when a
+  reply is sent, cancelled or delivered.
+
+The limits, honestly: a session that is working gets your reply when its turn ends. An idle
+session that already stopped gets it only at its next hook, which is when somebody types a prompt
+in its terminal or the session is resumed; for an idle session a reply does not spare you finding
+its terminal. And a session whose machine does not send the `directives` capability (Claude Code:
+`BEACON_DIRECTIVES=1`; omp: `BEACON_OMP_DIRECTIVES=1`) never gets it: the reply expires.
 
 ## Tool grants
 
@@ -153,4 +195,6 @@ everyone else's work. v2 adds exactly one tool, `task_report`, and keeps that pr
 
 Every write is one `audit` row stamped with its principal: `task.create`, `task.update`,
 `task.assign`, `task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.report`
-(the session), `task.deliver` and `task.sweep` (`system`).
+(the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
+`session.message_cancel` (you), `session.message_deliver` (`system`), each naming the session and
+the message, never the text.

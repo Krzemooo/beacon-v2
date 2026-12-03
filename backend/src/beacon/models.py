@@ -503,6 +503,8 @@ class Directive(Base):
             postgresql_where=text("delivered_at IS NULL AND cancelled_at IS NULL"),
         ),
         Index("ix_directives_task_id", "task_id"),
+        # A session's replies, newest first (the panel's list of them).
+        Index("ix_directives_session_id_created_at", "session_id", "created_at"),
         CheckConstraint(f"kind IN {_in([k.value for k in DirectiveKind])}", name="kind"),
         CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
     )

@@ -293,7 +293,7 @@ def test_reassigning_to_the_same_session_drops_a_stale_withdrawal(
 
 
 def test_the_vocabulary_has_no_command_kind(settings: Settings) -> None:
-    assert {k.value for k in DirectiveKind} == {"assign_task", "withdraw_task"}
+    assert {k.value for k in DirectiveKind} == {"assign_task", "withdraw_task", "operator_message"}
     assert "run_command" not in directives.ALL_DELIVERY_HOOKS
 
     async def insert(db: Any) -> None:

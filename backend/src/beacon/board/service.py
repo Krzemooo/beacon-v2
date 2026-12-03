@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
 from beacon.auth.principals import SYSTEM, Principal
-from beacon.board import directives, grants
+from beacon.board import directives, grants, messages
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
@@ -710,7 +710,8 @@ async def deliver_next_directive(
     brief is delivered only while its lease is live (checked under the
     task's lock, like every other write). Delivering it records
     ``assignments.delivered_at`` and moves the task ``assigned ->
-    in_progress``, with ``system`` as the actor.
+    in_progress``, with ``system`` as the actor. An operator's reply belongs
+    to no task: claiming it is the whole delivery (``messages``).
     """
     now = utcnow()
     directive = await directives.next_for(db, session_id, hook, now)
@@ -748,6 +749,8 @@ async def deliver_next_directive(
             payload={"session_id": session_id, "event_id": event_id},
         )
         await announce(db, task)
+    if directive.kind == DirectiveKind.OPERATOR_MESSAGE:
+        await messages.record_delivery(db, directive, event_id)
     return directive
 
 
