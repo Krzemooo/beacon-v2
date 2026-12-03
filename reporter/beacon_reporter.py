@@ -4,7 +4,8 @@
 Runs as a subprocess on every hook (including every tool call), so it is
 standard library only, starts fast, and **never** fails or blocks the session
 it reports on: on the `report` path every error is swallowed and the exit
-code is always 0.
+code is always 0. So on the `waiting` path, which omp's extension runs while
+its session is idle to learn whether an operator's reply waits for it.
 
 Setup on a new machine (the panel's "Add machine" gives you this command):
 
@@ -118,6 +119,10 @@ def _float_env(name: str, default: float) -> float:
 # the hard limit above it.
 REQUEST_TIMEOUT_SECONDS = _float_env("BEACON_TIMEOUT", 2.0)
 HOOK_TIMEOUT_SECONDS = 10
+# `waiting` runs every few seconds while an omp session is idle and is killed
+# by the extension soon after; a slow Beacon only means "ask again later", so
+# it never waits longer than this, whatever BEACON_TIMEOUT says.
+WAITING_TIMEOUT_SECONDS = 1.5
 
 # Hook type -> status. Beacon derives the status from the hook name itself;
 # this is sent too, for older servers. It is also the list of hooks that
@@ -456,6 +461,19 @@ def _request(
         return response.status, response.read()
 
 
+def credential(session_id: str) -> str | None:
+    """The token to send for ``session_id``, or None when there is none.
+
+    The machine's own token is preferred; the shared secret is for machines
+    set up the Beacon v1 way, and signs a token for this one session.
+    """
+    if TOKEN_FILE.is_file():
+        return TOKEN_FILE.read_text().strip()
+    if INGEST_SECRET:
+        return mint_ingest_token(MACHINE, session_id, INGEST_SECRET)
+    return None
+
+
 def reporting_tool(env: Any = None) -> str:
     """The agent this run reports for: ``BEACON_TOOL`` if it is a valid name, else Claude Code."""
     env = os.environ if env is None else env
@@ -641,13 +659,8 @@ def cmd_report(args: argparse.Namespace) -> None:
         return
 
     event = build_event(args.hook_type, payload)
-    # Prefer the machine's own token; the shared secret is for machines set
-    # up the Beacon v1 way.
-    if TOKEN_FILE.is_file():
-        token = TOKEN_FILE.read_text().strip()
-    elif INGEST_SECRET:
-        token = mint_ingest_token(event["machine"], event["session_id"], INGEST_SECRET)
-    else:
+    token = credential(event["session_id"])
+    if token is None:
         return  # no credential at all: nothing to do
 
     caps = capabilities()
@@ -667,6 +680,97 @@ def cmd_report(args: argparse.Namespace) -> None:
         # The only write to stdout on this path: Claude Code reads it as the
         # hook's answer, so nothing else may ever be printed here.
         print(json.dumps(output))
+
+
+# --- waiting: has the operator replied to this idle session? -----------------
+# An idle session reports no hooks, so a reply waits for whatever the user types
+# next. omp's extension asks this while its session is idle and, when a reply
+# waits, starts a turn whose UserPromptSubmit hook brings the reply in the usual
+# way. Beacon answers with reply ids only, never their text.
+
+MAX_SESSION_ID = 200  # Beacon's own bound
+MAX_WAITING = 10  # Beacon never names more
+REPLY_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# A real answer is ten short ids; anything longer is not Beacon's answer.
+MAX_WAITING_ANSWER_BYTES = 64 * 1024
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect (urllib then raises HTTPError): following one
+    would send this machine's token on to wherever it points."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _fetch_waiting(url: str, token: str) -> bytes | None:
+    """The body of Beacon's 200 answer, or None for any other status and
+    for a body longer than any real answer. Raises on network errors."""
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=tls_context()), _NoRedirect()
+    )
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    timeout = min(REQUEST_TIMEOUT_SECONDS, WAITING_TIMEOUT_SECONDS)
+    with opener.open(request, timeout=timeout) as response:
+        if response.status != 200:
+            return None
+        # One byte past the limit tells "too long" from "exactly the limit".
+        body: bytes = response.read(MAX_WAITING_ANSWER_BYTES + 1)
+    return body if len(body) <= MAX_WAITING_ANSWER_BYTES else None
+
+
+def checked_waiting(answer: Any) -> list[str]:
+    """The reply ids in Beacon's answer if it has exactly the expected shape, else []."""
+    if not isinstance(answer, dict) or set(answer.keys()) != {"message_ids"}:
+        return []
+    ids = answer["message_ids"]
+    if not isinstance(ids, list) or len(ids) > MAX_WAITING:
+        return []
+    if not all(isinstance(i, str) and REPLY_ID.fullmatch(i) for i in ids):
+        return []
+    return ids
+
+
+def waiting_replies(beacon_url: str, payload: Any) -> list[str]:
+    """Ids of the operator's replies waiting for the session in ``payload``.
+
+    [] without asking when this machine does not accept directives (the
+    session's hooks would not carry the reply), when the session id is
+    unusable, or when there is no credential.
+    """
+    if "directives" not in capabilities():
+        return []
+    session_id = payload.get("session_id") if isinstance(payload, dict) else None
+    if not isinstance(session_id, str) or not 0 < len(session_id) <= MAX_SESSION_ID:
+        return []
+    token = credential(session_id)
+    if token is None:
+        return []
+    url = "{}/api/sessions/{}/waiting-replies?{}".format(
+        beacon_url.rstrip("/"),
+        urllib.parse.quote(session_id, safe=""),
+        urllib.parse.urlencode({"machine": MACHINE}),
+    )
+    body = _fetch_waiting(url, token)
+    if body is None:
+        return []
+    return checked_waiting(json.loads(body))
+
+
+def print_waiting(ids: list[str]) -> None:
+    # The only write to stdout on this path, always exactly one line.
+    print(json.dumps({"waiting": ids}))
+
+
+def cmd_waiting(args: argparse.Namespace) -> None:
+    """Read ``{"session_id": ...}`` from stdin and print ``{"waiting": [ids]}``."""
+    try:
+        ids = waiting_replies(args.beacon_url, json.load(sys.stdin))
+    except Exception:
+        # Beacon down or refusing (urllib raises on 4xx/5xx), a bad answer, a
+        # broken stdin: the extension only needs to know nothing is waiting.
+        ids = []
+    print_waiting(ids)
 
 
 def cmd_mcp_headers(args: argparse.Namespace) -> None:
@@ -1258,11 +1362,20 @@ def main() -> None:
     )
     headers.set_defaults(func=cmd_mcp_headers)
 
+    waiting = sub.add_parser(
+        "waiting",
+        help="print the ids of the operator's replies waiting for the session named on stdin",
+    )
+    waiting.set_defaults(func=cmd_waiting)
+
     try:
         args = parser.parse_args()
     except SystemExit:
         # Parsing failed (or --help). If this looks like a hook run, exit 0:
         # exit 2 from a hook tells Claude Code to block the tool call.
+        if "waiting" in sys.argv[1:]:
+            print_waiting([])  # the extension always expects its one line
+            sys.exit(0)
         if "report" in sys.argv[1:]:
             sys.exit(0)
         raise
@@ -1273,7 +1386,7 @@ def main() -> None:
         print(f"{args.command} failed: {exc}", file=sys.stderr)
         sys.exit(1)
     except Exception as exc:
-        if args.command == "report":
+        if args.command in ("report", "waiting"):
             return  # Beacon down, network error, anything: never fail the hook
         print(f"{args.command} failed: {exc}", file=sys.stderr)
         sys.exit(1)

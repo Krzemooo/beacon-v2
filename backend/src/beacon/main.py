@@ -41,6 +41,7 @@ from beacon.api import (
     sessions,
     stream,
     tasks,
+    waiting_replies,
 )
 from beacon.auth.throttle import LoginThrottle
 from beacon.config import Settings, get_settings
@@ -174,6 +175,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth.router,
         sessions.router,
         session_messages.router,
+        waiting_replies.router,
         stream.router,
         machines.panel,
         machines.public,

@@ -685,18 +685,35 @@ def test_the_event_carries_the_agents_own_timestamp(reporter: ModuleType) -> Non
 
 
 class _FakeBeacon(http.server.BaseHTTPRequestHandler):
-    """Answers every POST with the server's ``answer`` and records the request."""
+    """Answers every request with the server's ``answer`` and records it: a
+    POST as (headers, JSON body), a GET as (headers, path with query)."""
 
     def do_POST(self) -> None:  # noqa: N802 (the stdlib's naming)
         length = int(self.headers["Content-Length"])
         self.server.seen.append(  # type: ignore[attr-defined]
             (dict(self.headers), json.loads(self.rfile.read(length)))
         )
-        status, body = self.server.answer  # type: ignore[attr-defined]
+        self._answer()
+
+    def do_GET(self) -> None:  # noqa: N802 (the stdlib's naming)
+        self.server.seen.append((dict(self.headers), self.path))  # type: ignore[attr-defined]
+        self._answer()
+
+    def _answer(self) -> None:
+        # An answer is (status, body) or (status, body, headers). A body of
+        # bytes is sent as it is; anything else as JSON. ``routes`` answers
+        # some paths (without the query) differently from the rest.
+        routes = self.server.routes  # type: ignore[attr-defined]
+        answer = routes.get(self.path.split("?")[0], self.server.answer)  # type: ignore[attr-defined]
+        status, body, headers = (*answer, {})[:3]
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.end_headers()
-        if body is not None:
+        if isinstance(body, bytes):
+            self.wfile.write(body)
+        elif body is not None:
             self.wfile.write(json.dumps(body).encode())
 
     def log_message(self, *args: object) -> None:
@@ -708,6 +725,7 @@ def fake_beacon() -> Iterator[http.server.HTTPServer]:
     server = http.server.HTTPServer(("127.0.0.1", 0), _FakeBeacon)
     server.seen = []  # type: ignore[attr-defined]
     server.answer = (204, None)  # type: ignore[attr-defined]
+    server.routes = {}  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
@@ -979,3 +997,309 @@ def test_the_hook_wrapper_without_python3_is_a_silent_no_op(tmp_path: Path) -> N
         env={"PATH": str(bin_dir), "HOME": str(tmp_path)},
     )
     assert (done.returncode, done.stdout) == (0, "")
+
+
+# --- waiting: is an operator's reply waiting for this session? -----------------
+# omp's extension runs `beacon-hook.sh @waiting` while its session is idle. The
+# answer must always be exactly one JSON line and exit 0: anything that goes
+# wrong means "nothing is waiting", never an error in the session.
+
+OMP_DIRECTIVES = {"BEACON_TOOL": "omp", "BEACON_OMP_DIRECTIVES": "1"}
+NOTHING = '{"waiting": []}'
+
+
+def _waiting_env(server: http.server.HTTPServer, tmp_path: Path, **env: str) -> dict[str, str]:
+    token = tmp_path / "token"
+    token.write_text("bm_test\n")
+    return {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(tmp_path),
+        "BEACON_URL": f"http://127.0.0.1:{server.server_port}",
+        "BEACON_TOKEN_FILE": str(token),
+        "BEACON_MACHINE": "test machine",
+        **env,
+    }
+
+
+def _run_waiting(
+    server: http.server.HTTPServer, tmp_path: Path, stdin: str, **env: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(REPORTER), "waiting"],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=_waiting_env(server, tmp_path, **env),
+    )
+
+
+def test_waiting_prints_the_ids_beacon_names(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, {"message_ids": ["a1b2", "c3d4"]})  # type: ignore[attr-defined]
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s 1/x"}', **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout.splitlines()) == (0, ['{"waiting": ["a1b2", "c3d4"]}'])
+    [(headers, path)] = fake_beacon.seen  # type: ignore[attr-defined]
+    assert path == "/api/sessions/s%201%2Fx/waiting-replies?machine=test+machine"
+    assert headers["Authorization"] == "Bearer bm_test"
+
+
+def test_waiting_signs_a_session_token_without_a_machine_token(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, {"message_ids": []})  # type: ignore[attr-defined]
+    done = _run_waiting(
+        fake_beacon,
+        tmp_path,
+        '{"session_id": "s-1"}',
+        BEACON_TOKEN_FILE=str(tmp_path / "missing"),
+        BEACON_INGEST_SECRET="shared",
+        **OMP_DIRECTIVES,
+    )
+
+    assert done.stdout == NOTHING + "\n"
+    [(headers, _)] = fake_beacon.seen  # type: ignore[attr-defined]
+    token = headers["Authorization"].removeprefix("Bearer ")
+    claims = verify_token(token, "shared", int(time.time()))
+    assert (claims.machine, claims.session_id) == ("test machine", "s-1")
+
+
+def test_claude_codes_own_switch_lets_it_ask_too(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, {"message_ids": ["a1"]})  # type: ignore[attr-defined]
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', BEACON_DIRECTIVES="1")
+
+    assert done.stdout == '{"waiting": ["a1"]}\n'
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {},  # Claude Code without BEACON_DIRECTIVES
+        {"BEACON_TOOL": "omp"},  # omp without BEACON_OMP_DIRECTIVES
+        {"BEACON_TOOL": "omp", "BEACON_DIRECTIVES": "1"},  # Claude Code's switch, not omp's
+        {"BEACON_TOOL": "omp", "BEACON_OMP_DIRECTIVES": "0"},
+    ],
+    ids=["claude-code-off", "omp-off", "claude-switch-for-omp", "omp-explicitly-off"],
+)
+def test_waiting_asks_nothing_while_directives_are_off(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, env: dict[str, str]
+) -> None:
+    fake_beacon.answer = (200, {"message_ids": ["a1"]})  # type: ignore[attr-defined]
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', **env)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+    assert fake_beacon.seen == []  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    ["", "not json", "[1, 2]", "null", '{"session_id": 5}', '{"session_id": ""}', "{}"]
+    + [json.dumps({"session_id": "s" * 201})],
+    ids=["empty", "not-json", "list", "null", "number", "empty-id", "no-id", "long-id"],
+)
+def test_waiting_without_a_usable_session_id_asks_nothing(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, stdin: str
+) -> None:
+    done = _run_waiting(fake_beacon, tmp_path, stdin, **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+    assert fake_beacon.seen == []  # type: ignore[attr-defined]
+
+
+def test_waiting_without_a_credential_asks_nothing(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    done = _run_waiting(
+        fake_beacon,
+        tmp_path,
+        '{"session_id": "s"}',
+        BEACON_TOKEN_FILE=str(tmp_path / "missing"),
+        **OMP_DIRECTIVES,
+    )
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+    assert fake_beacon.seen == []  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (500, {"detail": "boom"}),
+        (401, {"detail": "bad token"}),
+        (403, None),
+        (204, None),
+        (200, "not an object"),
+        (200, ["a1"]),
+        (200, {"message_ids": "a1"}),
+        (200, {"message_ids": [1]}),
+        (200, {"message_ids": ["a1", "not an id!"]}),
+        (200, {"message_ids": ["x" * 65]}),
+        (200, {"message_ids": [f"m{n}" for n in range(11)]}),
+        (200, {"message_ids": ["a1"], "text": "hello"}),
+    ],
+    ids=[
+        "500",
+        "401",
+        "403",
+        "204",
+        "string",
+        "list",
+        "ids-not-a-list",
+        "id-not-text",
+        "id-with-odd-characters",
+        "id-too-long",
+        "too-many",
+        "extra-field",
+    ],
+)
+def test_waiting_takes_only_an_exact_answer(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, answer: tuple[int, object]
+) -> None:
+    fake_beacon.answer = answer  # type: ignore[attr-defined]
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+def test_waiting_with_beacon_down_says_nothing_is_waiting(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    done = _run_waiting(
+        fake_beacon,
+        tmp_path,
+        '{"session_id": "s"}',
+        BEACON_URL=f"http://127.0.0.1:{_closed_port()}",
+        **OMP_DIRECTIVES,
+    )
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+def test_waiting_gives_up_on_a_silent_beacon_within_seconds(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    # A socket that accepts connections (the backlog does) but never answers.
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        started = time.monotonic()
+        done = _run_waiting(
+            fake_beacon,
+            tmp_path,
+            '{"session_id": "s"}',
+            BEACON_URL=f"http://127.0.0.1:{silent.getsockname()[1]}",
+            BEACON_TIMEOUT="30",  # report's own setting does not stretch the poll
+            **OMP_DIRECTIVES,
+        )
+        elapsed = time.monotonic() - started
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+    assert elapsed < 3
+
+
+@pytest.mark.parametrize("argv", [["waiting", "--bogus"], ["waiting", "extra"]])
+def test_waiting_with_bad_arguments_still_answers(tmp_path: Path, argv: list[str]) -> None:
+    done = subprocess.run(
+        [sys.executable, str(REPORTER), *argv],
+        input='{"session_id": "s"}',
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)},
+    )
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+def _run_wrapper(
+    tmp_path: Path, env: dict[str, str], *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [shutil.which("bash") or "/bin/bash", str(REPORTER.parent / "beacon-hook.sh"), *args],
+        input='{"session_id": "s"}',
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=env,
+    )
+
+
+def test_the_hook_wrapper_answers_waiting_with_the_env_files_credential(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    fake_beacon.answer = (200, {"message_ids": ["a1"]})  # type: ignore[attr-defined]
+    settings = _waiting_env(fake_beacon, tmp_path, **OMP_DIRECTIVES)
+    # Everything but PATH and HOME comes from the env file, as on a machine.
+    env_file = tmp_path / "env"
+    env_file.write_text(
+        "".join(f"{k}='{v}'\n" for k, v in settings.items() if k not in ("PATH", "HOME"))
+    )
+    env = {"PATH": settings["PATH"], "HOME": str(tmp_path), "BEACON_ENV_FILE": str(env_file)}
+
+    done = _run_wrapper(tmp_path, env, "@waiting")
+
+    assert (done.returncode, done.stdout) == (0, '{"waiting": ["a1"]}\n')
+    [(headers, _)] = fake_beacon.seen  # type: ignore[attr-defined]
+    assert headers["Authorization"] == "Bearer bm_test"
+
+
+def test_the_hook_wrapper_answers_waiting_even_without_python3(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
+
+    done = _run_wrapper(tmp_path, {"PATH": str(bin_dir), "HOME": str(tmp_path)}, "@waiting")
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_waiting_never_follows_a_redirect(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, status: int
+) -> None:
+    """A redirect would carry the machine's token to wherever it points."""
+    fake_beacon.answer = (status, None, {"Location": "/moved"})  # type: ignore[attr-defined]
+    fake_beacon.routes = {"/moved": (200, {"message_ids": ["a1"]})}  # type: ignore[attr-defined]
+
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+    paths = [path for _, path in fake_beacon.seen]  # type: ignore[attr-defined]
+    assert paths == ["/api/sessions/s/waiting-replies?machine=test+machine"]
+
+
+def test_waiting_reads_no_more_than_a_short_answer(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    # Valid JSON naming a reply, but far longer than any real answer.
+    body = b'{"message_ids": ["a1"]}' + b" " * (64 * 1024)
+    fake_beacon.answer = (200, body)  # type: ignore[attr-defined]
+
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+def test_the_hook_wrapper_becomes_the_reporter_for_waiting(tmp_path: Path) -> None:
+    """The extension kills the process it started when it takes too long; that
+    must be the reporter itself, not a shell that would leave it running."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
+    # A stand-in python3 that prints its own process id.
+    fake_python = bin_dir / "python3"
+    fake_python.write_text('#!/bin/sh\necho "$$"\n')
+    fake_python.chmod(0o755)
+    wrapper = subprocess.Popen(
+        [shutil.which("bash") or "/bin/bash", str(REPORTER.parent / "beacon-hook.sh"), "@waiting"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path)},
+    )
+    out, _ = wrapper.communicate(timeout=20)
+
+    assert out == f"{wrapper.pid}\n"

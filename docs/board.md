@@ -141,12 +141,25 @@ task.
   delivered is final. The list (`GET /api/sessions/{id}/messages`) holds the newest 50, always
   including every pending reply. Open panels get a `session_message` live update (ids only) when a
   reply is sent, cancelled or delivered.
+- **Waking an idle omp session.** omp's extension asks Beacon, every few seconds while its session
+  is idle, whether a reply is waiting: `GET /api/sessions/{id}/waiting-replies?machine=<name>`,
+  through `beacon-hook.sh @waiting` (the reporter's `waiting` command), so the credential stays in
+  `~/.beacon`. The answer is `{"message_ids": [...]}`: at most 10 ids of pending replies, oldest
+  first, and never their text. When one is waiting the extension starts a turn with a fixed
+  message of its own, and that turn's `UserPromptSubmit` hook carries the reply exactly as above:
+  asking claims nothing, and the reply still reaches the session only through a hook answer. The
+  route takes the machine credentials `POST /events` takes (the machine's token for the machine
+  named in `machine`, or a v1 token bound to that machine and session), never the panel's
+  cookie. It answers an empty list for a session that is unknown or another machine's (the same
+  answer, so it does not tell which) and while `BEACON_DIRECTIVES_ENABLED` is off; the reporter
+  does not even ask unless this machine accepts directives (omp: `BEACON_OMP_DIRECTIVES=1`).
 
 The limits, honestly: a session that is working gets your reply when its turn ends. An idle
-session that already stopped gets it only at its next hook, which is when somebody types a prompt
-in its terminal or the session is resumed; for an idle session a reply does not spare you finding
-its terminal. And a session whose machine does not send the `directives` capability (Claude Code:
-`BEACON_DIRECTIVES=1`; omp: `BEACON_OMP_DIRECTIVES=1`) never gets it: the reply expires.
+omp session is woken as described above. Any other idle session that already stopped gets it only
+at its next hook, which is when somebody types a prompt in its terminal or the session is resumed;
+for such a session a reply does not spare you finding its terminal. And a session whose machine
+does not send the `directives` capability (Claude Code: `BEACON_DIRECTIVES=1`; omp:
+`BEACON_OMP_DIRECTIVES=1`) never gets it: the reply expires.
 
 ## Tool grants
 

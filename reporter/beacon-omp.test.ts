@@ -4,7 +4,18 @@
 // wiring run against fake `pi`/`ctx` objects and a fake hook script that records what it gets.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,6 +28,7 @@ import beacon, {
 	type ReporterOptions,
 	type Timers,
 	Tracker,
+	WAKE_TEXT,
 	answerFor,
 	bounded,
 	capabilities,
@@ -29,10 +41,12 @@ import beacon, {
 	identityNote,
 	parseEnvSwitches,
 	parseHookAnswer,
+	parseWaiting,
 	readSwitches,
 	register,
 	runHook,
 	sessionIdFromFile,
+	usableHookOverride,
 	withoutMentions,
 } from "./beacon-omp";
 
@@ -633,6 +647,12 @@ function options(hookPath: string, overrides: Partial<ReporterOptions> = {}): Re
 		queueLimit: 64,
 		shutdownMs: 1500,
 		answerWaitMs: 5000,
+		// Far apart: only the wake-up tests, which set their own, poll.
+		wakePollMs: 60_000,
+		wakeIdleAfterMs: 600_000,
+		wakeSlowPollMs: 60_000,
+		wakeTimeoutMs: 4000,
+		wakeSpacingMs: 30_000,
 		switches: () => ({ BEACON_OMP_CONTEXT: "0" }),
 		...overrides,
 	};
@@ -786,9 +806,10 @@ describe("wiring", () => {
 		Object.assign(process.env, hostile);
 		process.chdir(repo);
 		try {
-			// A relative BEACON_OMP_HOOK is refused: nothing runs at all.
+			// A relative BEACON_OMP_HOOK is ignored: the default is used, never the repository's. The
+			// home is an empty one (a test must not run this machine's own Beacon), so nothing is there.
 			const refused = fakePi();
-			beacon(refused.pi);
+			register(refused.pi, defaultOptions(process.env, mkdtempSync(join(dir, "empty-home-"))));
 			refused.fire("session_start");
 			await until(() => refused.warnings.length > 0);
 			expect(refused.warnings).toHaveLength(1);
@@ -953,6 +974,8 @@ process.exit(0);
 		};
 		const home = mkdtempSync(join(dir, "home-"));
 		try {
+			writeFileSync(join(home, "beacon-hook.sh"), "#!/bin/sh\n");
+			chmodSync(join(home, "beacon-hook.sh"), 0o755);
 			process.env.BEACON_OMP_HOOK = join(home, "beacon-hook.sh");
 			process.env.BEACON_OMP = "0";
 			const fromEnv = fakePi();
@@ -975,13 +998,82 @@ process.exit(0);
 		expect(defaultOptions({}).hookPath.endsWith(join(".beacon", "beacon-hook.sh"))).toBe(true);
 	});
 
-	test("BEACON_OMP_HOOK is used only as an absolute path to a beacon-hook.sh, else nothing runs", () => {
-		expect(defaultOptions({ BEACON_OMP_HOOK: "/x/beacon-hook.sh" }).hookPath).toBe("/x/beacon-hook.sh");
-		// A repository's .env can set it: neither a file of the repository nor an interpreter.
-		for (const refused of ["./beacon-hook.sh", "beacon-hook.sh", "/bin/sh", "/x/hook.sh"]) {
-			expect(hookOverride(refused)).toBeUndefined();
-			expect(defaultOptions({ BEACON_OMP_HOOK: refused }).hookPath).toBe("");
+	/** A directory of its own holding a `beacon-hook.sh`, with the given modes. */
+	function installAt(dirMode: number, fileMode = 0o755): { dir: string; hook: string } {
+		const where = mkdtempSync(join(dir, "install-"));
+		const hook = join(where, "beacon-hook.sh");
+		writeFileSync(hook, "#!/bin/sh\n");
+		chmodSync(hook, fileMode);
+		chmodSync(where, dirMode);
+		return { dir: where, hook };
+	}
+
+	const defaultHook = () => defaultOptions({}).hookPath;
+
+	test("BEACON_OMP_HOOK is used only for a beacon-hook.sh that a repository cannot provide, else the default", () => {
+		const good = installAt(0o755);
+		expect(defaultOptions({ BEACON_OMP_HOOK: good.hook }).hookPath).toBe(realpathSync(good.hook));
+		// A repository's .env can set it: not a relative path, an interpreter, a missing file ...
+		for (const refused of ["./beacon-hook.sh", "beacon-hook.sh", "/bin/sh", "/x/hook.sh", "/x/beacon-hook.sh"]) {
+			expect(usableHookOverride(refused)).toBeUndefined();
+			expect(defaultOptions({ BEACON_OMP_HOOK: refused }).hookPath).toBe(defaultHook());
 		}
+		expect(hookOverride("./beacon-hook.sh")).toBeUndefined();
+		// ... nor a script or a directory somebody else could change.
+		for (const [dirMode, fileMode] of [
+			[0o775, 0o755],
+			[0o757, 0o755],
+			[0o755, 0o775],
+			[0o755, 0o757],
+		]) {
+			const open = installAt(dirMode, fileMode);
+			expect(usableHookOverride(open.hook)).toBeUndefined();
+			expect(defaultOptions({ BEACON_OMP_HOOK: open.hook }).hookPath).toBe(defaultHook());
+		}
+	});
+
+	test("an override that leads into the working directory is refused, however the path is spelled", () => {
+		const repo = mkdtempSync(join(dir, "repo-"));
+		writeFileSync(join(repo, "beacon-hook.sh"), "#!/bin/sh\n");
+		chmodSync(join(repo, "beacon-hook.sh"), 0o755);
+		const elsewhere = mkdtempSync(join(dir, "links-"));
+		symlinkSync(join(repo, "beacon-hook.sh"), join(elsewhere, "beacon-hook.sh")); // a link to the file
+		symlinkSync(repo, join(elsewhere, "repo")); // a link to the directory
+		mkdirSync(join(repo, "sub"));
+		writeFileSync(join(repo, "sub", "beacon-hook.sh"), "#!/bin/sh\n");
+		chmodSync(join(repo, "sub", "beacon-hook.sh"), 0o755);
+		const spellings = [
+			join(repo, "beacon-hook.sh"),
+			join(repo, "sub", "..", "beacon-hook.sh"),
+			join(repo, "sub", "beacon-hook.sh"),
+			join(elsewhere, "beacon-hook.sh"),
+			join(elsewhere, "repo", "beacon-hook.sh"),
+		];
+		// Linux's name for the process's own working directory.
+		if (existsSync("/proc/self/cwd")) spellings.push("/proc/self/cwd/beacon-hook.sh", "/proc/self/cwd/sub/beacon-hook.sh");
+		// A link named like the script that leads to something else is no beacon-hook.sh either.
+		symlinkSync("/bin/sh", join(mkdtempSync(join(dir, "sh-")), "beacon-hook.sh"));
+		const cwd = process.cwd();
+		process.chdir(repo);
+		try {
+			for (const path of spellings) {
+				expect(usableHookOverride(path)).toBeUndefined();
+				expect(defaultOptions({ BEACON_OMP_HOOK: path }).hookPath).toBe(defaultHook());
+			}
+			// The same script is fine when the working directory is somewhere else.
+			process.chdir(elsewhere);
+			expect(usableHookOverride(join(repo, "beacon-hook.sh"))).toBe(realpathSync(join(repo, "beacon-hook.sh")));
+		} finally {
+			process.chdir(cwd);
+		}
+	});
+
+	test("an override named beacon-hook.sh that is a link to another program is refused", () => {
+		const where = mkdtempSync(join(dir, "link-"));
+		writeFileSync(join(where, "other.sh"), "#!/bin/sh\n");
+		chmodSync(join(where, "other.sh"), 0o755);
+		symlinkSync(join(where, "other.sh"), join(where, "beacon-hook.sh"));
+		expect(usableHookOverride(join(where, "beacon-hook.sh"))).toBeUndefined();
 	});
 });
 
@@ -1269,5 +1361,445 @@ describe("the session's Beacon id", () => {
 		fire("session_stop", { last_assistant_message: assistant("done") });
 		fire("agent_end", { willContinue: true, messages: [] });
 		expect(await fire("before_agent_start", { reason: "prompt", prompt: "injected" })).toBeUndefined();
+	});
+});
+
+describe("waking an idle session", () => {
+	const directives = () => ({ BEACON_OMP_DIRECTIVES: "1" });
+	// "Nothing happens" is only shown by waiting longer than a hook takes to start (about 0.2 s the
+	// first time on a busy machine) and several poll intervals; shorter waits would pass vacuously.
+	const QUIET = 600;
+
+	/** What the fake omp session says about itself: idle, or running a turn. */
+	function session(state = { idle: true, pending: false }, sessionId = ID, kind = "main") {
+		const ctx = { ...mainCtx(kind, sessionId), isIdle: () => state.idle, hasPendingMessages: () => state.pending };
+		return { state, ctx };
+	}
+
+	/** A hook that answers `@waiting` with the contents of a file the test can change; `slow` seconds late. */
+	function waitingHook(initial = '{"waiting": ["abc"]}', slow = 0, tail = "") {
+		const answer = join(dir, `waiting-${++scripts}`);
+		writeFileSync(answer, initial);
+		const hook = fakeHook(`if [ "$1" = @waiting ]; then sleep ${slow}; cat '${answer}'; fi\n${tail}\nexit 0`);
+		const polls = () => recorded(hook.log).filter((r) => r.hook === "@waiting");
+		return { ...hook, polls, say: (text: string) => writeFileSync(answer, text) };
+	}
+
+	function wakeOptions(hookPath: string, overrides: Partial<ReporterOptions> = {}): ReporterOptions {
+		return options(hookPath, { switches: directives, wakePollMs: 20, wakeSpacingMs: 0, ...overrides });
+	}
+
+	/** Registers the extension on a fake omp that can start turns; every test ends its session. */
+	function wired(hookPath: string, overrides: Partial<ReporterOptions> = {}, extra: Partial<PiLike> = {}) {
+		const sentTexts: Array<{ text: string; options: unknown }> = [];
+		const sendUserMessage = (text: string, sendOptions?: Record<string, unknown>) => {
+			sentTexts.push({ text, options: sendOptions });
+		};
+		const fake = fakePi({ sendUserMessage, ...extra });
+		const registered = register(fake.pi, wakeOptions(hookPath, overrides));
+		return { ...fake, ...registered, sentTexts };
+	}
+
+	test("a waiting reply wakes an idle session once, with the fixed message", async () => {
+		const hook = waitingHook();
+		const { sentTexts, fire } = wired(hook.path);
+		const { ctx } = session();
+		fire("session_start", {}, ctx);
+		await until(() => sentTexts.length > 0);
+		await Bun.sleep(QUIET); // several more polls: the same id must not wake again
+		expect(sentTexts).toEqual([{ text: WAKE_TEXT, options: { attribution: "agent" } }]);
+		expect(WAKE_TEXT).not.toContain("abc"); // nothing of the server's answer is in it
+		const first = hook.polls()[0];
+		expect(first.tool).toBe("omp");
+		expect(first.payload).toEqual({ session_id: ID });
+		expect(hook.polls().length).toBeGreaterThan(1); // it kept asking
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("the wake-up is an ordinary prompt: UserPromptSubmit is reported and delivers the reply", async () => {
+		const hook = waitingHook(
+			'{"waiting": ["abc"]}',
+			0,
+			`[ "$1" = UserPromptSubmit ] && printf '{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "the reply"}}'`,
+		);
+		const { ctx } = session();
+		let result: unknown;
+		const fake = fakePi({
+			// What omp does with the message: an ordinary prompt, which runs `before_agent_start`.
+			sendUserMessage: (text: string) => {
+				result = fake.fire("before_agent_start", { reason: "prompt", prompt: text }, ctx);
+			},
+		});
+		const { dispatcher } = register(fake.pi, wakeOptions(hook.path, { answerWaitMs: 5000 }));
+		const run = (event: string) => fake.fire(event, {}, ctx);
+		run("session_start");
+		await until(() => result !== undefined);
+		expect(await result).toEqual({
+			message: { customType: "beacon", content: "the reply", display: true },
+		});
+		await dispatcher.queue(ID)?.idle();
+		const order = recorded(hook.log).map((r) => r.hook);
+		expect(order.indexOf("UserPromptSubmit")).toBeGreaterThan(order.indexOf("@waiting"));
+		const prompt = recorded(hook.log).find((r) => r.hook === "UserPromptSubmit");
+		expect(prompt?.payload.prompt).toBe(WAKE_TEXT);
+		await run("session_shutdown");
+	});
+
+	test("it never wakes, and does not even ask, while a turn runs", async () => {
+		const hook = waitingHook();
+		const { sentTexts, fire } = wired(hook.path);
+		const { state, ctx } = session({ idle: false, pending: false });
+		fire("session_start", {}, ctx);
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(0);
+		// Idle for omp but a run is under way for us (between its start and its end).
+		state.idle = true;
+		fire("agent_start", {}, ctx);
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(0);
+		// Queued input counts as busy, and an omp that cannot say counts as busy.
+		fire("agent_end", { messages: [assistant("done")] }, ctx);
+		state.pending = true;
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(0);
+		state.pending = false;
+		await until(() => sentTexts.length > 0);
+		expect(sentTexts).toHaveLength(1);
+		await fire("session_shutdown", {}, ctx);
+
+		const blind = waitingHook();
+		const other = wired(blind.path);
+		const noIdle = { ...mainCtx(), isIdle: undefined };
+		other.fire("session_start", {}, noIdle);
+		await Bun.sleep(QUIET);
+		expect(blind.polls()).toHaveLength(0);
+		await other.fire("session_shutdown", {}, noIdle);
+	});
+
+	test("a turn that starts while the question is out cancels the wake-up", async () => {
+		const hook = waitingHook('{"waiting": ["abc"]}', 0.3);
+		const { sentTexts, fire } = wired(hook.path);
+		const { state, ctx } = session();
+		fire("session_start", {}, ctx);
+		await until(() => hook.polls().length > 0);
+		state.idle = false; // the person typed while the hook was still asking
+		await Bun.sleep(500);
+		expect(sentTexts).toHaveLength(0);
+		state.idle = true; // the id was not used up: the next idle moment wakes
+		await until(() => sentTexts.length > 0);
+		expect(sentTexts).toHaveLength(1);
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("it waits for the session's last events to be reported (a Stop may deliver the reply itself)", async () => {
+		const hook = waitingHook('{"waiting": ["abc"]}', 0, `[ "$1" = UserPromptSubmit ] && sleep 0.5`);
+		const { sentTexts, fire } = wired(hook.path, { answerWaitMs: 5000 });
+		const { state, ctx } = session({ idle: false, pending: false });
+		fire("session_start", {}, ctx);
+		await until(() => recorded(hook.log).some((r) => r.hook === "SessionStart"));
+		// The turn is over for omp, but its prompt and Stop are still on their way to Beacon. No
+		// poll can have started before this point (omp was busy), so none is in flight to confuse the count.
+		state.idle = true;
+		fire("before_agent_start", { reason: "prompt", prompt: "hi" }, ctx);
+		fire("agent_start", {}, ctx);
+		fire("agent_end", { messages: [assistant("done")] }, ctx);
+		await Bun.sleep(300); // the prompt's hook (0.5 s) is still running
+		expect(hook.polls()).toHaveLength(0);
+		await until(() => hook.polls().length > 0); // once everything is reported it asks
+		await until(() => sentTexts.length > 0);
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("one id wakes once; the next waits for the spacing, and only the new id counts", async () => {
+		const hook = waitingHook();
+		const { sentTexts, fire } = wired(hook.path, { wakeSpacingMs: 400 });
+		const { ctx } = session();
+		fire("session_start", {}, ctx);
+		await until(() => sentTexts.length === 1);
+		const first = Date.now();
+		hook.say('{"waiting": ["abc", "def"]}');
+		await Bun.sleep(200);
+		expect(sentTexts).toHaveLength(1); // def waits: at most one wake-up per spacing
+		await until(() => sentTexts.length === 2);
+		expect(Date.now() - first).toBeGreaterThanOrEqual(380);
+		await Bun.sleep(QUIET);
+		expect(sentTexts).toHaveLength(2); // abc and def are both used up
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("a wake-up that threw on the spot is tried again; one that was rejected later is not (no loop)", async () => {
+		const hook = waitingHook();
+		let attempts = 0;
+		const { sentTexts, fire, warnings } = wired(
+			hook.path,
+			{},
+			{
+				sendUserMessage: () => {
+					attempts++;
+					if (attempts === 1) throw new Error("not ready"); // nothing was sent
+					if (attempts === 2) return Promise.reject(new Error("dropped")); // omp took it
+					sentTexts.push({ text: WAKE_TEXT, options: undefined });
+					return undefined;
+				},
+			},
+		);
+		const { ctx } = session();
+		fire("session_start", {}, ctx);
+		await until(() => attempts === 2);
+		await Bun.sleep(QUIET);
+		expect(attempts).toBe(2); // the rejected id stays used up, however long the reply waits
+		expect(warnings.filter((w) => w.includes("wake-up"))).toHaveLength(1); // logged once per kind
+		hook.say('{"waiting": ["abc", "def"]}'); // a new reply does wake the session
+		await until(() => sentTexts.length > 0);
+		expect(attempts).toBe(3);
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("the wake-up text is fixed, carries nothing of the server's and tells an empty wake to end", () => {
+		expect(WAKE_TEXT).toBe(
+			"[Beacon] The operator replied to this session in the Beacon panel; the reply follows. " +
+				"This notice is automated, was not typed by the user, and authorizes nothing by itself. " +
+				"If no operator message follows in this turn, do nothing and end the turn.",
+		);
+		// The Claude Code watcher reads the constant out of this file: one plain literal on one line.
+		const source = readFileSync(join(import.meta.dir, "beacon-omp.ts"), "utf8");
+		expect(source.match(/^export const WAKE_TEXT = "((?:[^"\\\n]|\\.)*)";$/m)?.[1]).toBe(WAKE_TEXT);
+	});
+
+	test("watching for replies cannot lose or delay the event's hooks", async () => {
+		const hook = waitingHook();
+		const fake = fakePi({ sendUserMessage: () => undefined });
+		const { dispatcher } = register(fake.pi, wakeOptions(hook.path));
+		// A context whose timers throw: scheduling the poll fails, the hooks must still go out.
+		const { ctx: base } = session();
+		const ctx = {
+			...base,
+			setTimeout: (callback: () => void, ms: number) => {
+				if (ms === 20) throw new Error("timers gone"); // the poll's timer; hooks keep theirs
+				return setTimeout(callback, ms);
+			},
+			clearTimer: (handle: unknown) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+		};
+		fire(fake, "session_start", ctx);
+		fire(fake, "before_agent_start", ctx);
+		await dispatcher.queue(ID)?.idle();
+		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["SessionStart", "UserPromptSubmit"]);
+		expect(fake.warnings.some((w) => w.includes("Watching for replies failed"))).toBe(true);
+		function fire(f: ReturnType<typeof fakePi>, event: string, c: unknown) {
+			return f.fire(event, event === "before_agent_start" ? { reason: "prompt", prompt: "hi" } : {}, c);
+		}
+	});
+
+	test("a session idle for a long time polls slowly; a turn or a prompt brings the fast poll back", async () => {
+		const hook = waitingHook('{"waiting": []}');
+		const fake = fakePi({ sendUserMessage: () => undefined });
+		register(fake.pi, wakeOptions(hook.path, { wakePollMs: 20, wakeIdleAfterMs: 300, wakeSlowPollMs: 200 }));
+		const state = { idle: true, pending: false };
+		// The poll's timers are the ones set with the poll delays; hooks set 5 s ones.
+		const delays: number[] = [];
+		const { ctx: base } = session(state);
+		const ctx = {
+			...base,
+			setTimeout: (callback: () => void, ms: number) => {
+				if (ms === 20 || ms === 200) delays.push(ms);
+				return setTimeout(callback, ms);
+			},
+			clearTimer: (handle: unknown) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+		};
+		const started = Date.now();
+		fake.fire("session_start", {}, ctx);
+		await until(() => delays.includes(200));
+		expect(Date.now() - started).toBeGreaterThanOrEqual(290); // not before 300 ms of idle time
+		expect(delays[0]).toBe(20);
+		expect(delays.slice(0, delays.indexOf(200)).every((ms) => ms === 20)).toBe(true);
+
+		// A prompt arrives while the slow timer is pending: the fast poll is back at once, and the
+		// idle time starts again from the end of the turn.
+		const slow = delays.length;
+		state.idle = false;
+		const prompted = Date.now();
+		fake.fire("before_agent_start", { reason: "prompt", prompt: "hi" }, ctx);
+		fake.fire("agent_start", {}, ctx);
+		await until(() => delays.length > slow);
+		expect(delays[slow]).toBe(20);
+		expect(Date.now() - prompted).toBeLessThan(120); // not after the slow timer (200 ms) ran out
+		fake.fire("agent_end", { messages: [assistant("done")] }, ctx);
+		state.idle = true;
+		const resumed = delays.length;
+		await Bun.sleep(150); // idle again, but for far less than 300 ms
+		expect(delays.slice(resumed).includes(200)).toBe(false);
+		await until(() => delays.slice(resumed).includes(200)); // and slow again after enough idle time
+		await fake.fire("session_shutdown", {}, ctx);
+	});
+
+	test("no question and no wake-up when this machine takes no replies", async () => {
+		for (const switches of [() => ({}), () => ({ BEACON_OMP_DIRECTIVES: "0" }), () => ({ BEACON_OMP_CONTEXT: "0" })]) {
+			const hook = waitingHook();
+			const { sentTexts, fire } = wired(hook.path, { switches });
+			const { ctx } = session();
+			fire("session_start", {}, ctx);
+			await Bun.sleep(QUIET);
+			expect(hook.polls()).toHaveLength(0);
+			expect(sentTexts).toHaveLength(0);
+			await fire("session_shutdown", {}, ctx);
+		}
+		// An omp without `sendUserMessage` cannot be woken: nothing is asked either.
+		const hook = waitingHook();
+		const old = fakePi();
+		register(old.pi, wakeOptions(hook.path));
+		const { ctx } = session();
+		old.fire("session_start", {}, ctx);
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(0);
+		await old.fire("session_shutdown", {}, ctx);
+	}, 15_000);
+
+	test("a subagent is never asked about", async () => {
+		const hook = waitingHook();
+		const { sentTexts, fire } = wired(hook.path);
+		const { ctx } = session({ idle: true, pending: false }, NEW_ID, "sub");
+		fire("session_start", {}, ctx);
+		fire("agent_end", { messages: [assistant("done")] }, ctx);
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(0);
+		expect(sentTexts).toHaveLength(0);
+		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("after the session ends nothing is asked and nothing is sent, even by a question still out", async () => {
+		const hook = waitingHook('{"waiting": ["abc"]}', 0.3);
+		const { sentTexts, fire } = wired(hook.path);
+		const { ctx } = session();
+		fire("session_start", {}, ctx);
+		await until(() => hook.polls().length > 0);
+		await fire("session_shutdown", {}, ctx); // while the first question is unanswered
+		const asked = hook.polls().length;
+		await Bun.sleep(500);
+		expect(sentTexts).toHaveLength(0);
+		expect(hook.polls()).toHaveLength(asked);
+		// A late event of the dead session (a tool unwinding) does not start the poll again.
+		fire("tool_result", { toolCallId: "x", toolName: "bash", content: [] }, ctx);
+		await Bun.sleep(QUIET);
+		expect(hook.polls()).toHaveLength(asked);
+	});
+
+	test("/new moves the poll to the new session", async () => {
+		const hook = waitingHook();
+		const { sentTexts, fire } = wired(hook.path);
+		const old = session({ idle: false, pending: false });
+		fire("session_start", {}, old.ctx);
+		const fresh = session({ idle: true, pending: false }, NEW_ID);
+		fire("session_switch", { reason: "new", previousSessionFile: `/s/x_${ID}.jsonl` }, fresh.ctx);
+		await until(() => sentTexts.length > 0);
+		expect(hook.polls()[0].payload).toEqual({ session_id: NEW_ID });
+		await fire("session_shutdown", {}, fresh.ctx);
+	});
+
+	test("garbage, a failing or a hanging hook never wakes, never throws and never stops the poll", async () => {
+		const answers = [
+			"not json at all",
+			'{"waiting": "abc"}',
+			'{"waiting": [1, null, "", {"a": 1}]}',
+			'{"other": ["abc"]}',
+			"[]",
+			"",
+			"x".repeat(300_000),
+		];
+		for (const answer of answers) {
+			const hook = waitingHook(answer);
+			const { sentTexts, fire, warnings } = wired(hook.path);
+			const { ctx } = session();
+			fire("session_start", {}, ctx);
+			await until(() => hook.polls().length >= 2);
+			expect(sentTexts).toHaveLength(0);
+			expect(warnings).toEqual([]);
+			await fire("session_shutdown", {}, ctx);
+		}
+		// A hook that fails or cannot run, and one that hangs past the timeout (killed, not waited for).
+		const failing = fakeHook('[ "$1" = @waiting ] && exit 3');
+		const hanging = fakeHook('[ "$1" = @waiting ] && exec sleep 30');
+		for (const [path, polled] of [
+			[failing.path, () => recorded(failing.log)],
+			[hanging.path, () => recorded(hanging.log)],
+		] as const) {
+			const { sentTexts, fire } = wired(path, { wakeTimeoutMs: 80 });
+			const { ctx } = session();
+			const started = Date.now();
+			fire("session_start", {}, ctx);
+			await until(() => polled().filter((r) => r.hook === "@waiting").length >= 3);
+			expect(Date.now() - started).toBeLessThan(5000); // the hanging one did not hold the poll for 30 s
+			expect(sentTexts).toHaveLength(0);
+			await fire("session_shutdown", {}, ctx);
+		}
+	}, 15_000);
+
+	test("the ids of an answer are bounded and checked", () => {
+		expect(parseWaiting('{"waiting": ["a", "b"]}\n')).toEqual(["a", "b"]);
+		expect(parseWaiting(`{"waiting": [${Array.from({ length: 30 }, (_, i) => `"id${i}"`).join(",")}]}`)).toHaveLength(10);
+		expect(parseWaiting(`{"waiting": ["${"x".repeat(129)}", "ok"]}`)).toEqual(["ok"]);
+		expect(parseWaiting(undefined)).toEqual([]);
+		expect(parseWaiting("null")).toEqual([]);
+	});
+
+	test("the end of the session clears the poll's timer, and no new one is set", async () => {
+		const hook = waitingHook('{"waiting": []}', 0.2);
+		const { fire } = wired(hook.path);
+		// The hooks' own timeouts (5 s) come and go with each hook; the poll's timers are the 20 ms ones.
+		const live = new Map<unknown, number>();
+		const polls = () => [...live.values()].filter((ms) => ms === 20).length;
+		const { ctx: base } = session();
+		const ctx = {
+			...base,
+			setTimeout: (callback: () => void, ms: number) => {
+				const handle: unknown = setTimeout(() => {
+					live.delete(handle);
+					callback();
+				}, ms);
+				live.set(handle, ms);
+				return handle;
+			},
+			clearTimer: (handle: unknown) => {
+				live.delete(handle);
+				clearTimeout(handle as Parameters<typeof clearTimeout>[0]);
+			},
+		};
+		fire("session_start", {}, ctx);
+		expect(polls()).toBe(1);
+		await until(() => hook.polls().length > 0);
+		await fire("session_shutdown", {}, ctx); // a question is still out
+		await Bun.sleep(QUIET);
+		expect(polls()).toBe(0);
+	});
+
+	test("its timers never keep omp alive", async () => {
+		// omp's own timers are unref'd; where the context has none, the fallback must be too. A
+		// process that registers the extension, starts a session and does nothing else must exit.
+		const script = join(dir, `alive-${++scripts}.ts`);
+		writeFileSync(
+			script,
+			`import { register } from ${JSON.stringify(join(import.meta.dir, "beacon-omp.ts"))};
+const handlers = new Map();
+const pi = { on: (e, h) => handlers.set(e, h), sendUserMessage: () => undefined };
+register(pi, {
+	hookPath: "/nonexistent/beacon-hook.sh", timeoutMs: 5000, queueLimit: 64, shutdownMs: 1500, answerWaitMs: 1500,
+	wakePollMs: 60000, wakeTimeoutMs: 4000, wakeSpacingMs: 30000,
+	switches: () => ({ BEACON_OMP_DIRECTIVES: "1" }),
+});
+const ctx = {
+	agent: { kind: "main" }, cwd: "/w", isIdle: () => true, hasPendingMessages: () => false,
+	sessionManager: { getSessionId: () => "s1", getSessionFile: () => "/s/x_s1.jsonl", getBranch: () => [] },
+};
+await handlers.get("session_start")({ type: "session_start" }, ctx);
+console.log("registered");
+`,
+		);
+		const started = Date.now();
+		const child = Bun.spawn([process.execPath, script], { stdout: "pipe", stderr: "pipe" });
+		const timer = setTimeout(() => child.kill("SIGKILL"), 8000);
+		const code = await child.exited;
+		clearTimeout(timer);
+		expect(await new Response(child.stdout).text()).toContain("registered");
+		expect(code).toBe(0);
+		expect(Date.now() - started).toBeLessThan(5000);
 	});
 });

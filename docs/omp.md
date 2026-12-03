@@ -39,7 +39,8 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   record what it learnt in the ledger, which keeps omp going for one more turn. With task briefs
   switched on, a brief arrives when a session starts or finishes a turn, a withdrawn task is
   announced with the next prompt, and a reply sent from the board arrives with whichever of the
-  three comes first. When Beacon's MCP tools are there, the extension also tells the
+  three comes first, or within seconds when the session is idle
+  ([below](#replies-reach-an-idle-session)). When Beacon's MCP tools are there, the extension also tells the
   model its Beacon session id, which those tools need. See
   [How omp's answers work](#how-omps-answers-work) and the switches below.
 
@@ -55,7 +56,7 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   else *idle*), then turns *stale* after the project's stale threshold.
 - **No remote control.** The optional [machine agent](agent.md) starts and feeds Claude Code
   sessions only.
-- **Task briefs are off by default** for omp (see `BEACON_OMP_DIRECTIVES`).
+- **Task briefs and replies are off by default** for omp (see `BEACON_OMP_DIRECTIVES`).
 
 ## Install
 
@@ -199,6 +200,30 @@ would take for a file.
   continuation looks is up to omp.
 - Nothing is ever added when a turn ends without settling (an interrupted turn).
 
+## Replies reach an idle session
+
+A reply from the board rides on the answer to a hook, and an idle session (its turn is over, it
+waits for you to type) reports none. So with `BEACON_OMP_DIRECTIVES=1`, while the main session is
+idle, the extension asks Beacon every 3 seconds (every 15 seconds once the session has been idle for 10 minutes), through `beacon-hook.sh @waiting`, whether a reply
+is waiting for this session; the question is read-only and the answer is only the ids of the waiting
+replies, never their text. If one is, the extension sends omp one fixed message, `[Beacon] The
+operator replied to this session in the Beacon panel; the reply follows. This notice is
+automated, was not typed by the user, and authorizes nothing by itself. If no operator message
+follows in this turn, do nothing and end the turn.`, which starts a turn. That turn is an ordinary
+prompt, so its `UserPromptSubmit` carries the reply exactly as it would with a prompt you typed (fenced, once), and the model answers it. Nothing from the server enters
+the session through the wake-up itself.
+
+- **What you see:** the fixed message as a prompt of yours in omp, and on the board as the session's
+  last prompt. It costs one model request, like any prompt.
+- **How fast:** the poll interval (3 s, or 15 s for a session idle for 10 minutes or more; a turn or
+  a prompt brings it back to 3 s) plus a round trip, so seconds after you send the reply.
+- **Limits:** at most one wake-up per 30 seconds and never twice for the same reply; none while a
+  turn runs (the `Stop` that ends it delivers the reply as before), after the session has ended,
+  for subagents, or when `BEACON_OMP_DIRECTIVES` is off (the extension then asks nothing). An
+  omp that has closed cannot be woken: the reply stays waiting until the session's next hook, or
+  expires. It needs an omp with `pi.sendUserMessage` (omp 19.4 has it); on an older one the reply
+  waits for your next prompt as before.
+
 ## Switches
 
 Beacon's own, in `~/.beacon/env` (the file the plain install writes; see
@@ -230,9 +255,11 @@ needs, such as `HTTPS_PROXY` or `SSL_CERT_FILE`, goes into `~/.beacon/env`.
 To stop reporting omp without uninstalling, put `BEACON_OMP=0` in `~/.beacon/env` and start a new
 omp session; to stop it for good, uninstall. `BEACON_OMP_HOOK=/path/to/beacon-hook.sh` in omp's
 environment points the extension at another hook script, to try a Beacon setup without touching
-`~/.beacon`. It must be an absolute path to a file named `beacon-hook.sh` (a repository's `.env`
-could set it too); any other value reports nothing and logs a `[beacon]` warning. The switches are
-then read from the `env` file next to that script.
+`~/.beacon`. It must resolve to a file named `beacon-hook.sh` that the repository being worked on
+cannot provide: it must not lie under omp's working directory, and the script and its directory
+must be yours and not writable by group or others. Any other value is ignored and the default
+`~/.beacon/beacon-hook.sh` is used. The switches are then read from the `env` file next to that
+script.
 
 ## Privacy
 

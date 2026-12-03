@@ -103,7 +103,9 @@ the process that runs the hook:
   turns off notes and digests (on by default) and `BEACON_OMP_DIRECTIVES=1` accepts task briefs
   from the board (off by default). The Claude Code switches are not read for omp. omp never sends
   the `permissions` capability and Beacon never answers its permission prompts: omp keeps its own
-  approval modes.
+  approval modes. With `BEACON_OMP_DIRECTIVES=1` the extension also asks `beacon-hook.sh @waiting`
+  every few seconds while the session is idle, so that a reply from the board reaches an idle
+  session (see [`docs/omp.md`](../docs/omp.md#replies-reach-an-idle-session)).
 - The payload may carry `beacon_timestamp`, the moment the event happened, as an ISO-8601 time with
   a timezone (`2026-01-01T12:00:00.123Z` or `+01:00`). The reporter uses it as the event's
   timestamp only when it parses, has a timezone, and is at most 24 hours ahead of or 7 days behind
@@ -120,6 +122,17 @@ from the environment omp starts with. omp's environment does not reach the hook:
 passes on only `HOME`, `PATH`, the user, locale and tmux variables. `install --omp` puts the
 extension in place; see
 [`docs/omp.md`](../docs/omp.md) for what omp reports, what it cannot do and how sessions map.
+
+`beacon-hook.sh @waiting` is not a hook: it runs the reporter's `waiting` command, which reads
+`{"session_id": "..."}` from stdin, asks Beacon which of the operator's replies wait for that
+session (`GET /api/sessions/{id}/waiting-replies`, with the same URL, machine name and credential
+as a hook) and prints exactly one line, `{"waiting": ["<reply id>", ...]}`, always exiting 0.
+Anything that goes wrong (Beacon down or slow, a refusal, an unexpected answer, no python3) prints
+`{"waiting": []}`. It asks nothing at all unless this machine accepts directives (omp:
+`BEACON_OMP_DIRECTIVES=1`, Claude Code: `BEACON_DIRECTIVES=1`), and it waits at most 1.5 seconds
+for Beacon to connect or to answer, even with a longer `BEACON_TIMEOUT`. omp's extension uses it
+to wake an idle session that a reply waits for; see
+[Replying to a session](../docs/board.md#replying-to-a-session).
 
 ## What each hook says
 
