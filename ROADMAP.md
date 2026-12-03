@@ -1,7 +1,7 @@
 # Beacon roadmap
 
 Where Beacon v2 stands, what comes next, and what it will deliberately not become.
-State as of **2026-12-01**, on `main`. For what Beacon is, see the [README](README.md).
+State as of **2026-12-03**, on `main`. For what Beacon is, see the [README](README.md).
 
 **Contents:** [Principles](#principles) · [At a glance](#at-a-glance) ·
 [Done](#done-merged-on-main) · [Next](#next-merged-but-not-yet-connected) ·
@@ -52,10 +52,12 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **KB link** | Connect a project to a knowledge base: read its ADRs and canonical pages, write a digest and daily logs, create an ADR page for an accepted decision ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #15 |
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
 | **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control, chat wiring or installer yet | #17 |
-| **Notifications and adapters** | Web Push, Telegram, webhook; adapters for other agent CLIs | 📋 Planned | |
+| **Notifications and adapters** | Web Push, Telegram, webhook; adapters for further agent CLIs (omp is done, see below) | 📋 Planned | |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged) | #5, #8 |
 | **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
 | **LLM traces** | Phoenix as an optional compose profile, a script for its API keys, and a read-only Audit → LLM calls tab over the calls the model proxy traced ([`docs/observability.md`](docs/observability.md)) | ✅ Merged | |
+| **omp sessions** | omp (oh-my-pi) sessions report through an extension that runs the same reporter ([`docs/omp.md`](docs/omp.md)) | ✅ Merged, opt-in | #41 |
+| **Replies to a session** | Answer a session from its page or from the task that holds it; an idle omp or Claude Code session is woken so the reply arrives within seconds ([`docs/board.md`](docs/board.md#replying-to-a-session)) | ✅ Merged, opt-in | #43, #45, #46 |
 
 ## Done (merged on `main`)
 
@@ -123,6 +125,22 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 - **#20** Credential-shaped text in hook messages, transcript turns and tmux captures is
   redacted before it is stored, with a hand-run job for rows stored earlier.
 
+### Panel, tracing, omp and replies (2026-12-02 to 2026-12-03)
+
+- **#29 Dark panel**, then #34 (control borders at 3:1 contrast). **#30 LLM traces** with Phoenix as
+  a compose profile, #36 (secrets masked in the stored text of a call) and #38 (Phoenix has its own
+  database role and a separate admin password).
+- **#31 to #37 Session events made readable**: a session message keeps up to 8000 characters,
+  the panel shows prompts and final answers by default, and a failed tool call is paired with its
+  start.
+- **#41 omp sessions** report to Beacon through an extension ([`docs/omp.md`](docs/omp.md)).
+- **#42** A task's result and the chat's answers are shown as Markdown (text only: no HTML, no
+  links). **#44** The orchestrator describes how it works in the first person and truthfully.
+- **#43 Replies to a session.** The operator answers from the session's page or from the task
+  that holds it; the reply is delivered on the session's next hook. **#45, #46** An idle omp or
+  Claude Code session is woken with one constant message, so the reply arrives within seconds
+  ([`docs/board.md`](docs/board.md#replying-to-a-session)).
+
 ### Deployment groundwork already in
 
 - The `worker` Compose service; the worker refuses to run against an older schema (#5, #8).
@@ -161,9 +179,9 @@ for a notification. It never delays or blocks an alert.
 
 ### Adapters for other agent CLIs
 
-Only Claude Code is wired today: there is one hook renderer, and the reporter reports as
-`claude-code`. The ledger already takes entries from any agent through `beacon-log` and MCP.
-Planned: adapters so sessions of other agent CLIs appear on the board, each with what its hook
+Claude Code and omp ([`docs/omp.md`](docs/omp.md)) are wired: the reporter reports as `claude-code`
+or `omp`. The ledger already takes entries from any agent through `beacon-log` and MCP.
+Planned: adapters so sessions of further agent CLIs appear on the board, each with what its hook
 system can support.
 
 ### Deployment and the release
