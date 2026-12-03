@@ -1,4 +1,4 @@
-import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, type ReactNode, useId, useRef, useState } from "react";
 import type { MessageStatus, SessionMessage, SessionStatus } from "../../api/client";
 import { ago } from "../../sessions";
 import {
@@ -18,9 +18,18 @@ import { CheckIcon, ClockIcon, RingIcon, XIcon } from "../icons";
  * Reply to a session from the panel, and see what happened to the replies
  * already sent. A reply cannot be typed into a terminal: it waits and rides on
  * the session's next hook, so the card says so instead of promising an instant
- * answer. `status` (when the page knows it) only changes the wording.
+ * answer. `status` (when the page knows it) only changes the wording; `context`
+ * is a line saying which session this is, for a page that is not the session's own.
  */
-export function ReplyCard({ sessionId, status }: { sessionId: string; status?: SessionStatus }) {
+export function ReplyCard({
+  sessionId,
+  status,
+  context,
+}: {
+  sessionId: string;
+  status?: SessionStatus;
+  context?: ReactNode;
+}) {
   const headingId = useId();
   return (
     <section className="card board-card reply-card" aria-labelledby={headingId}>
@@ -30,6 +39,7 @@ export function ReplyCard({ sessionId, status }: { sessionId: string; status?: S
         </h3>
       </div>
       <div className="session-body reply-body">
+        {context && <p className="hint">{context}</p>}
         <ReplyForm sessionId={sessionId} status={status} />
         <ReplyList sessionId={sessionId} />
       </div>

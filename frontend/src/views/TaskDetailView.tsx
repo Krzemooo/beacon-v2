@@ -21,15 +21,22 @@ import {
 } from "../tasks";
 
 /**
- * The reply card for the session that holds the task. Only a live assignment
- * names a session: a task in review has none, and the page does not guess one
- * (the attempts table below links the sessions it knows).
+ * The reply card for the task's session: the one that holds it, or, once the
+ * work is reported (review, done, failed), the session of the latest attempt,
+ * which the API lists newest first. A task nobody ever held shows no card.
  */
 function TaskReply({ task }: { task: TaskDetail }) {
-  const sessionId = task.assignment?.session_id;
+  const attempts = useTaskAssignments(task.task_id).data;
+  const live = task.assignment?.session_id;
+  const sessionId = live ?? attempts?.[0]?.session_id;
   const status = useSessions().data?.find((s) => s.session_id === sessionId)?.status;
   if (!sessionId) return null;
-  return <ReplyCard sessionId={sessionId} status={status} />;
+  const context = live ? undefined : (
+    <>
+      Goes to the session of the latest attempt: <Link to={sessionPath(sessionId)}>{sessionId}</Link>.
+    </>
+  );
+  return <ReplyCard sessionId={sessionId} status={status} context={context} />;
 }
 
 export function TaskDetailView() {

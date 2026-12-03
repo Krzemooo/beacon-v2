@@ -429,14 +429,29 @@ describe("on the task page", () => {
     await waitFor(() => expect(posts(fetchMock, "/api/sessions/s1/messages")).toHaveLength(1));
   });
 
-  test("a task without an assignment shows no reply card, a review task only links its attempts", async () => {
-    taskRoutes({
+  test("a review task offers the reply card for the session of its latest attempt", async () => {
+    const { fetchMock } = taskRoutes({
       "GET /api/tasks/t1": () => json(200, task({ status: "review", assignment: null })),
+      "GET /api/tasks/t1/assignments": () => json(200, [lease({ outcome: "review" })]),
+    });
+    renderWithProviders("/tasks/t1");
+    const user = userEvent.setup();
+
+    expect(await screen.findByRole("heading", { name: "Reply to this session" })).toBeInTheDocument();
+    expect(screen.getByText(/session of the latest attempt/)).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Your reply" }), "please add tests");
+    await user.click(screen.getByRole("button", { name: "Send reply" }));
+    await waitFor(() => expect(posts(fetchMock, "/api/sessions/s1/messages")).toHaveLength(1));
+  });
+
+  test("a task nobody ever held shows no reply card", async () => {
+    taskRoutes({
+      "GET /api/tasks/t1": () => json(200, task({ status: "queued", assignment: null })),
+      "GET /api/tasks/t1/assignments": () => json(200, []),
     });
     renderWithProviders("/tasks/t1");
 
-    expect(await screen.findByRole("heading", { name: "Attempts" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Brief" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Reply to this session" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "s1" })).toHaveAttribute("href", "/sessions/s1");
   });
 });
