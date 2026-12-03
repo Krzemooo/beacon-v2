@@ -5,6 +5,8 @@ export type SessionSummary = components["schemas"]["SessionSummary"];
 export type SessionDetail = components["schemas"]["SessionDetail"];
 export type SessionEvent = components["schemas"]["EventSummary"];
 export type SessionStatus = SessionSummary["status"];
+export type SessionMessage = components["schemas"]["SessionMessage"];
+export type MessageStatus = components["schemas"]["MessageStatus"];
 export type AuthState = components["schemas"]["AuthState"];
 export type MachineSummary = components["schemas"]["MachineSummary"];
 // Which ledger entries a machine's agents read: chosen by the operator, never by the machine.
@@ -83,6 +85,19 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ seen_event_received_at: seen }),
     }),
+  // A reply from the operator to a session; it reaches the session with a later hook.
+  sessionMessages: (sessionId: string) =>
+    request<SessionMessage[]>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`),
+  sendSessionMessage: (sessionId: string, text: string) =>
+    request<SessionMessage>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  cancelSessionMessage: (sessionId: string, messageId: string) =>
+    request<SessionMessage>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/cancel`,
+      { method: "POST" },
+    ),
   machines: () => request<MachineSummary[]>("/api/machines"),
   enroll: (audience: MachineAudience) =>
     request<EnrollmentCreated>("/api/enrollments", {

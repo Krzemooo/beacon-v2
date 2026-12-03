@@ -5,6 +5,8 @@ import { ApiError, api, type TaskDetail, type TaskStatus } from "../api/client";
 import { AssignDialog } from "../components/AssignDialog";
 import { StatusPill } from "../components/StatusPill";
 import { TaskForm } from "../components/TaskForm";
+import { ReplyCard } from "../components/sessions/ReplyCard";
+import { sessionPath } from "../components/sessions/SessionBits";
 import { TaskStatusChip } from "../components/TaskStatusChip";
 import { useProjects, useSessions } from "../queries";
 import { ago } from "../sessions";
@@ -17,6 +19,18 @@ import {
   useTask,
   useTaskAssignments,
 } from "../tasks";
+
+/**
+ * The reply card for the session that holds the task. Only a live assignment
+ * names a session: a task in review has none, and the page does not guess one
+ * (the attempts table below links the sessions it knows).
+ */
+function TaskReply({ task }: { task: TaskDetail }) {
+  const sessionId = task.assignment?.session_id;
+  const status = useSessions().data?.find((s) => s.session_id === sessionId)?.status;
+  if (!sessionId) return null;
+  return <ReplyCard sessionId={sessionId} status={status} />;
+}
 
 export function TaskDetailView() {
   const { taskId = "" } = useParams();
@@ -82,6 +96,7 @@ function Detail({ task }: { task: TaskDetail }) {
         </dd>
       </dl>
       <Lease task={task} />
+      <TaskReply task={task} />
       <Grants task={task} />
       <div className="panel">
         <h2>Brief</h2>
@@ -140,7 +155,10 @@ function Lease({ task }: { task: TaskDetail }) {
         {session ? <StatusPill status={session.status} /> : null}
         {session?.stale && <span className="chip chip-stale">stale</span>}
         <span>
-          <span className="mono">{lease.session_id}</span> on {lease.machine}, claimed{" "}
+          <Link className="mono" to={sessionPath(lease.session_id)}>
+            {lease.session_id}
+          </Link>{" "}
+          on {lease.machine}, claimed{" "}
           {ago(lease.claimed_at, now)} ago
         </span>
       </p>
@@ -286,7 +304,9 @@ function History({ taskId }: { taskId: string }) {
           <tbody>
             {rows.map((a) => (
               <tr key={a.assignment_id}>
-                <td className="mono">{a.session_id}</td>
+                <td className="mono">
+                  <Link to={sessionPath(a.session_id)}>{a.session_id}</Link>
+                </td>
                 <td>{a.machine}</td>
                 <td>{ago(a.claimed_at)} ago</td>
                 <td>{a.outcome ?? "live"}</td>

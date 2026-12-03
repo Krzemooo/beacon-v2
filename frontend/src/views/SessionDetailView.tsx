@@ -6,6 +6,7 @@ import { ArrowRightIcon } from "../components/icons";
 import { QuarantineButton } from "../components/QuarantineButton";
 import { EventTimeline } from "../components/sessions/EventTimeline";
 import { LastMessage } from "../components/sessions/LastMessage";
+import { ReplyCard } from "../components/sessions/ReplyCard";
 import { AckButton, TaskChip, whereLabel } from "../components/sessions/SessionBits";
 import { StatusPill } from "../components/StatusPill";
 import { useProjects, useSessions } from "../queries";
@@ -105,6 +106,8 @@ function Detail({ session: s }: { session: SessionDetail }) {
           {task && <TaskChip task={task} />}
         </div>
       </div>
+
+      <ReplyCard sessionId={s.session_id} status={s.status} />
 
       <div className="card board-card">
         <div className="card-header board-head">
