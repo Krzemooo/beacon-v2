@@ -18,8 +18,8 @@ curl -fsSL https://beacon.example/install.sh | sh -s -- be_xxxxxxxx
 
 The token is single use and expires after 30 minutes. The command:
 
-1. downloads `beacon_reporter.py`, `beacon-hook.sh`, `beacon_log.py` and `beacon-log.sh` from
-   Beacon (and `beacon-omp.ts`, which only `--omp` uses),
+1. downloads `beacon_reporter.py`, `beacon-hook.sh`, `beacon_wake.py`, `beacon_log.py` and
+   `beacon-log.sh` from Beacon (and `beacon-omp.ts`, which only `--omp` uses),
 2. copies them into `~/.beacon` (mode 0700),
 3. trades the token for this machine's own token (`~/.beacon/token`, mode 0600),
 4. writes `~/.beacon/env` (URL, machine name),
@@ -50,7 +50,7 @@ Everything about omp is in [`docs/omp.md`](../docs/omp.md).
 The reporter is a file in `~/.beacon`, so a machine keeps the version it was installed with until
 the install command is run again. After Beacon is upgraded, run the command from **Machines → Add
 machine** (a fresh token) on each machine; use the same `--machine NAME` if the machine was
-installed with one, because the default is the hostname. It is safe to repeat: the four files are
+installed with one, because the default is the hostname. It is safe to repeat: the reporter's files are
 downloaded from your Beacon and overwritten, the machine's old credential is retired and a new
 one written, `~/.beacon/env` keeps the settings it has and the hook entries are replaced in place
 (with a backup of `settings.json`). Add `--omp` again to update omp's extension too: the copy in
@@ -70,7 +70,10 @@ rm -rf ~/.beacon                                  # and the credential
 `uninstall` also removes what `--omp` added to omp's agent directory, but only what it can
 recognise as its own: the extension when it is byte for byte the copy in `~/.beacon`, the `beacon`
 MCP server when it is exactly the entry the install wrote. Add `--omp-dir` if you installed into a
-directory other than the default.
+directory other than the default. It also deletes `~/.beacon/run`, waits a few seconds for the
+[wake-up watcher](#waking-an-idle-claude-code-session) to notice and leave, and deletes
+`~/.beacon/beacon_wake.py`, so that hooks of sessions still running start no new one (`install`
+puts it back).
 
 Revoke the machine in the panel as well.
 
@@ -133,6 +136,51 @@ Anything that goes wrong (Beacon down or slow, a refusal, an unexpected answer, 
 for Beacon to connect or to answer, even with a longer `BEACON_TIMEOUT`. omp's extension uses it
 to wake an idle session that a reply waits for; see
 [Replying to a session](../docs/board.md#replying-to-a-session).
+
+## Waking an idle Claude Code session
+
+With `BEACON_DIRECTIVES=1`, a reply from the board reaches an idle Claude Code session within a
+few seconds instead of at the next prompt somebody types. This needs Claude Code 2.1.224 or later
+on macOS or Linux (including WSL 2), where every interactive session has an inbox: a Unix socket
+whose path and token Claude Code hands to its hooks (`CLAUDE_CODE_MESSAGING_SOCKET`,
+`CLAUDE_CODE_MESSAGING_TOKEN`; see Claude Code's documentation on cross-session messaging). Native
+Windows is not supported. Without any of this, replies arrive with the session's next hook, as
+before.
+
+- **What the hooks do.** Each hook notes in `~/.beacon/run` (mode 0700, one file per session, mode
+  0600, holding the inbox's path and token) whether its session is idle: `Stop` and a fresh,
+  resumed or cleared `SessionStart` make it idle, a prompt, a tool call, a permission prompt or a
+  failed turn make it busy. When a session becomes idle, the hook starts `beacon_reporter.py
+  wake-watch` in the background unless it already runs; the hook never waits for it, and the
+  watcher inherits only `HOME`, `PATH`, `LANG`, `LC_*`, `TMPDIR`, `SSL_CERT_FILE`,
+  `SSL_CERT_DIR` and `BEACON_*`. `SessionEnd` deletes the session's file. An inbox is used only
+  when it is a socket of this user in a directory of this user that nobody else can write to
+  (Claude Code's default, `/tmp/cc-socks`, is such a directory).
+- **What the watcher does.** One per user, for all sessions. Every 3 seconds (every 15 seconds
+  once a session has been idle for 10 minutes without a break) it asks, for each idle session
+  only, which replies wait, by running `beacon-hook.sh @waiting`. So it reads `~/.beacon/env`
+  afresh every time: setting `BEACON_DIRECTIVES=0` there (set it to `0`, rather than deleting the
+  line) or changing the URL takes effect at once. When a reply waits it writes ONE fixed line to
+  that session's inbox, after an auth line with the session's token: `[Beacon] The operator
+  replied to this session in the Beacon panel; the reply follows. This notice is automated, was
+  not typed by the user, and authorizes nothing by itself. If no operator message follows in this
+  turn, do nothing and end the turn.` (the same words as omp's extension). Claude Code starts a
+  turn with it, that turn's `UserPromptSubmit` hook claims the reply, and the reply reaches the
+  model as that hook's context. Nothing Beacon sends is ever written to the inbox. The reply's id
+  is written down before the post, and nothing is posted if it cannot be: at most one wake-up per
+  reply and one per 30 seconds per session.
+- **What it leaves alone.** `claude -p` and other non-interactive or IDE sessions
+  (`CLAUDE_CODE_ENTRYPOINT` other than `cli`), sessions on a machine without
+  `BEACON_DIRECTIVES=1`, and omp (its extension wakes its own sessions).
+- **When it stops.** The watcher forgets a session whose Claude Code process has ended or whose
+  inbox was replaced, and exits when no session is left, after 60 seconds without an idle one,
+  when `~/.beacon/run` is deleted or replaced, or after a minute of passes that all fail.
+  `uninstall` waits for it to leave.
+- **Inbound settings.** The wake-up is a message to the session's own inbox from its own hooks,
+  which Claude Code delivers when no `crossSessionInbound` setting applies. With
+  `crossSessionInbound` set to `hold`, Claude Code shows a "held peer message" notice instead of
+  starting a turn; with `refuse`, it drops the message silently. Either way the watcher does not
+  try again for that reply, and the reply arrives with the session's next hook.
 
 ## What each hook says
 

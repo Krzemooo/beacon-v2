@@ -5,7 +5,9 @@ Runs as a subprocess on every hook (including every tool call), so it is
 standard library only, starts fast, and **never** fails or blocks the session
 it reports on: on the `report` path every error is swallowed and the exit
 code is always 0. So on the `waiting` path, which omp's extension runs while
-its session is idle to learn whether an operator's reply waits for it.
+its session is idle to learn whether an operator's reply waits for it, and on
+the `wake-watch` path, the detached watcher that `report` starts so that an
+idle Claude Code session gets such a reply at once (see beacon_wake.py).
 
 Setup on a new machine (the panel's "Add machine" gives you this command):
 
@@ -15,10 +17,10 @@ which downloads this file and runs:
 
     python3 beacon_reporter.py install --beacon-url URL --enroll-token TOKEN
 
-`install` copies this script and beacon-hook.sh into ~/.beacon, trades the
-token for this machine's own credential, and adds one hook entry per hook
-type to ~/.claude/settings.json without touching anything else in it.
-`uninstall` removes exactly those entries.
+`install` copies this script, beacon-hook.sh and beacon_wake.py into ~/.beacon,
+trades the token for this machine's own credential, and adds one hook entry per
+hook type to ~/.claude/settings.json without touching anything else in it.
+`uninstall` removes exactly those entries, and stops the wake-up watcher.
 
 `install --omp` (opt-in) also sets up omp (oh-my-pi): it keeps beacon-omp.ts in ~/.beacon, copies
 it to <omp agent dir>/extensions/beacon.ts and adds a `beacon` MCP server to <omp agent
@@ -105,6 +107,9 @@ DEFAULT_TOOL = "claude-code"
 # The server accepts any 1-64 character name; this is the subset the reporter will send.
 TOOL_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
 CACHE_FILE = Path(os.environ.get("BEACON_CACHE_FILE", str(DEFAULT_TARGET_DIR / "cache.json")))
+# Where beacon_wake.py remembers the sessions it may wake (0700; it holds their inbox tokens).
+WAKE_RUN_DIR = DEFAULT_TARGET_DIR / "run"
+WAKE_MODULE_FILE = "beacon_wake.py"
 
 
 def _float_env(name: str, default: float) -> float:
@@ -648,6 +653,34 @@ def checked_output(
     return output
 
 
+def send_event(args: argparse.Namespace, payload: dict[str, Any]) -> bool:
+    """Report the hook to Beacon; True when Beacon's answer was printed for Claude Code."""
+    event = build_event(args.hook_type, payload)
+    token = credential(event["session_id"])
+    if token is None:
+        return False  # no credential at all: nothing to do
+
+    caps = capabilities()
+    # Asking for an answer only when this machine will act on one: Beacon
+    # claims a task brief when it answers, so a brief sent to a reporter that
+    # then drops it would be lost.
+    headers = {"X-Beacon-Hook-Output": ",".join(caps)} if caps else None
+    status, body = _request("POST", f"{args.beacon_url.rstrip('/')}/events", event, token, headers)
+    if status != 200:
+        return False  # 204: nothing to say, the common case
+
+    try:
+        output = checked_output(args.hook_type, payload, json.loads(body), caps)
+    except ValueError:
+        return False
+    if output is None:
+        return False
+    # The only write to stdout on this path: Claude Code reads it as the
+    # hook's answer, so nothing else may ever be printed here.
+    print(json.dumps(output))
+    return True
+
+
 def cmd_report(args: argparse.Namespace) -> None:
     if args.hook_type not in HOOK_STATUS:
         return  # a hook Beacon does not track
@@ -658,28 +691,76 @@ def cmd_report(args: argparse.Namespace) -> None:
     if not isinstance(payload, dict):
         return
 
-    event = build_event(args.hook_type, payload)
-    token = credential(event["session_id"])
-    if token is None:
-        return  # no credential at all: nothing to do
-
-    caps = capabilities()
-    # Asking for an answer only when this machine will act on one: Beacon
-    # claims a task brief when it answers, so a brief sent to a reporter that
-    # then drops it would be lost.
-    headers = {"X-Beacon-Hook-Output": ",".join(caps)} if caps else None
-    status, body = _request("POST", f"{args.beacon_url.rstrip('/')}/events", event, token, headers)
-    if status != 200:
-        return  # 204: nothing to say, the common case
-
+    # The wake-up watcher must learn at once that a session got busy, but that it is idle only
+    # after this hook's own answer: a Stop's answer may bring the reply itself, or go on with
+    # the turn.
+    wake = wake_module()
+    late = wake is not None and args.hook_type in wake.IDLE_HOOKS
+    if not late:
+        note_for_wake(wake, args, payload, continues=False)
+    printed = False
     try:
-        output = checked_output(args.hook_type, payload, json.loads(body), caps)
-    except ValueError:
+        printed = send_event(args, payload)
+    finally:
+        if late:
+            note_for_wake(wake, args, payload, continues=printed)
+
+
+# --- wake-up: an idle Claude Code session gets a waiting reply at once ----------
+# The logic lives in beacon_wake.py; this is the glue: which sessions qualify, and where the
+# watcher's questions go (`beacon-hook.sh @waiting`: the `waiting` logic below, never a copy).
+
+
+def wake_module() -> Any:
+    """beacon_wake, or None: an install from before it, or a system without fcntl (Windows)."""
+    try:
+        import fcntl  # noqa: F401 (only whether it exists)
+
+        import beacon_wake
+    except ImportError:
+        return None
+    return beacon_wake
+
+
+def note_for_wake(
+    wake: Any, args: argparse.Namespace, payload: dict[str, Any], continues: bool
+) -> None:
+    """Tell beacon_wake what this hook says about its session, and start the watcher when the
+    session is now idle. Never fails the hook: any error only means no wake-up."""
+    if wake is None:
         return
-    if output is not None:
-        # The only write to stdout on this path: Claude Code reads it as the
-        # hook's answer, so nothing else may ever be printed here.
-        print(json.dumps(output))
+    with contextlib.suppress(Exception):
+        # beacon-hook.sh passes on its parent, the Claude Code process that runs the hook.
+        # isascii(): isdigit() also accepts digits int() cannot read, like "²".
+        pid_text = os.environ.get("BEACON_AGENT_PID", "")
+        valid = pid_text.isascii() and pid_text.isdigit() and int(pid_text) > 1
+        agent_pid = int(pid_text) if valid else None
+        wanted = reporting_tool() == DEFAULT_TOOL and "directives" in capabilities()
+        idle = wake.note_hook(
+            WAKE_RUN_DIR,
+            args.hook_type,
+            payload,
+            os.environ,
+            wanted=wanted,
+            agent_pid=agent_pid,
+            continues=continues,
+        )
+        if idle:
+            argv = [sys.executable, str(Path(__file__).resolve()), "wake-watch"]
+            wake.ensure_watcher(WAKE_RUN_DIR, argv, os.environ)  # it keeps an allowlist only
+
+
+def cmd_wake_watch(args: argparse.Namespace) -> None:
+    """The detached watcher `report` starts; runs until no session needs it."""
+    wake = wake_module()
+    if wake is None:
+        return
+    hook = Path(__file__).resolve().parent / HOOK_SCRIPT_NAME
+
+    def waiting(session_id: str) -> list[str]:
+        return list(wake.ask_hook(hook, session_id, os.environ))
+
+    wake.watch(WAKE_RUN_DIR, waiting)
 
 
 # --- waiting: has the operator replied to this idle session? -----------------
@@ -1254,9 +1335,9 @@ def cmd_install(args: argparse.Namespace) -> None:
     hook_dst = target_dir / HOOK_SCRIPT_NAME
     copy_into(Path(__file__).resolve(), reporter_dst)
     copy_into(source_dir / HOOK_SCRIPT_NAME, hook_dst)
-    # The ledger CLI ships with the reporter; an older download without it
-    # still installs the hooks.
-    for name in LEDGER_CLI_FILES:
+    # The ledger CLI and the wake-up watcher ship with the reporter; an older
+    # download without them still installs the hooks.
+    for name in (*LEDGER_CLI_FILES, WAKE_MODULE_FILE):
         if (source_dir / name).is_file():
             copy_into(source_dir / name, target_dir / name)
 
@@ -1319,6 +1400,22 @@ def cmd_uninstall(args: argparse.Namespace) -> None:
         omp_lines = [f"omp was not checked: {exc}"]
     for line in omp_lines:
         print(line)
+    # The wake-up watcher leaves by itself once its directory is gone; waited for here so that
+    # nothing of Beacon runs after an uninstall. beacon_wake.py goes too: a session that is
+    # already running keeps calling its hooks, and without the module they remember nothing and
+    # start no watcher (`install` brings it back).
+    wake = wake_module()
+    if wake is not None:
+        removed_run_dir = wake.stop(WAKE_RUN_DIR)
+    else:  # no watcher can run without beacon_wake.py; only its files may be left
+        removed_run_dir = WAKE_RUN_DIR.exists()
+        shutil.rmtree(WAKE_RUN_DIR, ignore_errors=True)
+    if removed_run_dir:
+        print(f"Stopped waking idle sessions and removed {WAKE_RUN_DIR}.")
+    wake_file = target_dir / WAKE_MODULE_FILE
+    if wake_file.is_file():
+        wake_file.unlink()
+        print(f"Removed {wake_file}.")
     print(f"{target_dir} was left in place; delete it to remove the credential too.")
 
 
@@ -1368,6 +1465,10 @@ def main() -> None:
     )
     waiting.set_defaults(func=cmd_waiting)
 
+    # Not for people: `report` starts it, detached, when a session goes idle.
+    watch = sub.add_parser("wake-watch", help=argparse.SUPPRESS)
+    watch.set_defaults(func=cmd_wake_watch)
+
     try:
         args = parser.parse_args()
     except SystemExit:
@@ -1376,7 +1477,7 @@ def main() -> None:
         if "waiting" in sys.argv[1:]:
             print_waiting([])  # the extension always expects its one line
             sys.exit(0)
-        if "report" in sys.argv[1:]:
+        if "report" in sys.argv[1:] or "wake-watch" in sys.argv[1:]:
             sys.exit(0)
         raise
 
@@ -1386,7 +1487,7 @@ def main() -> None:
         print(f"{args.command} failed: {exc}", file=sys.stderr)
         sys.exit(1)
     except Exception as exc:
-        if args.command in ("report", "waiting"):
+        if args.command in ("report", "waiting", "wake-watch"):
             return  # Beacon down, network error, anything: never fail the hook
         print(f"{args.command} failed: {exc}", file=sys.stderr)
         sys.exit(1)

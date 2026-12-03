@@ -43,5 +43,7 @@ fi
 command -v python3 >/dev/null 2>&1 || exit 0
 [ -f "$REPORTER" ] || exit 0
 
-python3 "$REPORTER" report --hook-type "$HOOK_TYPE" || true
+# $PPID is the Claude Code process running this hook: the wake-up watcher
+# (beacon_wake.py) forgets the session once that process is gone.
+BEACON_AGENT_PID="$PPID" python3 "$REPORTER" report --hook-type "$HOOK_TYPE" || true
 exit 0

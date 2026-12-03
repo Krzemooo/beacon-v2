@@ -101,6 +101,7 @@ echo "$COMMAND"
 HOME="$FAKE_HOME" sh -c "$COMMAND --machine smoke-machine --omp --omp-dir '$FAKE_HOME/.omp/agent'"
 grep -q "beacon-hook.sh Notification" "$FAKE_HOME/.claude/settings.json"
 test "$(stat -c %a "$FAKE_HOME/.beacon/token" 2>/dev/null || stat -f %Lp "$FAKE_HOME/.beacon/token")" = 600
+test -f "$FAKE_HOME/.beacon/beacon_wake.py" # the image serves the wake-up watcher too
 cmp -s reporter/beacon-omp.ts "$FAKE_HOME/.omp/agent/extensions/beacon.ts"
 grep -q '"Authorization": "!' "$FAKE_HOME/.omp/agent/mcp.json"
 # `if`, not `! grep`: set -e ignores a negated command.

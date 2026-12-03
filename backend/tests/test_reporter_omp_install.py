@@ -673,7 +673,7 @@ def test_the_extension_is_one_of_the_files_beacon_serves() -> None:
 def test_the_install_script_works_with_and_without_the_extension_on_the_server(
     machine: Machine, served: bool
 ) -> None:
-    for name in ("beacon_log.py", "beacon-log.sh"):
+    for name in ("beacon_wake.py", "beacon_log.py", "beacon-log.sh"):
         shutil.copy(REPORTER_DIR / name, machine.download / name)
     machine.set_extension(EXTENSION_V1 if served else None)
     script = machine.download / "install.sh"

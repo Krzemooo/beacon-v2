@@ -17,6 +17,8 @@ router = APIRouter(tags=["install"], include_in_schema=False)
 REPORTER_FILES = {
     "beacon_reporter.py": "text/x-python",
     "beacon-hook.sh": "text/x-shellscript",
+    # Wakes an idle Claude Code session when a reply from the board waits for it.
+    "beacon_wake.py": "text/x-python",
     # The agent ledger's CLI and its shim.
     "beacon_log.py": "text/x-python",
     "beacon-log.sh": "text/x-shellscript",
@@ -41,6 +43,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 curl -fsSL "$BEACON_URL/reporter/beacon_reporter.py" -o "$TMP/beacon_reporter.py"
 curl -fsSL "$BEACON_URL/reporter/beacon-hook.sh" -o "$TMP/beacon-hook.sh"
+curl -fsSL "$BEACON_URL/reporter/beacon_wake.py" -o "$TMP/beacon_wake.py"
 curl -fsSL "$BEACON_URL/reporter/beacon_log.py" -o "$TMP/beacon_log.py"
 curl -fsSL "$BEACON_URL/reporter/beacon-log.sh" -o "$TMP/beacon-log.sh"
 # Only `--omp` needs this one, and a server older than omp support does not have it: the

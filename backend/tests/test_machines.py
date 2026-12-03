@@ -158,6 +158,8 @@ def test_install_script_and_reporter_files(client: TestClient) -> None:
     assert reporter.status_code == 200
     assert "def cmd_report" in reporter.text
     assert client.get("/reporter/beacon-hook.sh").status_code == 200
+    assert "/reporter/beacon_wake.py" in script.text
+    assert client.get("/reporter/beacon_wake.py").status_code == 200
 
 
 @pytest.mark.parametrize("name", ["ruff.toml", "..%2Fbackend%2Fpyproject.toml", "nope.py"])
