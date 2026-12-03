@@ -213,9 +213,12 @@ def _one_line(value: str) -> str:
 
 def _fenced(tag: str, body: str) -> str:
     # The tag holds the directive's random id, unknown to whoever wrote the
-    # brief; removing it from the body anyway makes closing the fence early
-    # impossible rather than merely unlikely.
-    return f"<<<{tag}\n{body.replace(tag, '')}\n{tag}>>>"
+    # text; removing it from the body anyway makes closing the fence early
+    # impossible rather than merely unlikely. Repeated until none is left:
+    # one pass over "<prefix><tag><suffix>" would leave a new tag behind.
+    while tag in body:
+        body = body.replace(tag, "")
+    return f"<<<{tag}\n{body}\n{tag}>>>"
 
 
 TRUNCATED = "\n[... truncated by Beacon; the full brief is on the Beacon board]"
