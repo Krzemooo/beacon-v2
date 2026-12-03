@@ -700,11 +700,20 @@ class _FakeBeacon(http.server.BaseHTTPRequestHandler):
         self._answer()
 
     def _answer(self) -> None:
-        status, body = self.server.answer  # type: ignore[attr-defined]
+        # An answer is (status, body) or (status, body, headers). A body of
+        # bytes is sent as it is; anything else as JSON. ``routes`` answers
+        # some paths (without the query) differently from the rest.
+        routes = self.server.routes  # type: ignore[attr-defined]
+        answer = routes.get(self.path.split("?")[0], self.server.answer)  # type: ignore[attr-defined]
+        status, body, headers = (*answer, {})[:3]
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
+        for name, value in headers.items():
+            self.send_header(name, value)
         self.end_headers()
-        if body is not None:
+        if isinstance(body, bytes):
+            self.wfile.write(body)
+        elif body is not None:
             self.wfile.write(json.dumps(body).encode())
 
     def log_message(self, *args: object) -> None:
@@ -716,6 +725,7 @@ def fake_beacon() -> Iterator[http.server.HTTPServer]:
     server = http.server.HTTPServer(("127.0.0.1", 0), _FakeBeacon)
     server.seen = []  # type: ignore[attr-defined]
     server.answer = (204, None)  # type: ignore[attr-defined]
+    server.routes = {}  # type: ignore[attr-defined]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
@@ -1244,3 +1254,52 @@ def test_the_hook_wrapper_answers_waiting_even_without_python3(tmp_path: Path) -
     done = _run_wrapper(tmp_path, {"PATH": str(bin_dir), "HOME": str(tmp_path)}, "@waiting")
 
     assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_waiting_never_follows_a_redirect(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path, status: int
+) -> None:
+    """A redirect would carry the machine's token to wherever it points."""
+    fake_beacon.answer = (status, None, {"Location": "/moved"})  # type: ignore[attr-defined]
+    fake_beacon.routes = {"/moved": (200, {"message_ids": ["a1"]})}  # type: ignore[attr-defined]
+
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+    paths = [path for _, path in fake_beacon.seen]  # type: ignore[attr-defined]
+    assert paths == ["/api/sessions/s/waiting-replies?machine=test+machine"]
+
+
+def test_waiting_reads_no_more_than_a_short_answer(
+    fake_beacon: http.server.HTTPServer, tmp_path: Path
+) -> None:
+    # Valid JSON naming a reply, but far longer than any real answer.
+    body = b'{"message_ids": ["a1"]}' + b" " * (64 * 1024)
+    fake_beacon.answer = (200, body)  # type: ignore[attr-defined]
+
+    done = _run_waiting(fake_beacon, tmp_path, '{"session_id": "s"}', **OMP_DIRECTIVES)
+
+    assert (done.returncode, done.stdout) == (0, NOTHING + "\n")
+
+
+def test_the_hook_wrapper_becomes_the_reporter_for_waiting(tmp_path: Path) -> None:
+    """The extension kills the process it started when it takes too long; that
+    must be the reporter itself, not a shell that would leave it running."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "dirname").symlink_to(shutil.which("dirname") or "/usr/bin/dirname")
+    # A stand-in python3 that prints its own process id.
+    fake_python = bin_dir / "python3"
+    fake_python.write_text('#!/bin/sh\necho "$$"\n')
+    fake_python.chmod(0o755)
+    wrapper = subprocess.Popen(
+        [shutil.which("bash") or "/bin/bash", str(REPORTER.parent / "beacon-hook.sh"), "@waiting"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+        env={"PATH": str(bin_dir), "HOME": str(tmp_path)},
+    )
+    out, _ = wrapper.communicate(timeout=20)
+
+    assert out == f"{wrapper.pid}\n"

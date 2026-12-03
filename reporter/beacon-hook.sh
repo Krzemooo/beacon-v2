@@ -31,7 +31,10 @@ if [ "$HOOK_TYPE" = "@waiting" ]; then
   # The extension always expects one JSON line, so a missing python3 or
   # reporter answers "nothing is waiting" rather than nothing at all.
   if command -v python3 >/dev/null 2>&1 && [ -f "$REPORTER" ]; then
-    python3 "$REPORTER" waiting && exit 0
+    # exec: python takes over this process, so when the extension kills a
+    # slow run it kills the reporter itself, not a shell that would leave
+    # python running. The reporter always prints its one line and exits 0.
+    exec python3 "$REPORTER" waiting
   fi
   echo '{"waiting": []}'
   exit 0
