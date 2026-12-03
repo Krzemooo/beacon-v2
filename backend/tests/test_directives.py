@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from beacon.board import directives
 from beacon.config import Settings
+from beacon.domain.directives import DirectiveKind
 from beacon.main import create_app
 from beacon.models import Directive
 from tests.board_helpers import fetch, run_db
@@ -292,7 +293,7 @@ def test_reassigning_to_the_same_session_drops_a_stale_withdrawal(
 
 
 def test_the_vocabulary_has_no_command_kind(settings: Settings) -> None:
-    assert {k.value for k in directives.Kind} == {"assign_task", "withdraw_task"}
+    assert {k.value for k in DirectiveKind} == {"assign_task", "withdraw_task"}
     assert "run_command" not in directives.ALL_DELIVERY_HOOKS
 
     async def insert(db: Any) -> None:
@@ -317,15 +318,15 @@ def test_the_vocabulary_has_no_command_kind(settings: Settings) -> None:
 
 def test_validate_rebuilds_the_payload() -> None:
     payload = {**BRIEF, "task_id": "t1", "session": {"secret": 1}}
-    assert directives.validate(directives.Kind.ASSIGN_TASK, payload) == {
+    assert directives.validate(DirectiveKind.ASSIGN_TASK, payload) == {
         "task_id": "t1",
         **BRIEF,
     }
     with pytest.raises(directives.DirectiveRejected):
-        directives.validate(directives.Kind.ASSIGN_TASK, {"task_id": "t1", "title": "x"})
+        directives.validate(DirectiveKind.ASSIGN_TASK, {"task_id": "t1", "title": "x"})
     with pytest.raises(directives.DirectiveRejected):
         directives.validate(
-            directives.Kind.WITHDRAW_TASK, {"task_id": "t", "title": "x", "reason": "because"}
+            DirectiveKind.WITHDRAW_TASK, {"task_id": "t", "title": "x", "reason": "because"}
         )
 
 

@@ -19,9 +19,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal, SettingsDep
-from beacon.board import directives, grants, service
+from beacon.board import grants, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
+from beacon.domain.directives import DirectiveKind
 from beacon.domain.status import effective_stale_after
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, NotFound
@@ -130,7 +131,7 @@ async def assignment_outs(
         pending_ids = await db.scalars(
             select(Directive.assignment_id).where(
                 Directive.assignment_id.in_([row.assignment_id for row in live]),
-                Directive.kind == directives.Kind.ASSIGN_TASK,
+                Directive.kind == DirectiveKind.ASSIGN_TASK,
                 Directive.delivered_at.is_(None),
                 Directive.cancelled_at.is_(None),
                 Directive.expires_at > utcnow(),

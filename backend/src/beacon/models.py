@@ -40,6 +40,7 @@ from beacon.domain.actions import (
 )
 from beacon.domain.agents import PLATFORMS, AgentActionKind, AgentActionState
 from beacon.domain.audience import AUDIENCES, Audience
+from beacon.domain.directives import DirectiveKind
 from beacon.domain.status import (
     MAX_STALE_AFTER_SECONDS,
     MIN_STALE_AFTER_SECONDS,
@@ -502,7 +503,7 @@ class Directive(Base):
             postgresql_where=text("delivered_at IS NULL AND cancelled_at IS NULL"),
         ),
         Index("ix_directives_task_id", "task_id"),
-        CheckConstraint("kind IN ('assign_task', 'withdraw_task')", name="kind"),
+        CheckConstraint(f"kind IN {_in([k.value for k in DirectiveKind])}", name="kind"),
         CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
     )
 
