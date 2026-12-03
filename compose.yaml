@@ -71,7 +71,8 @@ services:
 
   app:
     build: .
-    image: beacon:local
+    # The published image (see .env.example) or, by default, the one `docker compose build` makes.
+    image: ${BEACON_IMAGE:-beacon:local}
     restart: unless-stopped
     depends_on:
       db:
@@ -83,7 +84,7 @@ services:
   # Background jobs: the same image with another command. It waits until the
   # app is healthy, because only the app runs the migrations.
   worker:
-    image: beacon:local
+    image: ${BEACON_IMAGE:-beacon:local}
     restart: unless-stopped
     command: ["beacon-worker"]
     depends_on:

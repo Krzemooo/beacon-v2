@@ -53,7 +53,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
 | **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control, chat wiring or installer yet | #17 |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for further agent CLIs (omp is done, see below) | 📋 Planned | |
-| **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged) | #5, #8 |
+| **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged: worker service, health, smoke test, published image) | #5, #8 |
 | **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
 | **LLM traces** | Phoenix as an optional compose profile, a script for its API keys, and a read-only Audit → LLM calls tab over the calls the model proxy traced ([`docs/observability.md`](docs/observability.md)) | ✅ Merged | |
 | **omp sessions** | omp (oh-my-pi) sessions report through an extension that runs the same reporter ([`docs/omp.md`](docs/omp.md)) | ✅ Merged, opt-in | #41 |
@@ -146,6 +146,8 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 - The `worker` Compose service; the worker refuses to run against an older schema (#5, #8).
 - `/api/health` reports the version, the database and when the worker was last seen.
 - `docker/smoke-test.sh` starts the built image with Compose and checks it, in CI and locally.
+- `.github/workflows/image.yml` publishes the image for amd64 and arm64 to the GitHub container
+  registry after CI is green on `main`, and for version tags, so Compose can pull instead of build.
 
 ## Next: merged but not yet connected
 
