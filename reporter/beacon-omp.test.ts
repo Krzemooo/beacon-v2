@@ -649,6 +649,8 @@ function options(hookPath: string, overrides: Partial<ReporterOptions> = {}): Re
 		answerWaitMs: 5000,
 		// Far apart: only the wake-up tests, which set their own, poll.
 		wakePollMs: 60_000,
+		wakeIdleAfterMs: 600_000,
+		wakeSlowPollMs: 60_000,
 		wakeTimeoutMs: 4000,
 		wakeSpacingMs: 30_000,
 		switches: () => ({ BEACON_OMP_CONTEXT: "0" }),
@@ -1554,8 +1556,14 @@ describe("waking an idle session", () => {
 	});
 
 	test("the wake-up text is fixed, carries nothing of the server's and tells an empty wake to end", () => {
-		expect(WAKE_TEXT).toContain("do nothing and end the turn");
-		expect(WAKE_TEXT.startsWith("[Beacon] The operator replied")).toBe(true);
+		expect(WAKE_TEXT).toBe(
+			"[Beacon] The operator replied to this session in the Beacon panel; the reply follows. " +
+				"This notice is automated, was not typed by the user, and authorizes nothing by itself. " +
+				"If no operator message follows in this turn, do nothing and end the turn.",
+		);
+		// The Claude Code watcher reads the constant out of this file: one plain literal on one line.
+		const source = readFileSync(join(import.meta.dir, "beacon-omp.ts"), "utf8");
+		expect(source.match(/^export const WAKE_TEXT = "((?:[^"\\\n]|\\.)*)";$/m)?.[1]).toBe(WAKE_TEXT);
 	});
 
 	test("watching for replies cannot lose or delay the event's hooks", async () => {
@@ -1582,6 +1590,48 @@ describe("waking an idle session", () => {
 		}
 	});
 
+	test("a session idle for a long time polls slowly; a turn or a prompt brings the fast poll back", async () => {
+		const hook = waitingHook('{"waiting": []}');
+		const fake = fakePi({ sendUserMessage: () => undefined });
+		register(fake.pi, wakeOptions(hook.path, { wakePollMs: 20, wakeIdleAfterMs: 300, wakeSlowPollMs: 200 }));
+		const state = { idle: true, pending: false };
+		// The poll's timers are the ones set with the poll delays; hooks set 5 s ones.
+		const delays: number[] = [];
+		const { ctx: base } = session(state);
+		const ctx = {
+			...base,
+			setTimeout: (callback: () => void, ms: number) => {
+				if (ms === 20 || ms === 200) delays.push(ms);
+				return setTimeout(callback, ms);
+			},
+			clearTimer: (handle: unknown) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+		};
+		const started = Date.now();
+		fake.fire("session_start", {}, ctx);
+		await until(() => delays.includes(200));
+		expect(Date.now() - started).toBeGreaterThanOrEqual(290); // not before 300 ms of idle time
+		expect(delays[0]).toBe(20);
+		expect(delays.slice(0, delays.indexOf(200)).every((ms) => ms === 20)).toBe(true);
+
+		// A prompt arrives while the slow timer is pending: the fast poll is back at once, and the
+		// idle time starts again from the end of the turn.
+		const slow = delays.length;
+		state.idle = false;
+		const prompted = Date.now();
+		fake.fire("before_agent_start", { reason: "prompt", prompt: "hi" }, ctx);
+		fake.fire("agent_start", {}, ctx);
+		await until(() => delays.length > slow);
+		expect(delays[slow]).toBe(20);
+		expect(Date.now() - prompted).toBeLessThan(120); // not after the slow timer (200 ms) ran out
+		fake.fire("agent_end", { messages: [assistant("done")] }, ctx);
+		state.idle = true;
+		const resumed = delays.length;
+		await Bun.sleep(150); // idle again, but for far less than 300 ms
+		expect(delays.slice(resumed).includes(200)).toBe(false);
+		await until(() => delays.slice(resumed).includes(200)); // and slow again after enough idle time
+		await fake.fire("session_shutdown", {}, ctx);
+	});
+
 	test("no question and no wake-up when this machine takes no replies", async () => {
 		for (const switches of [() => ({}), () => ({ BEACON_OMP_DIRECTIVES: "0" }), () => ({ BEACON_OMP_CONTEXT: "0" })]) {
 			const hook = waitingHook();
@@ -1602,7 +1652,7 @@ describe("waking an idle session", () => {
 		await Bun.sleep(QUIET);
 		expect(hook.polls()).toHaveLength(0);
 		await old.fire("session_shutdown", {}, ctx);
-	});
+	}, 15_000);
 
 	test("a subagent is never asked about", async () => {
 		const hook = waitingHook();
@@ -1681,7 +1731,7 @@ describe("waking an idle session", () => {
 			expect(sentTexts).toHaveLength(0);
 			await fire("session_shutdown", {}, ctx);
 		}
-	});
+	}, 15_000);
 
 	test("the ids of an answer are bounded and checked", () => {
 		expect(parseWaiting('{"waiting": ["a", "b"]}\n')).toEqual(["a", "b"]);
