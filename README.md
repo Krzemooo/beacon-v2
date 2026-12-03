@@ -845,6 +845,14 @@ starts. Without a password hash and a secret key the panel stays locked (fail cl
 ingest secret, reporters that sign with the shared secret are refused; machines enrolled from the
 panel report with their own token.
 
+**Pull the image instead of building it.** After CI is green, every merge to `main` publishes an
+amd64 and arm64 image to `ghcr.io/krzemooo/beacon-v2` as `latest` and `sha-<short commit>`, and
+a version tag `vX.Y.Z` publishes that tag. Skip `docker compose build`, set
+`BEACON_IMAGE=ghcr.io/krzemooo/beacon-v2:latest` in `.env`, and update by hand with
+`docker compose pull app worker && docker compose up -d --no-build`. Nothing pulls on its own.
+`latest` moves with `main` and the app migrates the database when it starts, so back up first
+or pin a `sha-…` tag when the data matters.
+
 **Connect a machine.** Open **Machines → Add machine** in the panel and run the command it shows
 on that machine (it needs `curl` and `python3`). Details, settings and removal:
 [`reporter/README.md`](reporter/README.md). Machines wired to Beacon v1 with the shared
