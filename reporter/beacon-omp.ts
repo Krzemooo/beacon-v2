@@ -984,9 +984,9 @@ export function answerFor(hook: HookType, answer: HookAnswer | undefined): HookA
  * The one message the extension sends to omp on its own. Fixed on purpose: it is the same on
  * every machine and for every reply, so nothing from the server can enter a session through it.
  */
-export const WAKE_TEXT =
-	"[Beacon] The operator replied to this session in the Beacon panel; the reply follows. " +
-	"If no operator message follows in this turn, do nothing and end the turn.";
+// One plain literal on one line: the Claude Code watcher uses the same text, and a test on the
+// Python side reads it out of this file.
+export const WAKE_TEXT = "[Beacon] The operator replied to this session in the Beacon panel; the reply follows. This notice is automated, was not typed by the user, and authorizes nothing by itself. If no operator message follows in this turn, do nothing and end the turn.";
 
 // What the reporter's `@waiting` may list (it sends at most 10 ids, each a directive id).
 const MAX_WAITING_IDS = 10;
@@ -1184,6 +1184,9 @@ export interface ReporterOptions {
 	answerWaitMs: number;
 	/** How often an idle session asks whether a reply waits, how long that question may take, and the shortest time between two wake-ups. */
 	wakePollMs: number;
+	/** A session idle for `wakeIdleAfterMs` without a break asks only every `wakeSlowPollMs`. */
+	wakeIdleAfterMs: number;
+	wakeSlowPollMs: number;
 	wakeTimeoutMs: number;
 	wakeSpacingMs: number;
 	/** The `BEACON_OMP*` switches as the hook will see them, read again at each use. */
@@ -1295,6 +1298,8 @@ export function defaultOptions(env: Switches = process.env, home: string = homed
 		shutdownMs: 1500,
 		answerWaitMs: 1500,
 		wakePollMs: 3000,
+		wakeIdleAfterMs: 10 * 60_000,
+		wakeSlowPollMs: 15_000,
 		wakeTimeoutMs: 4000,
 		wakeSpacingMs: 30_000,
 		switches: () => readSwitches(env, hookPath),
@@ -1428,10 +1433,14 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		timers?: Timers;
 		/** When the pending timer should have fired; later than that, omp has dropped it. */
 		dueAt: number;
+		/** The delay the pending timer was set with. */
+		pendingMs: number;
+		/** Since when the session has been idle without a break; undefined while it is not. */
+		idleSince?: number;
 		inFlight: boolean;
 		lastAt: number;
 		woken: Set<string>;
-	} = { dueAt: 0, inFlight: false, lastAt: Number.NEGATIVE_INFINITY, woken: new Set() };
+	} = { dueAt: 0, pendingMs: 0, inFlight: false, lastAt: Number.NEGATIVE_INFINITY, woken: new Set() };
 
 	/** True when a message sent now would start a turn at once and nothing else is under way. */
 	const idleNow = (target: { ctx: CtxLike; sessionId: string }): boolean => {
@@ -1503,13 +1512,22 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		wake.latest = undefined;
 	};
 
+	/** The poll interval: slow once the session has been idle for a long time without a break. */
+	const pollInterval = (target: { ctx: CtxLike; sessionId: string }): number => {
+		if (!idleNow(target)) wake.idleSince = undefined;
+		else wake.idleSince ??= Date.now();
+		return Date.now() - (wake.idleSince ?? Date.now()) >= options.wakeIdleAfterMs ? options.wakeSlowPollMs : options.wakePollMs;
+	};
+
 	const scheduleWake = (): void => {
 		const target = wake.latest;
 		if (!target || wake.inFlight) return;
+		const ms = pollInterval(target);
 		if (wake.timer !== undefined) {
 			// omp drops its timers when it replaces the session's context; a timer that is long
-			// overdue is one of those, and the poll must not stay silent forever.
-			if (Date.now() < wake.dueAt + options.wakePollMs) return;
+			// overdue is one of those, and the poll must not stay silent forever. A slow timer
+			// that a turn has made out of date is replaced by a fast one.
+			if (Date.now() < wake.dueAt + wake.pendingMs && wake.pendingMs <= ms) return;
 			try {
 				wake.timers?.clear(wake.timer);
 			} catch {
@@ -1518,7 +1536,8 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		}
 		const timers = ctxTimers(target.ctx);
 		wake.timers = timers;
-		wake.dueAt = Date.now() + options.wakePollMs;
+		wake.pendingMs = ms;
+		wake.dueAt = Date.now() + ms;
 		wake.timer = timers.set(() => {
 			wake.timer = undefined;
 			wake.inFlight = true;
@@ -1529,17 +1548,19 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 					scheduleWake();
 				})
 				.catch(() => undefined); // nothing may reject out of a timer: that would end omp
-		}, options.wakePollMs);
+		}, ms);
 	};
 
 	/** Every event of the live main session keeps the poll going; the end of the session stops it. */
-	const watchForReplies = (ctx: CtxLike, sessionId: string): void => {
+	const watchForReplies = (ctx: CtxLike, sessionId: string, active: boolean): void => {
 		if (typeof pi.sendUserMessage !== "function") return; // an omp that cannot start a turn for us
 		if (!tracker.isCurrent(sessionId)) {
 			if (wake.latest?.sessionId === sessionId) stopWaking();
 			return;
 		}
 		wake.latest = { ctx, sessionId };
+		// A prompt or a running turn breaks the idle time, even one that ends before the next poll.
+		if (active) wake.idleSince = undefined;
 		scheduleWake();
 	};
 
@@ -1627,7 +1648,8 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		}
 		// After the hooks are queued, and on its own: nothing about the poll may lose or delay them.
 		try {
-			watchForReplies(ctx, info.sessionId);
+			const active = tracker.isRunning(info.sessionId) || emissions.some((e) => e.hook === "UserPromptSubmit");
+			watchForReplies(ctx, info.sessionId, active);
 		} catch (error) {
 			log("wake-watch", `Watching for replies failed: ${String(error)}`);
 		}

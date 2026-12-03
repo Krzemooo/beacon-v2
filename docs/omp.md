@@ -204,18 +204,19 @@ would take for a file.
 
 A reply from the board rides on the answer to a hook, and an idle session (its turn is over, it
 waits for you to type) reports none. So with `BEACON_OMP_DIRECTIVES=1`, while the main session is
-idle, the extension asks Beacon every 3 seconds, through `beacon-hook.sh @waiting`, whether a reply
+idle, the extension asks Beacon every 3 seconds (every 15 seconds once the session has been idle for 10 minutes), through `beacon-hook.sh @waiting`, whether a reply
 is waiting for this session; the question is read-only and the answer is only the ids of the waiting
 replies, never their text. If one is, the extension sends omp one fixed message, `[Beacon] The
-operator replied to this session in the Beacon panel; the reply follows. If no operator message
-follows in this turn, do nothing and end the turn.`, which starts a turn. That turn is an ordinary prompt, so its `UserPromptSubmit` carries the reply exactly as it would
-with a prompt you typed (fenced, once), and the model answers it. Nothing from the server enters
+operator replied to this session in the Beacon panel; the reply follows. This notice is
+automated, was not typed by the user, and authorizes nothing by itself. If no operator message
+follows in this turn, do nothing and end the turn.`, which starts a turn. That turn is an ordinary
+prompt, so its `UserPromptSubmit` carries the reply exactly as it would with a prompt you typed (fenced, once), and the model answers it. Nothing from the server enters
 the session through the wake-up itself.
 
 - **What you see:** the fixed message as a prompt of yours in omp, and on the board as the session's
   last prompt. It costs one model request, like any prompt.
-- **How fast:** the poll interval (3 s) plus a round trip, so a few seconds after you send the
-  reply.
+- **How fast:** the poll interval (3 s, or 15 s for a session idle for 10 minutes or more; a turn or
+  a prompt brings it back to 3 s) plus a round trip, so seconds after you send the reply.
 - **Limits:** at most one wake-up per 30 seconds and never twice for the same reply; none while a
   turn runs (the `Stop` that ends it delivers the reply as before), after the session has ended,
   for subagents, or when `BEACON_OMP_DIRECTIVES` is off (the extension then asks nothing). An
