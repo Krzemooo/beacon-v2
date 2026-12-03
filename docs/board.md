@@ -153,14 +153,16 @@ task.
   cookie. It answers an empty list for a session that is unknown or another machine's (the same
   answer, so it does not tell which) and while `BEACON_DIRECTIVES_ENABLED` is off; the reporter
   does not even ask unless this machine accepts directives (omp: `BEACON_OMP_DIRECTIVES=1`).
-- **Waking an idle Claude Code session.** The same question, asked by a small watcher the
-  reporter's hooks start in the background (`beacon_wake.py`, one per user, polling only sessions
-  whose last hook left them idle). When a reply waits, it writes the same kind of fixed message to
-  the session's own inbox socket, which Claude Code 2.1.224 and later give every interactive
-  session on macOS and Linux (cross-session messaging). The session shows it as a message from
-  another session, starts a turn, and that turn's `UserPromptSubmit` hook brings the reply as
-  above. At most one wake-up per reply and per 30 seconds per session. Not for `claude -p`, IDE or
-  desktop sessions, or native Windows; and with Claude Code's `crossSessionInbound` set to `hold`
+- **Waking an idle Claude Code session.** The same question, through the same
+  `beacon-hook.sh @waiting`, asked by a small watcher the reporter's hooks start in the background
+  (`beacon_wake.py`, one per user, asking only for sessions whose last hook left them idle: every
+  3 seconds, every 15 once a session has been idle for 10 minutes). When a reply waits, it writes
+  omp's fixed message, word for word, to the session's own inbox socket, which Claude Code
+  2.1.224 and later give every interactive session on macOS and Linux (cross-session messaging).
+  The session shows it as a message from another session, starts a turn, and that turn's
+  `UserPromptSubmit` hook brings the reply as above. At most one wake-up per reply and per 30
+  seconds per session. Not for `claude -p`, IDE or desktop sessions, or native Windows; and with
+  Claude Code's `crossSessionInbound` set to `hold`
   or `refuse` the message is held or dropped, nothing is retried, and the reply waits for the
   session's next hook. Details in the [reporter's README](../reporter/README.md#waking-an-idle-claude-code-session).
 

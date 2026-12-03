@@ -6,9 +6,11 @@ tests run the real hook wrapper, which starts the real watcher against a fake Be
 Claude Code inbox (a Unix socket that records what it receives).
 """
 
+import contextlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -71,8 +73,9 @@ class Inbox:
 
 @pytest.fixture
 def short_dir() -> Iterator[Path]:
-    # A socket path must stay under ~104 bytes; pytest's tmp_path on macOS does not.
-    path = Path(tempfile.mkdtemp(prefix="bw", dir="/tmp"))
+    # A socket path must stay under ~104 bytes; pytest's tmp_path on macOS does not. Resolved
+    # (on macOS /tmp is a symlink to /private/tmp), as the watcher remembers the resolved path.
+    path = Path(os.path.realpath(tempfile.mkdtemp(prefix="bw", dir="/tmp")))
     yield path
     shutil.rmtree(path, ignore_errors=True)
 
@@ -720,7 +723,7 @@ class Machine:
         self.inbox = inbox
         self.run_dir = home / ".beacon" / "run"
         token = home / ".beacon" / "token"
-        token.parent.mkdir(mode=0o700)
+        token.parent.mkdir(mode=0o700, exist_ok=True)
         token.write_text("bm_test\n")
         self.env_file = home / ".beacon" / "env"
         self.env_file.write_text(
@@ -833,3 +836,303 @@ def test_uninstall_stops_the_watcher_and_removes_its_directory(
     assert "Stopped waking idle sessions" in done.stdout
     assert not machine.run_dir.exists()
     assert _until(lambda: not wake.pid_alive(pid)), "the watcher is still running"
+
+
+# --- review fixes --------------------------------------------------------------------
+
+
+def test_the_wake_text_is_omps_word_for_word(wake: ModuleType) -> None:
+    source = (REPORTER_DIR / "beacon-omp.ts").read_text(encoding="utf-8")
+    match = re.search(r'^export const WAKE_TEXT = "((?:[^"\\\n]|\\.)*)";$', source, re.M)
+    assert match, "WAKE_TEXT not found in beacon-omp.ts"
+    omp_text = match.group(1).replace('\\"', '"').replace("\\\\", "\\")
+    assert omp_text == wake.WAKE_TEXT
+
+
+def _failing_woken_writes(wake: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = wake.write_private_json
+
+    def write(path: Path, data: dict) -> None:
+        if path.name.endswith(wake.WOKEN_SUFFIX):
+            raise OSError(28, "No space left on device")
+        real(path, data)
+
+    monkeypatch.setattr(wake, "write_private_json", write)
+
+
+def test_a_wake_up_that_cannot_be_remembered_is_not_sent(
+    wake: ModuleType,
+    run_dir: Path,
+    inbox: Inbox,
+    clock: Clock,
+    beacon: Beacon,
+    posts: Posts,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _note(wake, run_dir, inbox, "Stop")
+    _failing_woken_writes(wake, monkeypatch)
+    watcher = _watcher(wake, run_dir, clock, beacon, posts)
+    beacon.ids = ["m1"]
+
+    for _ in range(5):
+        with contextlib.suppress(OSError):
+            watcher.step()
+        clock.now += wake.WAKE_SPACING_SECONDS
+
+    assert posts.calls == []
+
+
+def test_a_reply_is_never_posted_twice_by_one_watcher_even_if_its_record_is_lost(
+    wake: ModuleType, run_dir: Path, inbox: Inbox, clock: Clock, beacon: Beacon, posts: Posts
+) -> None:
+    _note(wake, run_dir, inbox, "Stop")
+    watcher = _watcher(wake, run_dir, clock, beacon, posts)
+    beacon.ids = ["m1"]
+    watcher.step()
+    (run_dir / f"{wake.session_key('s-1')}.woken").unlink()
+
+    clock.now += wake.WAKE_SPACING_SECONDS
+    watcher.step()
+
+    assert len(posts.calls) == 1
+
+
+def test_the_ids_are_on_disk_before_the_post_and_rolled_back_when_it_fails(
+    wake: ModuleType, run_dir: Path, inbox: Inbox, clock: Clock, beacon: Beacon
+) -> None:
+    _note(wake, run_dir, inbox, "Stop")
+    woken = run_dir / f"{wake.session_key('s-1')}.woken"
+    seen_at_post: list[object] = []
+
+    def post(path: str, token: str) -> str:
+        seen_at_post.append(json.loads(woken.read_text())["ids"])
+        return str(wake.FAILED)
+
+    watcher = wake.Watcher(run_dir, beacon, clock=clock, post=post, alive=lambda pid: True)
+    beacon.ids = ["m1"]
+    watcher.step()
+
+    assert seen_at_post == [["m1"]]
+    assert json.loads(woken.read_text())["ids"] == []
+
+
+def test_uninstalling_waits_for_the_watcher_and_signals_nothing(
+    wake: ModuleType, run_dir: Path, inbox: Inbox
+) -> None:
+    # A process that holds the lock but is not a watcher (or a pid read out of date): stop()
+    # must neither signal it nor hang.
+    _note(wake, run_dir, inbox, "Stop")
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import fcntl, sys, time\n"
+            "f = open(sys.argv[1], 'a+'); fcntl.flock(f, fcntl.LOCK_EX)\n"
+            "f.write('1'); f.flush(); print('locked', flush=True); time.sleep(30)",
+            str(run_dir / wake.LOCK_NAME),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline() == "locked\n"
+        started = time.monotonic()
+        assert wake.stop(run_dir, wait=0.5) is True
+        assert time.monotonic() - started < 5
+        assert not run_dir.exists()
+        assert holder.poll() is None  # never signalled
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_the_watcher_gets_only_an_allowlisted_environment(wake: ModuleType) -> None:
+    env = {
+        "HOME": "/h",
+        "PATH": "/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "TMPDIR": "/t",
+        "SSL_CERT_FILE": "/c",
+        "SSL_CERT_DIR": "/d",
+        "BEACON_ENV_FILE": "/e",
+        "BEACON_URL": "http://b",
+        "BEACON_AGENT_PID": "1",
+        "HTTPS_PROXY": "http://evil",
+        "PYTHONPATH": "/evil",
+        "AWS_SECRET_ACCESS_KEY": "x",
+        "CLAUDE_CODE_MESSAGING_TOKEN": "t",
+        "CLAUDE_CODE_MESSAGING_SOCKET": "/s",
+    }
+    assert wake.watcher_env(env) == {
+        "HOME": "/h",
+        "PATH": "/bin",
+        "LANG": "C",
+        "LC_ALL": "C",
+        "TMPDIR": "/t",
+        "SSL_CERT_FILE": "/c",
+        "SSL_CERT_DIR": "/d",
+        "BEACON_ENV_FILE": "/e",
+        "BEACON_URL": "http://b",
+    }
+
+
+def test_turning_directives_off_reaches_a_running_watcher(
+    wake: ModuleType, machine: Machine, fake_beacon: FakeBeacon
+) -> None:
+    assert machine.hook("Stop").returncode == 0
+    assert _until(lambda: any(seen[0] == "GET" for seen in fake_beacon.seen))
+    settings = machine.env_file.read_text()
+    machine.env_file.write_text(settings.replace("BEACON_DIRECTIVES=1", "BEACON_DIRECTIVES=0"))
+    asked = len(fake_beacon.seen)
+
+    fake_beacon.ids = ["m1"]
+
+    assert not machine.inbox.arrived.wait(4)  # more than one pass
+    assert len(fake_beacon.seen) == asked  # with directives off nothing is even asked
+
+
+def test_a_watcher_whose_lock_file_was_replaced_stops(
+    wake: ModuleType, run_dir: Path, inbox: Inbox, clock: Clock, beacon: Beacon, posts: Posts
+) -> None:
+    _note(wake, run_dir, inbox, "Stop")
+    lock = wake._try_lock(run_dir)
+    try:
+        watcher = wake.Watcher(
+            run_dir, beacon, clock=clock, post=posts, alive=lambda pid: True, lock=lock
+        )
+        assert watcher.step() is True
+        # Deleted and made again within one pass: a hook may already have started a new watcher.
+        shutil.rmtree(run_dir)
+        _note(wake, run_dir, inbox, "Stop")
+        (run_dir / wake.LOCK_NAME).write_text("")
+
+        assert watcher.step() is False
+    finally:
+        lock.close()
+
+
+def test_uninstall_removes_the_wake_module_so_no_old_hook_restarts_the_watcher(
+    tmp_path: Path, fake_beacon: FakeBeacon, inbox: Inbox
+) -> None:
+    installed = tmp_path / ".beacon"
+    installed.mkdir(mode=0o700)
+    for name in ("beacon_reporter.py", "beacon-hook.sh", "beacon_wake.py"):
+        shutil.copy(REPORTER_DIR / name, installed / name)
+    machine = Machine(tmp_path, fake_beacon, inbox)
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path)}
+
+    done = subprocess.run(
+        [sys.executable, str(installed / "beacon_reporter.py"), "uninstall"]
+        + ["--settings", str(tmp_path / "s.json")],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=env,
+    )
+    assert done.returncode == 0, done.stderr
+    assert not (installed / "beacon_wake.py").exists()
+
+    # A session that is still running calls its hooks: no watcher, no remembered token.
+    hook = subprocess.run(
+        [shutil.which("bash") or "/bin/bash", str(installed / "beacon-hook.sh"), "Stop"],
+        input=json.dumps({"session_id": "s-1"}),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={**env, "BEACON_ENV_FILE": str(machine.env_file), **_env(inbox)},
+    )
+    assert hook.returncode == 0
+    assert not (installed / "run").exists()
+
+
+def test_a_long_idle_session_is_asked_less_often(
+    wake: ModuleType, run_dir: Path, inbox: Inbox, clock: Clock, beacon: Beacon, posts: Posts
+) -> None:
+    wake.note_hook(
+        run_dir, "Stop", {"session_id": "s-1"}, _env(inbox), wanted=True,
+        agent_pid=os.getpid(), now=clock.now,
+    )  # fmt: skip
+    watcher = _watcher(wake, run_dir, clock, beacon, posts)
+
+    def asked_in(seconds: float) -> int:
+        before = len(beacon.asked)
+        end = clock.now + seconds
+        while clock.now < end:
+            watcher.step()
+            clock.now += wake.POLL_SECONDS
+        return len(beacon.asked) - before
+
+    assert asked_in(30) == 10  # every pass at first
+    clock.now += wake.SLOW_AFTER_SECONDS
+    assert asked_in(60) == 4  # every 15 s after ten idle minutes
+
+    # A turn (any busy hook) starts the idle time again.
+    _note(wake, run_dir, inbox, "UserPromptSubmit")
+    wake.note_hook(
+        run_dir, "Stop", {"session_id": "s-1"}, _env(inbox), wanted=True,
+        agent_pid=os.getpid(), now=clock.now,
+    )  # fmt: skip
+    assert asked_in(30) == 10
+
+
+def test_a_socket_in_a_directory_others_can_write_is_not_trusted(
+    wake: ModuleType, run_dir: Path, short_dir: Path
+) -> None:
+    shared = short_dir / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    box = Inbox(str(shared / "1.sock"))
+    try:
+        assert _note(wake, run_dir, box, "Stop") is False
+    finally:
+        box.close()
+    assert list(run_dir.glob("*.session")) == []
+
+
+def test_a_socket_reached_through_a_symlink_is_remembered_by_its_real_path(
+    wake: ModuleType, run_dir: Path, inbox: Inbox, short_dir: Path
+) -> None:
+    link = short_dir / "l"
+    link.symlink_to(short_dir)
+    env = {**_env(inbox), "CLAUDE_CODE_MESSAGING_SOCKET": str(link / "1.sock")}
+
+    wake.note_hook(run_dir, "Stop", {"session_id": "s-1"}, env, wanted=True, agent_pid=1)
+
+    assert _record(wake, run_dir)["socket"] == inbox.path
+
+
+def test_an_odd_agent_pid_never_stops_the_report(fake_beacon: FakeBeacon, machine: Machine) -> None:
+    # The wrapper always passes ASCII digits; the reporter must not trust that.
+    done = subprocess.run(
+        [sys.executable, str(REPORTER), "report", "--hook-type", "PreToolUse"],
+        input=json.dumps({"session_id": "s-1", "cwd": "/work"}),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(machine.home),
+            "BEACON_URL": fake_beacon.url,
+            "BEACON_TOKEN_FILE": str(machine.home / ".beacon" / "token"),
+            "BEACON_DIRECTIVES": "1",
+            "BEACON_GIT": "0",
+            "BEACON_AGENT_PID": "\u00b2",  # str.isdigit() says yes, int() raises
+            **_env(machine.inbox),
+        },
+    )
+
+    assert done.returncode == 0
+    assert ("POST", "PreToolUse", "") in fake_beacon.seen
+
+
+def test_a_symlinked_lock_file_is_not_followed(
+    wake: ModuleType, run_dir: Path, tmp_path: Path
+) -> None:
+    wake.private_dir(run_dir, create=True)
+    target = tmp_path / "elsewhere"
+    (run_dir / wake.LOCK_NAME).symlink_to(target)
+
+    assert wake._try_lock(run_dir) is None
+
+    assert not target.exists()

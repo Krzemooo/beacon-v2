@@ -707,8 +707,8 @@ def cmd_report(args: argparse.Namespace) -> None:
 
 
 # --- wake-up: an idle Claude Code session gets a waiting reply at once ----------
-# The logic lives in beacon_wake.py; this is the glue: which sessions qualify, and how the
-# watcher asks Beacon (the `waiting` logic below, never a copy of it).
+# The logic lives in beacon_wake.py; this is the glue: which sessions qualify, and where the
+# watcher's questions go (`beacon-hook.sh @waiting`: the `waiting` logic below, never a copy).
 
 
 def wake_module() -> Any:
@@ -722,12 +722,6 @@ def wake_module() -> Any:
     return beacon_wake
 
 
-# The watcher serves every session, so it inherits no one session's inbox or process.
-WAKE_PRIVATE_ENV = frozenset(
-    {"CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "BEACON_AGENT_PID"}
-)
-
-
 def note_for_wake(
     wake: Any, args: argparse.Namespace, payload: dict[str, Any], continues: bool
 ) -> None:
@@ -735,10 +729,12 @@ def note_for_wake(
     session is now idle. Never fails the hook: any error only means no wake-up."""
     if wake is None:
         return
-    # beacon-hook.sh passes on its parent, the Claude Code process that runs the hook.
-    pid_text = os.environ.get("BEACON_AGENT_PID", "")
-    agent_pid = int(pid_text) if pid_text.isdigit() and int(pid_text) > 1 else None
     with contextlib.suppress(Exception):
+        # beacon-hook.sh passes on its parent, the Claude Code process that runs the hook.
+        # isascii(): isdigit() also accepts digits int() cannot read, like "²".
+        pid_text = os.environ.get("BEACON_AGENT_PID", "")
+        valid = pid_text.isascii() and pid_text.isdigit() and int(pid_text) > 1
+        agent_pid = int(pid_text) if valid else None
         wanted = reporting_tool() == DEFAULT_TOOL and "directives" in capabilities()
         idle = wake.note_hook(
             WAKE_RUN_DIR,
@@ -750,10 +746,8 @@ def note_for_wake(
             continues=continues,
         )
         if idle:
-            argv = [sys.executable, str(Path(__file__).resolve()), "--beacon-url"]
-            argv += [args.beacon_url, "wake-watch"]
-            env = {k: v for k, v in os.environ.items() if k not in WAKE_PRIVATE_ENV}
-            wake.ensure_watcher(WAKE_RUN_DIR, argv, env)
+            argv = [sys.executable, str(Path(__file__).resolve()), "wake-watch"]
+            wake.ensure_watcher(WAKE_RUN_DIR, argv, os.environ)  # it keeps an allowlist only
 
 
 def cmd_wake_watch(args: argparse.Namespace) -> None:
@@ -761,9 +755,10 @@ def cmd_wake_watch(args: argparse.Namespace) -> None:
     wake = wake_module()
     if wake is None:
         return
+    hook = Path(__file__).resolve().parent / HOOK_SCRIPT_NAME
 
     def waiting(session_id: str) -> list[str]:
-        return waiting_replies(args.beacon_url, {"session_id": session_id})
+        return list(wake.ask_hook(hook, session_id, os.environ))
 
     wake.watch(WAKE_RUN_DIR, waiting)
 
@@ -1405,8 +1400,10 @@ def cmd_uninstall(args: argparse.Namespace) -> None:
         omp_lines = [f"omp was not checked: {exc}"]
     for line in omp_lines:
         print(line)
-    # The wake-up watcher would exit by itself once its directory is gone; stopped here so that
-    # nothing of Beacon runs after an uninstall.
+    # The wake-up watcher leaves by itself once its directory is gone; waited for here so that
+    # nothing of Beacon runs after an uninstall. beacon_wake.py goes too: a session that is
+    # already running keeps calling its hooks, and without the module they remember nothing and
+    # start no watcher (`install` brings it back).
     wake = wake_module()
     if wake is not None:
         removed_run_dir = wake.stop(WAKE_RUN_DIR)
@@ -1415,6 +1412,10 @@ def cmd_uninstall(args: argparse.Namespace) -> None:
         shutil.rmtree(WAKE_RUN_DIR, ignore_errors=True)
     if removed_run_dir:
         print(f"Stopped waking idle sessions and removed {WAKE_RUN_DIR}.")
+    wake_file = target_dir / WAKE_MODULE_FILE
+    if wake_file.is_file():
+        wake_file.unlink()
+        print(f"Removed {wake_file}.")
     print(f"{target_dir} was left in place; delete it to remove the credential too.")
 
 
