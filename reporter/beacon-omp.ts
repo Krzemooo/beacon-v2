@@ -905,15 +905,25 @@ export async function runHook(job: Job, options: TransportOptions): Promise<stri
 	}
 }
 
-/** Starts the hook and does not wait for it: the child outlives omp if omp exits first. */
+// Hands the payload to the hook through the environment of a small shell, which takes it out of
+// the environment again before it runs the hook (the hook path and type are arguments, never
+// part of the script).
+const DETACHED_SCRIPT = 'p=$BEACON_OMP_PAYLOAD; unset BEACON_OMP_PAYLOAD; printf "%s" "$p" | "$0" "$1"';
+
+/**
+ * Starts the hook and does not wait for it: the child outlives omp if omp exits first. The payload
+ * does not go through a pipe here: omp exits right after the shutdown handler, and a pipe Bun has
+ * not filled by then stays empty (seen: the hook ran on empty input and reported nothing). The
+ * environment is in place the moment the child starts. Payloads are clipped, so it stays small.
+ */
 function spawnDetached(job: Job, options: TransportOptions): void {
 	if (!existsSync(options.hookPath)) return;
 	try {
-		const child = Bun.spawn([options.hookPath, job.hook], {
-			stdin: new Blob([JSON.stringify(job.payload)]),
+		const child = Bun.spawn(["/bin/sh", "-c", DETACHED_SCRIPT, options.hookPath, job.hook], {
+			stdin: "ignore",
 			stdout: "ignore",
 			stderr: "ignore",
-			env: childEnv(),
+			env: { ...childEnv(), BEACON_OMP_PAYLOAD: JSON.stringify(job.payload) },
 		});
 		child.exited.catch(() => undefined);
 		child.unref();

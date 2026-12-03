@@ -911,6 +911,35 @@ describe("wiring", () => {
 		expect(logged("PostToolUse")).toBe(false);
 	});
 
+	test("what shutdown starts unwaited still gets its payload when omp exits at once", async () => {
+		// A process of its own: like omp, it exits the moment the shutdown handler returns.
+		const hook = fakeHook(`[ "$1" = SessionStart ] && sleep 0.5`);
+		const script = join(dir, "exit-at-once.ts");
+		writeFileSync(
+			script,
+			`import { register } from ${JSON.stringify(join(import.meta.dir, "beacon-omp.ts"))};
+const handlers = new Map();
+register({ on: (event, handler) => handlers.set(event, handler) }, {
+	hookPath: ${JSON.stringify(hook.path)}, timeoutMs: 5000, queueLimit: 64, shutdownMs: 50,
+	answerWaitMs: 1500, switches: () => ({ BEACON_OMP_CONTEXT: "0" }),
+});
+const ctx = {
+	agent: { kind: "main" }, cwd: "/work/project",
+	sessionManager: { getSessionId: () => ${JSON.stringify(ID)} },
+	setTimeout: (callback, ms) => setTimeout(callback, ms), clearTimer: (handle) => clearTimeout(handle),
+};
+handlers.get("session_start")({}, ctx);
+await handlers.get("session_shutdown")({}, ctx);
+process.exit(0);
+`,
+		);
+		const child = Bun.spawn([process.execPath, script], { stdout: "ignore", stderr: "ignore" });
+		expect(await child.exited).toBe(0);
+		await until(() => recorded(hook.log).some((r) => r.hook === "SessionEnd"));
+		const end = recorded(hook.log).find((r) => r.hook === "SessionEnd");
+		expect(end?.payload).toMatchObject({ session_id: ID, hook_event_name: "SessionEnd" });
+	});
+
 	test("BEACON_OMP=0 turns the extension off, from omp's environment or the env file", () => {
 		const saved = { off: process.env.BEACON_OMP, hook: process.env.BEACON_OMP_HOOK };
 		const restore = () => {
