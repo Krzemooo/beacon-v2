@@ -6,7 +6,7 @@ import { ProposalCard } from "../components/ProposalCard";
 import { Composer } from "../components/chat/Composer";
 import { ConversationHeader } from "../components/chat/ConversationHeader";
 import { ConversationList } from "../components/chat/ConversationList";
-import { OrchestratorMessage, StoredMessage } from "../components/chat/Message";
+import { ChatMarkdown, OrchestratorMessage, StoredMessage } from "../components/chat/Message";
 import { ToolCallRow } from "../components/chat/ToolCallRow";
 import { aiStatusKey, chatKey, useAiStatus, useConversation } from "../chat";
 
@@ -256,12 +256,17 @@ function Conversation({ id }: { id: string | undefined }) {
             ))}
             {(live.text || live.status) && (
               <OrchestratorMessage model={live.model ?? modelName} streaming>
-                {live.text}
+                {live.text && (
+                  <ChatMarkdown
+                    text={live.text}
+                    tail={<span className="chat-cursor" aria-hidden="true" />}
+                  />
+                )}
                 {live.status === "loading_model" && <span className="hint">loading model…</span>}
                 {live.status === "thinking" && !live.text && (
                   <span className="hint">thinking…</span>
                 )}
-                <span className="chat-cursor" aria-hidden="true" />
+                {!live.text && <span className="chat-cursor" aria-hidden="true" />}
               </OrchestratorMessage>
             )}
           </>
