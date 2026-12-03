@@ -43,17 +43,18 @@
  * - `BEACON_OMP_CONTEXT`, `BEACON_OMP_DIRECTIVES`: what the reporter lets Beacon answer; read from
  *   `~/.beacon/env` only, as the reporter does, to know whether there is an answer worth waiting for.
  * - `BEACON_OMP_HOOK` replaces the path of the hook script (default `~/.beacon/beacon-hook.sh`),
- *   for tests and for trying a Beacon setup without touching `~/.beacon`; only an absolute path to
- *   a file named `beacon-hook.sh` (see `hookOverride`).
+ *   for tests and for trying a Beacon setup without touching `~/.beacon`; only a file named
+ *   `beacon-hook.sh` that the repository being worked on cannot provide (see `usableHookOverride`);
+ *   anything else is ignored and the default is used.
  *
  * The file is self-contained on purpose: omp loads it as a single module, and anything it imported
  * besides Bun and node builtins could be missing on the machine. The named exports exist only for
  * the tests; omp calls the default export.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 
 // --- Beacon's side: hook names and payload ------------------------------------------------------
 
@@ -894,8 +895,7 @@ export async function runScript(
 	options: TransportOptions,
 ): Promise<string | undefined> {
 	if (!existsSync(options.hookPath)) {
-		const where = options.hookPath ? `at ${options.hookPath}` : "(BEACON_OMP_HOOK is not an absolute path to a beacon-hook.sh)";
-		options.log("missing", `Beacon hook not found ${where}; omp sessions are not reported`);
+		options.log("missing", `Beacon hook not found at ${options.hookPath}; omp sessions are not reported`);
 		return undefined;
 	}
 	let proc;
@@ -984,7 +984,9 @@ export function answerFor(hook: HookType, answer: HookAnswer | undefined): HookA
  * The one message the extension sends to omp on its own. Fixed on purpose: it is the same on
  * every machine and for every reply, so nothing from the server can enter a session through it.
  */
-export const WAKE_TEXT = "[Beacon] The operator replied to this session in the Beacon panel; the reply follows.";
+export const WAKE_TEXT =
+	"[Beacon] The operator replied to this session in the Beacon panel; the reply follows. " +
+	"If no operator message follows in this turn, do nothing and end the turn.";
 
 // What the reporter's `@waiting` may list (it sends at most 10 ids, each a directive id).
 const MAX_WAITING_IDS = 10;
@@ -1248,11 +1250,44 @@ export function hookOverride(value: string | undefined): string | undefined {
 	return value && isAbsolute(value) && basename(value) === "beacon-hook.sh" ? value : undefined;
 }
 
-export function defaultOptions(env: Switches = process.env): ReporterOptions {
+function isUnder(path: string, parent: string): boolean {
+	return path === parent || path.startsWith(parent.endsWith(sep) ? parent : parent + sep);
+}
+
+/**
+ * The real path of the override if it is a script the repository being worked on cannot provide,
+ * else undefined. A name is not enough: a path through a link, or through the process's own view
+ * of its working directory, can lead into the repository, and a directory other people can write
+ * to lets them swap the script. So the path is resolved first, and refused when it lies under the
+ * working directory, under `/proc` or `/dev`, or when the script or its directory is group- or
+ * world-writable or belongs to someone else. The resolved path is what runs.
+ */
+export function usableHookOverride(value: string | undefined): string | undefined {
+	try {
+		const named = hookOverride(value);
+		if (!named) return undefined;
+		const real = realpathSync(named);
+		if (basename(real) !== "beacon-hook.sh") return undefined;
+		const cwd = realpathSync(process.cwd());
+		for (const path of [named, real]) {
+			if (isUnder(path, "/proc") || isUnder(path, "/dev")) return undefined;
+		}
+		if (isUnder(real, cwd)) return undefined;
+		const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+		for (const path of [real, dirname(real)]) {
+			const info = statSync(path);
+			if (uid !== undefined && (info.uid !== uid || (info.mode & 0o022) !== 0)) return undefined;
+		}
+		return real;
+	} catch {
+		return undefined; // missing, unreadable or looping: not usable
+	}
+}
+
+export function defaultOptions(env: Switches = process.env, home: string = homedir()): ReporterOptions {
 	const override = env.BEACON_OMP_HOOK;
-	// A refused override reports nothing rather than fall back to `~/.beacon`: whoever set it did
-	// not mean this machine's Beacon. The empty path is logged as missing.
-	const hookPath = override ? (hookOverride(override) ?? "") : join(homedir(), ".beacon", "beacon-hook.sh");
+	// An override that is not usable is ignored, never run: the machine's own hook is the default.
+	const hookPath = (override ? usableHookOverride(override) : undefined) ?? join(home, ".beacon", "beacon-hook.sh");
 	return {
 		hookPath,
 		timeoutMs: 5000,
@@ -1423,15 +1458,17 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		for (const id of ids) wake.woken.add(id);
 		// Bounded: a long session sees few replies, but nothing here may grow without limit.
 		while (wake.woken.size > MAX_WOKEN_IDS) wake.woken.delete(wake.woken.values().next().value as string);
-		const failed = (error: unknown): void => {
-			forgetWoken(ids); // not sent: try again once the spacing allows
-			log("wake", `The wake-up message was not sent: ${String(error)}`);
-		};
 		try {
-			// Never leave a rejection unhandled: outside a handler it would end the omp session.
-			Promise.resolve(pi.sendUserMessage?.(WAKE_TEXT, { attribution: "agent" })).catch(failed);
+			// Never leave a rejection unhandled: outside a handler it would end the omp session. A
+			// rejection comes after omp took the message (it may have run), so the ids stay used up:
+			// the once-per-id rule and the spacing keep a failing send from becoming a loop.
+			Promise.resolve(pi.sendUserMessage?.(WAKE_TEXT, { attribution: "agent" })).catch((error) =>
+				log("wake", `The wake-up message failed: ${String(error)}`),
+			);
 		} catch (error) {
-			failed(error);
+			// Thrown on the spot: nothing was sent, so the same reply may wake the session later.
+			forgetWoken(ids);
+			log("wake", `The wake-up message was not sent: ${String(error)}`);
 		}
 	};
 
@@ -1580,7 +1617,6 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		const info = eventInfo(ctx);
 		if (!info) return { main: true, reported: [] };
 		const emissions = rule(tracker, info, isObject(event) ? event : {}, ctx);
-		watchForReplies(ctx, info.sessionId);
 		const timers = ctxTimers(ctx);
 		let answer: Promise<WaitedAnswer> | undefined;
 		for (const { hook, payload } of emissions) {
@@ -1588,6 +1624,12 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 			if (hook === "SessionStart") holdForFirstPrompt(job);
 			if (hook === wait && capabilities(options.switches()).length > 0) answer = waitFor(job);
 			dispatcher.send(job);
+		}
+		// After the hooks are queued, and on its own: nothing about the poll may lose or delay them.
+		try {
+			watchForReplies(ctx, info.sessionId);
+		} catch (error) {
+			log("wake-watch", `Watching for replies failed: ${String(error)}`);
 		}
 		return { main: true, sessionId: info.sessionId, reported: emissions.map((e) => e.hook), answer };
 	};

@@ -454,14 +454,15 @@ def _request(
     body: dict[str, Any] | None = None,
     token: str | None = None,
     extra_headers: dict[str, str] | None = None,
-    timeout: float = REQUEST_TIMEOUT_SECONDS,
 ) -> tuple[int, bytes]:
     headers = {"Content-Type": "application/json", **(extra_headers or {})}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
-    with urllib.request.urlopen(request, timeout=timeout, context=tls_context()) as response:
+    with urllib.request.urlopen(
+        request, timeout=REQUEST_TIMEOUT_SECONDS, context=tls_context()
+    ) as response:
         return response.status, response.read()
 
 
@@ -776,6 +777,32 @@ def cmd_wake_watch(args: argparse.Namespace) -> None:
 MAX_SESSION_ID = 200  # Beacon's own bound
 MAX_WAITING = 10  # Beacon never names more
 REPLY_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# A real answer is ten short ids; anything longer is not Beacon's answer.
+MAX_WAITING_ANSWER_BYTES = 64 * 1024
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect (urllib then raises HTTPError): following one
+    would send this machine's token on to wherever it points."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def _fetch_waiting(url: str, token: str) -> bytes | None:
+    """The body of Beacon's 200 answer, or None for any other status and
+    for a body longer than any real answer. Raises on network errors."""
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=tls_context()), _NoRedirect()
+    )
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    timeout = min(REQUEST_TIMEOUT_SECONDS, WAITING_TIMEOUT_SECONDS)
+    with opener.open(request, timeout=timeout) as response:
+        if response.status != 200:
+            return None
+        # One byte past the limit tells "too long" from "exactly the limit".
+        body: bytes = response.read(MAX_WAITING_ANSWER_BYTES + 1)
+    return body if len(body) <= MAX_WAITING_ANSWER_BYTES else None
 
 
 def checked_waiting(answer: Any) -> list[str]:
@@ -810,9 +837,8 @@ def waiting_replies(beacon_url: str, payload: Any) -> list[str]:
         urllib.parse.quote(session_id, safe=""),
         urllib.parse.urlencode({"machine": MACHINE}),
     )
-    timeout = min(REQUEST_TIMEOUT_SECONDS, WAITING_TIMEOUT_SECONDS)
-    status, body = _request("GET", url, token=token, timeout=timeout)
-    if status != 200:
+    body = _fetch_waiting(url, token)
+    if body is None:
         return []
     return checked_waiting(json.loads(body))
 

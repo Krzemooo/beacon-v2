@@ -207,8 +207,8 @@ waits for you to type) reports none. So with `BEACON_OMP_DIRECTIVES=1`, while th
 idle, the extension asks Beacon every 3 seconds, through `beacon-hook.sh @waiting`, whether a reply
 is waiting for this session; the question is read-only and the answer is only the ids of the waiting
 replies, never their text. If one is, the extension sends omp one fixed message, `[Beacon] The
-operator replied to this session in the Beacon panel; the reply follows.`, which starts a turn.
-That turn is an ordinary prompt, so its `UserPromptSubmit` carries the reply exactly as it would
+operator replied to this session in the Beacon panel; the reply follows. If no operator message
+follows in this turn, do nothing and end the turn.`, which starts a turn. That turn is an ordinary prompt, so its `UserPromptSubmit` carries the reply exactly as it would
 with a prompt you typed (fenced, once), and the model answers it. Nothing from the server enters
 the session through the wake-up itself.
 
@@ -254,9 +254,11 @@ needs, such as `HTTPS_PROXY` or `SSL_CERT_FILE`, goes into `~/.beacon/env`.
 To stop reporting omp without uninstalling, put `BEACON_OMP=0` in `~/.beacon/env` and start a new
 omp session; to stop it for good, uninstall. `BEACON_OMP_HOOK=/path/to/beacon-hook.sh` in omp's
 environment points the extension at another hook script, to try a Beacon setup without touching
-`~/.beacon`. It must be an absolute path to a file named `beacon-hook.sh` (a repository's `.env`
-could set it too); any other value reports nothing and logs a `[beacon]` warning. The switches are
-then read from the `env` file next to that script.
+`~/.beacon`. It must resolve to a file named `beacon-hook.sh` that the repository being worked on
+cannot provide: it must not lie under omp's working directory, and the script and its directory
+must be yours and not writable by group or others. Any other value is ignored and the default
+`~/.beacon/beacon-hook.sh` is used. The switches are then read from the `env` file next to that
+script.
 
 ## Privacy
 

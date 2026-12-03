@@ -4,7 +4,18 @@
 // wiring run against fake `pi`/`ctx` objects and a fake hook script that records what it gets.
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,6 +46,7 @@ import beacon, {
 	register,
 	runHook,
 	sessionIdFromFile,
+	usableHookOverride,
 	withoutMentions,
 } from "./beacon-omp";
 
@@ -792,9 +804,10 @@ describe("wiring", () => {
 		Object.assign(process.env, hostile);
 		process.chdir(repo);
 		try {
-			// A relative BEACON_OMP_HOOK is refused: nothing runs at all.
+			// A relative BEACON_OMP_HOOK is ignored: the default is used, never the repository's. The
+			// home is an empty one (a test must not run this machine's own Beacon), so nothing is there.
 			const refused = fakePi();
-			beacon(refused.pi);
+			register(refused.pi, defaultOptions(process.env, mkdtempSync(join(dir, "empty-home-"))));
 			refused.fire("session_start");
 			await until(() => refused.warnings.length > 0);
 			expect(refused.warnings).toHaveLength(1);
@@ -959,6 +972,8 @@ process.exit(0);
 		};
 		const home = mkdtempSync(join(dir, "home-"));
 		try {
+			writeFileSync(join(home, "beacon-hook.sh"), "#!/bin/sh\n");
+			chmodSync(join(home, "beacon-hook.sh"), 0o755);
 			process.env.BEACON_OMP_HOOK = join(home, "beacon-hook.sh");
 			process.env.BEACON_OMP = "0";
 			const fromEnv = fakePi();
@@ -981,13 +996,82 @@ process.exit(0);
 		expect(defaultOptions({}).hookPath.endsWith(join(".beacon", "beacon-hook.sh"))).toBe(true);
 	});
 
-	test("BEACON_OMP_HOOK is used only as an absolute path to a beacon-hook.sh, else nothing runs", () => {
-		expect(defaultOptions({ BEACON_OMP_HOOK: "/x/beacon-hook.sh" }).hookPath).toBe("/x/beacon-hook.sh");
-		// A repository's .env can set it: neither a file of the repository nor an interpreter.
-		for (const refused of ["./beacon-hook.sh", "beacon-hook.sh", "/bin/sh", "/x/hook.sh"]) {
-			expect(hookOverride(refused)).toBeUndefined();
-			expect(defaultOptions({ BEACON_OMP_HOOK: refused }).hookPath).toBe("");
+	/** A directory of its own holding a `beacon-hook.sh`, with the given modes. */
+	function installAt(dirMode: number, fileMode = 0o755): { dir: string; hook: string } {
+		const where = mkdtempSync(join(dir, "install-"));
+		const hook = join(where, "beacon-hook.sh");
+		writeFileSync(hook, "#!/bin/sh\n");
+		chmodSync(hook, fileMode);
+		chmodSync(where, dirMode);
+		return { dir: where, hook };
+	}
+
+	const defaultHook = () => defaultOptions({}).hookPath;
+
+	test("BEACON_OMP_HOOK is used only for a beacon-hook.sh that a repository cannot provide, else the default", () => {
+		const good = installAt(0o755);
+		expect(defaultOptions({ BEACON_OMP_HOOK: good.hook }).hookPath).toBe(realpathSync(good.hook));
+		// A repository's .env can set it: not a relative path, an interpreter, a missing file ...
+		for (const refused of ["./beacon-hook.sh", "beacon-hook.sh", "/bin/sh", "/x/hook.sh", "/x/beacon-hook.sh"]) {
+			expect(usableHookOverride(refused)).toBeUndefined();
+			expect(defaultOptions({ BEACON_OMP_HOOK: refused }).hookPath).toBe(defaultHook());
 		}
+		expect(hookOverride("./beacon-hook.sh")).toBeUndefined();
+		// ... nor a script or a directory somebody else could change.
+		for (const [dirMode, fileMode] of [
+			[0o775, 0o755],
+			[0o757, 0o755],
+			[0o755, 0o775],
+			[0o755, 0o757],
+		]) {
+			const open = installAt(dirMode, fileMode);
+			expect(usableHookOverride(open.hook)).toBeUndefined();
+			expect(defaultOptions({ BEACON_OMP_HOOK: open.hook }).hookPath).toBe(defaultHook());
+		}
+	});
+
+	test("an override that leads into the working directory is refused, however the path is spelled", () => {
+		const repo = mkdtempSync(join(dir, "repo-"));
+		writeFileSync(join(repo, "beacon-hook.sh"), "#!/bin/sh\n");
+		chmodSync(join(repo, "beacon-hook.sh"), 0o755);
+		const elsewhere = mkdtempSync(join(dir, "links-"));
+		symlinkSync(join(repo, "beacon-hook.sh"), join(elsewhere, "beacon-hook.sh")); // a link to the file
+		symlinkSync(repo, join(elsewhere, "repo")); // a link to the directory
+		mkdirSync(join(repo, "sub"));
+		writeFileSync(join(repo, "sub", "beacon-hook.sh"), "#!/bin/sh\n");
+		chmodSync(join(repo, "sub", "beacon-hook.sh"), 0o755);
+		const spellings = [
+			join(repo, "beacon-hook.sh"),
+			join(repo, "sub", "..", "beacon-hook.sh"),
+			join(repo, "sub", "beacon-hook.sh"),
+			join(elsewhere, "beacon-hook.sh"),
+			join(elsewhere, "repo", "beacon-hook.sh"),
+		];
+		// Linux's name for the process's own working directory.
+		if (existsSync("/proc/self/cwd")) spellings.push("/proc/self/cwd/beacon-hook.sh", "/proc/self/cwd/sub/beacon-hook.sh");
+		// A link named like the script that leads to something else is no beacon-hook.sh either.
+		symlinkSync("/bin/sh", join(mkdtempSync(join(dir, "sh-")), "beacon-hook.sh"));
+		const cwd = process.cwd();
+		process.chdir(repo);
+		try {
+			for (const path of spellings) {
+				expect(usableHookOverride(path)).toBeUndefined();
+				expect(defaultOptions({ BEACON_OMP_HOOK: path }).hookPath).toBe(defaultHook());
+			}
+			// The same script is fine when the working directory is somewhere else.
+			process.chdir(elsewhere);
+			expect(usableHookOverride(join(repo, "beacon-hook.sh"))).toBe(realpathSync(join(repo, "beacon-hook.sh")));
+		} finally {
+			process.chdir(cwd);
+		}
+	});
+
+	test("an override named beacon-hook.sh that is a link to another program is refused", () => {
+		const where = mkdtempSync(join(dir, "link-"));
+		writeFileSync(join(where, "other.sh"), "#!/bin/sh\n");
+		chmodSync(join(where, "other.sh"), 0o755);
+		symlinkSync(join(where, "other.sh"), join(where, "beacon-hook.sh"));
+		expect(usableHookOverride(join(where, "beacon-hook.sh"))).toBeUndefined();
 	});
 });
 
@@ -1441,7 +1525,7 @@ describe("waking an idle session", () => {
 		await fire("session_shutdown", {}, ctx);
 	});
 
-	test("a wake-up that could not be sent is tried again, and logged once", async () => {
+	test("a wake-up that threw on the spot is tried again; one that was rejected later is not (no loop)", async () => {
 		const hook = waitingHook();
 		let attempts = 0;
 		const { sentTexts, fire, warnings } = wired(
@@ -1450,8 +1534,8 @@ describe("waking an idle session", () => {
 			{
 				sendUserMessage: () => {
 					attempts++;
-					if (attempts === 1) return Promise.reject(new Error("dropped"));
-					if (attempts === 2) throw new Error("not ready");
+					if (attempts === 1) throw new Error("not ready"); // nothing was sent
+					if (attempts === 2) return Promise.reject(new Error("dropped")); // omp took it
 					sentTexts.push({ text: WAKE_TEXT, options: undefined });
 					return undefined;
 				},
@@ -1459,12 +1543,43 @@ describe("waking an idle session", () => {
 		);
 		const { ctx } = session();
 		fire("session_start", {}, ctx);
-		await until(() => sentTexts.length > 0);
+		await until(() => attempts === 2);
 		await Bun.sleep(QUIET);
+		expect(attempts).toBe(2); // the rejected id stays used up, however long the reply waits
+		expect(warnings.filter((w) => w.includes("wake-up"))).toHaveLength(1); // logged once per kind
+		hook.say('{"waiting": ["abc", "def"]}'); // a new reply does wake the session
+		await until(() => sentTexts.length > 0);
 		expect(attempts).toBe(3);
-		expect(sentTexts).toHaveLength(1);
-		expect(warnings.filter((w) => w.includes("wake-up"))).toHaveLength(1);
 		await fire("session_shutdown", {}, ctx);
+	});
+
+	test("the wake-up text is fixed, carries nothing of the server's and tells an empty wake to end", () => {
+		expect(WAKE_TEXT).toContain("do nothing and end the turn");
+		expect(WAKE_TEXT.startsWith("[Beacon] The operator replied")).toBe(true);
+	});
+
+	test("watching for replies cannot lose or delay the event's hooks", async () => {
+		const hook = waitingHook();
+		const fake = fakePi({ sendUserMessage: () => undefined });
+		const { dispatcher } = register(fake.pi, wakeOptions(hook.path));
+		// A context whose timers throw: scheduling the poll fails, the hooks must still go out.
+		const { ctx: base } = session();
+		const ctx = {
+			...base,
+			setTimeout: (callback: () => void, ms: number) => {
+				if (ms === 20) throw new Error("timers gone"); // the poll's timer; hooks keep theirs
+				return setTimeout(callback, ms);
+			},
+			clearTimer: (handle: unknown) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
+		};
+		fire(fake, "session_start", ctx);
+		fire(fake, "before_agent_start", ctx);
+		await dispatcher.queue(ID)?.idle();
+		expect(recorded(hook.log).map((r) => r.hook)).toEqual(["SessionStart", "UserPromptSubmit"]);
+		expect(fake.warnings.some((w) => w.includes("Watching for replies failed"))).toBe(true);
+		function fire(f: ReturnType<typeof fakePi>, event: string, c: unknown) {
+			return f.fire(event, event === "before_agent_start" ? { reason: "prompt", prompt: "hi" } : {}, c);
+		}
 	});
 
 	test("no question and no wake-up when this machine takes no replies", async () => {
