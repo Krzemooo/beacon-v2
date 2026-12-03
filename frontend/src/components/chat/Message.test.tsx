@@ -44,6 +44,15 @@ describe("the orchestrator's answer", () => {
     expect(screen.getByText("two").tagName).toBe("STRONG");
   });
 
+  test("a heading with bold in it, as models write them, shows no asterisks", () => {
+    const { container } = render(
+      <StoredMessage message={answer("### \u2705 **Work rules**\n\n- **Never** act alone")} />,
+    );
+    const heading = screen.getByRole("heading", { name: "\u2705 Work rules" });
+    expect(within(heading).getByText("Work rules").tagName).toBe("STRONG");
+    expect(container).not.toHaveTextContent("**");
+  });
+
   test("never becomes markup or a link, whatever the model echoes", () => {
     const text = "<img src=x onerror=alert(1)> [click](javascript:alert(1)) <script>boom()</script>";
     const { container } = render(<StoredMessage message={answer(text)} />);

@@ -287,9 +287,25 @@ test("a page that wants headings gets them with their level; the plain text has 
 
   expect(blocks).toEqual([
     { kind: "heading", level: 1, inlines: [{ kind: "text", text: "Title" }] },
-    { kind: "heading", level: 3, inlines: [{ kind: "text", text: "Deeper **x**" }] },
+    {
+      kind: "heading",
+      level: 3,
+      inlines: [
+        { kind: "text", text: "Deeper " },
+        { kind: "bold", children: [{ kind: "text", text: "x" }] },
+      ],
+    },
   ]);
-  expect(plainLines(blocks)).toEqual(["Title", "Deeper **x**"]);
+  expect(plainLines(blocks)).toEqual(["Title", "Deeper x"]);
+});
+
+test("bold inside a heading is bold in both forms, never literal asterisks", () => {
+  const line = "### \u2705 **Rules** of work";
+  const asHeading = parseMarkdown(line, { headings: true });
+  expect(plainLines(asHeading)).toEqual(["\u2705 Rules of work"]);
+  const asParagraph = parseMarkdown(line);
+  expect(plainLines(asParagraph)).toEqual(["\u2705 Rules of work"]);
+  expect(JSON.stringify(asParagraph)).not.toContain("**");
 });
 
 test("paragraphs, headings, lists and a fence become blocks", () => {

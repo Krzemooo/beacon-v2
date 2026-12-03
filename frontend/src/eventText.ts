@@ -569,9 +569,15 @@ export function parseMarkdown(source: string, { headings = false } = {}): Block[
       flushParagraph();
       const [, hashes, content] = HEADING.exec(line)!;
       if (headings) {
-        blocks.push({ kind: "heading", level: hashes.length, inlines: parseInline(content, false) });
+        // Models write "### **Title**" all the time: the bold is real inside a heading.
+        blocks.push({ kind: "heading", level: hashes.length, inlines: parseInline(content) });
       } else {
-        blocks.push({ kind: "paragraph", inlines: [{ kind: "bold", children: parseInline(content, false) }] });
+        // A heading shown as a bold paragraph: bold inside it is already bold, so its
+        // markers are dropped instead of being shown as asterisks.
+        const flat = parseInline(content).flatMap((inline) =>
+          inline.kind === "bold" ? inline.children : [inline],
+        );
+        blocks.push({ kind: "paragraph", inlines: [{ kind: "bold", children: flat }] });
       }
       i += 1;
     } else if (line.startsWith("|")) {
