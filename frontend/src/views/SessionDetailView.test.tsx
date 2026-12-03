@@ -47,6 +47,7 @@ function routes(overrides: Parameters<typeof routeFetch>[0] = {}) {
     "GET /api/sessions": () => json(200, [session()]),
     "GET /api/sessions/s1": () => json(200, detail()),
     "GET /api/tasks": () => json(200, []),
+    "GET /api/sessions/s1/messages": () => json(200, []),
     "GET /api/projects": () => json(200, []),
     "GET /api/machines": () => json(200, []),
     "GET /api/health": () => json(200, health()),

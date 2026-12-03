@@ -936,7 +936,7 @@ both off by default, each matched by a switch on the machine (`~/.beacon/env`), 
 
 | Server (`.env`) | Machine (`~/.beacon/env`) | What it does |
 |---|---|---|
-| `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart` or `Stop`; taking a delivered task back tells the session at its next prompt. |
+| `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart` or `Stop`; taking a delivered task back tells the session at its next prompt. A reply you send to a session reaches it at its next `SessionStart`, `Stop` or prompt. |
 | `BEACON_PERMISSIONS_ENABLED=true` | `BEACON_PERMISSIONS=1` | While a session holds a task, its permission prompts for the task's *permitted tools* (exact names) are allowed for a short time: 30 min from the assignment (`BEACON_TOOL_GRANT_TTL_SECONDS`), or up to 10 min when you click **Allow** (`BEACON_PERMISSION_ANSWER_TTL_SECONDS`). |
 
 A session reports back with the MCP tool `task_report` (`done` lands in **review** for you to

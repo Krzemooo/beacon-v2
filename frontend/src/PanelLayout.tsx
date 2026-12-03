@@ -23,6 +23,7 @@ import { TopbarSlotContext } from "./components/TopbarActions";
 import { kbKey } from "./kb";
 import { ledgerKey, useLedgerHealth } from "./ledger";
 import { sessionsKey, useSessions } from "./queries";
+import { sessionMessagesKey } from "./sessionMessages";
 import { upsertSession } from "./sessions";
 import { tasksKey } from "./tasks";
 
@@ -87,6 +88,12 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // A proposal was made, decided, run or expired: its card changes.
     stream.addEventListener("proposal", () =>
       void queryClient.invalidateQueries({ queryKey: chatKey }),
+    );
+    // A reply to a session was sent, cancelled or delivered. The frame names
+    // the session and the message, but a list is cheap to re-read: refresh
+    // every reply list on screen.
+    stream.addEventListener("session_message", () =>
+      void queryClient.invalidateQueries({ queryKey: sessionMessagesKey }),
     );
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask

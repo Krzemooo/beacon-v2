@@ -50,6 +50,7 @@ test("shows grants with a countdown, and revokes one", async () => {
   const fetchMock = routeFetch({
     "GET /api/tasks/t1": () => json(200, held()),
     "GET /api/tasks/t1/assignments": () => json(200, [lease()]),
+    "GET /api/sessions/s1/messages": () => json(200, []),
     "GET /api/sessions": () => json(200, [session({ status: "waiting" })]),
     "DELETE /api/tasks/t1/grants/g1": () => json(204, null),
   });
@@ -72,6 +73,7 @@ test("allowing a tool posts the chosen tool", async () => {
   const fetchMock = routeFetch({
     "GET /api/tasks/t1": () => json(200, held({ grants: [] })),
     "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/sessions/s1/messages": () => json(200, []),
     "POST /api/tasks/t1/grants": () => json(201, {}),
   });
   renderWithProviders("/tasks/t1");
@@ -239,6 +241,7 @@ test("a held task can be released", async () => {
   const fetchMock = routeFetch({
     "GET /api/tasks/t1": () => json(200, held()),
     "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/sessions/s1/messages": () => json(200, []),
     "POST /api/tasks/t1/release": () => json(200, task()),
   });
   renderWithProviders("/tasks/t1");
@@ -333,6 +336,7 @@ test("releasing is disabled while it runs and a refusal shows beside the button"
   routeFetch({
     "GET /api/tasks/t1": () => json(200, held()),
     "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/sessions/s1/messages": () => json(200, []),
     "POST /api/tasks/t1/release": () =>
       new Promise<Response>((resolve) => {
         refuse = resolve;
@@ -353,6 +357,7 @@ test("a refused grant shows its reason", async () => {
   routeFetch({
     "GET /api/tasks/t1": () => json(200, held({ grants: [] })),
     "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/sessions/s1/messages": () => json(200, []),
     "POST /api/tasks/t1/grants": () => json(409, { detail: "permissions are not enabled" }),
   });
   renderWithProviders("/tasks/t1");

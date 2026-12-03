@@ -1077,6 +1077,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Messages
+         * @description The session's replies, newest first, at most 50 (every pending one
+         *     is always among them).
+         */
+        get: operations["list_messages_api_sessions__session_id__messages_get"];
+        put?: never;
+        /**
+         * Send Message
+         * @description Reply to a session: the text reaches it with its next ``SessionStart``,
+         *     ``Stop`` or ``UserPromptSubmit`` hook, if its machine accepts directives.
+         *     409 when directives are switched off (nothing is stored).
+         */
+        post: operations["send_message_api_sessions__session_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/messages/{message_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Message
+         * @description Withdraw a reply that is still pending (409 once it was delivered,
+         *     cancelled or expired).
+         */
+        post: operations["cancel_message_api_sessions__session_id__messages__message_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/action-policies": {
         parameters: {
             query?: never;
@@ -2232,6 +2280,12 @@ export interface components {
             /** Untrusted */
             untrusted: boolean;
         };
+        /**
+         * MessageStatus
+         * @description Where an operator message is. Derived from its timestamps, never stored.
+         * @enum {string}
+         */
+        MessageStatus: "pending" | "delivered" | "expired" | "cancelled";
         /** PathCheckOut */
         PathCheckOut: {
             /** Exists */
@@ -2517,6 +2571,38 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
+        };
+        /** SessionMessage */
+        SessionMessage: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Delivered At */
+            delivered_at: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Message Id */
+            message_id: string;
+            /** Session Id */
+            session_id: string;
+            status: components["schemas"]["MessageStatus"];
+            /** Text */
+            text: string;
+        };
+        /**
+         * SessionMessageIn
+         * @description A reply to a session. Also the body of ``POST /api/sessions/{id}/messages``.
+         */
+        SessionMessageIn: {
+            /** Text */
+            text: string;
         };
         /**
          * SessionStatus
@@ -4849,6 +4935,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_messages_api_sessions__session_id__messages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMessage"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_message_api_sessions__session_id__messages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionMessageIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMessage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_message_api_sessions__session_id__messages__message_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionMessage"];
                 };
             };
             /** @description Validation Error */

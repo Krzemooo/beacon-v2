@@ -86,7 +86,7 @@ Revoke the machine in the panel as well.
 | `BEACON_TRANSCRIPT=1` | also send the last few conversation turns on Stop, Notification, PermissionRequest and failures |
 | `BEACON_GIT=0` | do not send the repository's git remote, branch and HEAD (sent by default so Beacon can group sessions by project; any user or token in the remote URL is stripped first) |
 | `BEACON_HOOK_CONTEXT=0` | do not accept notes and digests from Beacon (on by default: text only; `BEACON_LEDGER_DIGEST` is an older name) |
-| `BEACON_DIRECTIVES=1` | accept task briefs from Beacon's board (off by default) |
+| `BEACON_DIRECTIVES=1` | accept task briefs and replies from Beacon's board (off by default) |
 | `BEACON_PERMISSIONS=1` | let Beacon auto-allow a permission prompt for a tool the current task was granted (off by default) |
 | `BEACON_TLS_ALLOW_LEGACY_CA=1` | accept a private CA without `keyUsage` |
 

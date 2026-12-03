@@ -10,6 +10,7 @@ import type {
   MachineSummary,
   Project,
   SessionSummary,
+  SessionMessage,
   TaskDetail,
 } from "../api/client";
 import type { LedgerEntry } from "../api/ledger";
@@ -271,6 +272,20 @@ export function llmCallDetail(overrides: Partial<LlmCallDetail> = {}): LlmCallDe
     ...llmCall(),
     input: [{ role: "user", text: "Say hello", truncated: false }],
     output: [{ role: "assistant", text: "Hello!", truncated: false }],
+    ...overrides,
+  };
+}
+
+export function sessionMessage(overrides: Partial<SessionMessage> = {}): SessionMessage {
+  return {
+    message_id: "m1",
+    session_id: "s1",
+    text: "Use the staging database.",
+    status: "pending",
+    created_at: "2026-11-21T12:00:00Z",
+    delivered_at: null,
+    expires_at: "2026-11-21T13:00:00Z",
+    created_by: "owner",
     ...overrides,
   };
 }

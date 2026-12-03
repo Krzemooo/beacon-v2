@@ -562,3 +562,77 @@ td.row-actions > * + * {
     grid-column: 1 / -1;
   }
 }
+
+/* --- Reply card -------------------------------------------------------------
+   Status chips reuse the shared .pill tones; nothing here is colour alone. */
+.reply-body {
+  display: grid;
+  gap: 1.25rem;
+}
+.reply-form {
+  display: grid;
+  gap: 0.5rem;
+}
+.reply-form label {
+  font-weight: 600;
+}
+.reply-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 5rem;
+  resize: vertical;
+}
+.reply-form p {
+  margin: 0;
+}
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.reply-count {
+  margin-left: auto;
+}
+.reply-sent {
+  display: grid;
+  gap: 0.5rem;
+}
+.reply-sent > .empty {
+  margin: 0;
+}
+.reply-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.reply-item {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+  padding: 0.6rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+.reply-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.6rem;
+}
+/* The reply is the operator's own text: line breaks kept, long words broken. */
+.reply-text {
+  max-width: 100%;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.reply-text-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}

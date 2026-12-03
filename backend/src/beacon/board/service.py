@@ -28,9 +28,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
 from beacon.auth.principals import SYSTEM, Principal
-from beacon.board import directives, grants
+from beacon.board import directives, grants, messages
 from beacon.clock import utcnow
 from beacon.config import Settings
+from beacon.domain.directives import DirectiveKind
 from beacon.domain.status import SessionStatus, is_stale
 from beacon.domain.tasks import (
     HELD_TASK_STATUSES,
@@ -389,12 +390,12 @@ async def _on_assigned(
         now=now,
         task_id=task.task_id,
         session_id=assignment.session_id,
-        kinds=[directives.Kind.WITHDRAW_TASK],
+        kinds=[DirectiveKind.WITHDRAW_TASK],
     )
     await directives.queue(
         db,
         actor,
-        directives.Kind.ASSIGN_TASK,
+        DirectiveKind.ASSIGN_TASK,
         {
             "task_id": task.task_id,
             "title": task.title,
@@ -470,13 +471,13 @@ async def _on_released(
     now = assignment.released_at or utcnow()
     await grants.revoke_for_assignment(db, assignment.assignment_id, now)
     await directives.cancel(
-        db, now=now, assignment_id=assignment.assignment_id, kinds=[directives.Kind.ASSIGN_TASK]
+        db, now=now, assignment_id=assignment.assignment_id, kinds=[DirectiveKind.ASSIGN_TASK]
     )
     if tell_session and assignment.delivered_at is not None:
         await directives.queue(
             db,
             actor,
-            directives.Kind.WITHDRAW_TASK,
+            DirectiveKind.WITHDRAW_TASK,
             {"task_id": task.task_id, "title": task.title, "reason": assignment.outcome},
             session_id=assignment.session_id,
             task_id=task.task_id,
@@ -709,14 +710,15 @@ async def deliver_next_directive(
     brief is delivered only while its lease is live (checked under the
     task's lock, like every other write). Delivering it records
     ``assignments.delivered_at`` and moves the task ``assigned ->
-    in_progress``, with ``system`` as the actor.
+    in_progress``, with ``system`` as the actor. An operator's reply belongs
+    to no task: claiming it is the whole delivery (``messages``).
     """
     now = utcnow()
     directive = await directives.next_for(db, session_id, hook, now)
     if directive is None:
         return None
     task = lease = None
-    if directive.kind == directives.Kind.ASSIGN_TASK:
+    if directive.kind == DirectiveKind.ASSIGN_TASK:
         if directive.task_id is None or directive.assignment_id is None:
             return None
         task = await lock_task(db, directive.task_id)
@@ -747,6 +749,8 @@ async def deliver_next_directive(
             payload={"session_id": session_id, "event_id": event_id},
         )
         await announce(db, task)
+    if directive.kind == DirectiveKind.OPERATOR_MESSAGE:
+        await messages.record_delivery(db, directive, event_id)
     return directive
 
 

@@ -83,12 +83,13 @@ class Settings(BaseSettings):
     # X-Beacon-Hook-Output header). Every switch is off until turned on:
     # text injected into a running session is the most sensitive thing
     # Beacon does, so a fresh deployment injects nothing.
-    # Board directives (task briefs) on SessionStart / Stop / UserPromptSubmit.
+    # Board directives (task briefs, replies to a session) on SessionStart /
+    # Stop / UserPromptSubmit.
     directives_enabled: bool = False
     # Auto-allow permission prompts for tools a task was granted.
     permissions_enabled: bool = False
-    # How long an undelivered Board directive (a brief) waits for a hook
-    # that can carry it before it expires.
+    # How long an undelivered Board directive (a brief, a reply) waits for a
+    # hook that can carry it before it expires.
     directive_ttl_seconds: int = Field(default=3600, ge=60)
     # How long the tool grants made when a task with permitted_tools is
     # assigned last (they also end when the task is released).

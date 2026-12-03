@@ -37,8 +37,9 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
 - **Notes from Beacon.** On by default, a session gets what the server is set to send at its start
   (the project digest, knowledge-base notes) and, when a turn finishes, a one-time reminder to
   record what it learnt in the ledger, which keeps omp going for one more turn. With task briefs
-  switched on, a brief arrives when a session starts or finishes a turn, and a withdrawn task is
-  announced with the next prompt. When Beacon's MCP tools are there, the extension also tells the
+  switched on, a brief arrives when a session starts or finishes a turn, a withdrawn task is
+  announced with the next prompt, and a reply sent from the board arrives with whichever of the
+  three comes first. When Beacon's MCP tools are there, the extension also tells the
   model its Beacon session id, which those tools need. See
   [How omp's answers work](#how-omps-answers-work) and the switches below.
 
@@ -168,9 +169,9 @@ would take for a file.
 
 | Answer to | How it reaches the model | omp waits |
 |---|---|---|
-| `SessionStart` (digest, notes, a task brief) | as part of the session's first prompt, before the model is asked; an answer that comes after that prompt is added to the model's next request, starting no turn | never by itself (see the first prompt below) |
-| `UserPromptSubmit` (a withdrawn task) | as part of that prompt, before the model is asked | up to 1.5 s |
-| `Stop` (a task brief, or the ledger reminder) | omp runs one more turn with it (its stop-hook continuation). That turn's own `Stop` carries `stop_hook_active`, and Beacon never continues such a `Stop` again | up to 1.5 s |
+| `SessionStart` (digest, notes, a task brief, a reply) | as part of the session's first prompt, before the model is asked; an answer that comes after that prompt is added to the model's next request, starting no turn | never by itself (see the first prompt below) |
+| `UserPromptSubmit` (a withdrawn task, a reply) | as part of that prompt, before the model is asked | up to 1.5 s |
+| `Stop` (a task brief, a reply, or the ledger reminder) | omp runs one more turn with it (its stop-hook continuation). That turn's own `Stop` carries `stop_hook_active`, and Beacon never continues such a `Stop` again | up to 1.5 s |
 
 - **The first prompt of a session** (after omp starts, and after `/new`, a switch, fork or branch)
   carries one message with, each part once and separated by a blank line: the identity note below,
@@ -206,7 +207,7 @@ Beacon's own, in `~/.beacon/env` (the file the plain install writes; see
 | Variable | Meaning |
 |---|---|
 | `BEACON_OMP_CONTEXT=0` | do not accept notes and digests from Beacon (on by default) |
-| `BEACON_OMP_DIRECTIVES=1` | accept task briefs from the board (off by default; the server has its own switch too) |
+| `BEACON_OMP_DIRECTIVES=1` | accept task briefs and replies from the board (off by default; the server has its own switch too) |
 | `BEACON_TRANSCRIPT=1` | also send the last few turns of omp's session file on the hooks a human looks at |
 | `BEACON_GIT=0` | do not send the git remote, branch and HEAD |
 

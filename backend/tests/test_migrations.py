@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import beacon.models  # noqa: F401  (registers the tables on Base.metadata)
 from beacon.config import Settings
 from beacon.db import Base, create_engine
+from beacon.domain.directives import DirectiveKind
 from beacon.ledger import append
 from beacon.partitions import include_name
 from tests.ai_helpers import execute
@@ -540,7 +541,8 @@ def test_a_backfill_interrupted_after_one_batch_resumes_on_the_next_run(
         # backfill has not reached: the next run must not overwrite it.
         execute(settings, LIVE_TURN, at=_minute(30))
 
-        run_migrations(settings.database_url, "head")
+        # Up to 0018 only: the stamp below is this migration's, whatever the head is.
+        run_migrations(settings.database_url, "0018")
 
         assert _last_turns(settings) == WITH_LIVE_TURN
         [version] = fetch(settings, "SELECT version_num FROM alembic_version")
@@ -617,3 +619,50 @@ def test_the_last_turn_kind_is_a_closed_set(settings: Settings) -> None:
             "last_event_at, last_event_received_at, last_turn_kind) VALUES ('s', 'm', 't', "
             "'idle', now(), now(), now(), 'thinking')",
         )
+
+
+def _directive(settings: Settings, directive_id: str, kind: str) -> None:
+    execute(
+        settings,
+        "INSERT INTO directives (directive_id, session_id, kind, payload, created_at, "
+        "created_by_kind, created_by_id, expires_at) VALUES (:id, 's', :kind, '{}', now(), "
+        "'human', 'owner', now() + interval '1 hour')",
+        id=directive_id,
+        kind=kind,
+    )
+
+
+def _old_session_for_directives(settings: Settings) -> None:
+    execute(
+        settings,
+        "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
+        "last_event_at, last_event_received_at) VALUES ('s', 'm', 'claude-code', 'idle', "
+        "now(), now(), now())",
+    )
+
+
+def test_every_directive_kind_passes_the_database_check(settings: Settings) -> None:
+    _old_session_for_directives(settings)
+
+    for kind in DirectiveKind:
+        _directive(settings, f"d-{kind.value}", kind.value)
+
+    rows = fetch(settings, "SELECT kind FROM directives ORDER BY kind")
+    assert [r.kind for r in rows] == sorted(k.value for k in DirectiveKind)
+
+
+def test_downgrading_past_operator_messages_deletes_only_them(settings: Settings) -> None:
+    _old_session_for_directives(settings)
+    _directive(settings, "reply", "operator_message")
+    _directive(settings, "withdrawal", "withdraw_task")
+    try:
+        run_migrations(settings.database_url, "0018", downgrade=True)
+
+        rows = fetch(settings, "SELECT directive_id FROM directives")
+        assert [r.directive_id for r in rows] == ["withdrawal"]
+        with pytest.raises(DBAPIError, match="ck_directives_kind"):
+            _directive(settings, "reply-again", "operator_message")
+    finally:
+        run_migrations(settings.database_url, "head")
+    # Back at head, a reply can be stored again.
+    _directive(settings, "reply-at-head", "operator_message")
