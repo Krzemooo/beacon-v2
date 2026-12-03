@@ -103,7 +103,9 @@ the process that runs the hook:
   turns off notes and digests (on by default) and `BEACON_OMP_DIRECTIVES=1` accepts task briefs
   from the board (off by default). The Claude Code switches are not read for omp. omp never sends
   the `permissions` capability and Beacon never answers its permission prompts: omp keeps its own
-  approval modes.
+  approval modes. With `BEACON_OMP_DIRECTIVES=1` the extension also asks `beacon-hook.sh @waiting`
+  every few seconds while the session is idle, so that a reply from the board reaches an idle
+  session (see [`docs/omp.md`](../docs/omp.md#replies-reach-an-idle-session)).
 - The payload may carry `beacon_timestamp`, the moment the event happened, as an ISO-8601 time with
   a timezone (`2026-01-01T12:00:00.123Z` or `+01:00`). The reporter uses it as the event's
   timestamp only when it parses, has a timezone, and is at most 24 hours ahead of or 7 days behind

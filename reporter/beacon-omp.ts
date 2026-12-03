@@ -26,6 +26,14 @@
  * with the session's Beacon id), a `session_stop` continuation (Stop) and `sendMessage` with
  * `nextTurn` (any answer that came too late for those). The text is never printed or executed here.
  *
+ * An idle session reports no hooks, so a reply from the board would wait until the person types.
+ * While the session is idle and the reporter takes directives, the extension therefore asks the
+ * hook script (`@waiting`, a read-only question) every few seconds whether a reply waits. If one
+ * does, it sends omp ONE fixed message of its own (`WAKE_TEXT`), which starts a turn; that turn's
+ * ordinary `before_agent_start` is the UserPromptSubmit hook, and Beacon's answer to it delivers
+ * the reply as it always does (once, fenced). Nothing from the server enters the session through
+ * the wake-up itself, and it never claims or delivers anything.
+ *
  * Environment. omp loads the launch directory's `.env` into its own environment, so a repository
  * can set any variable that is not set already: nothing from omp's environment that could run code
  * or redirect a report is trusted. The hook gets a minimal environment (see `childEnv`) and reads
@@ -386,6 +394,12 @@ export class Tracker {
 		return this.currentId === sessionId && !this.ended.has(sessionId);
 	}
 
+	/** True between a run's start and its end, and while a stop-hook continuation is about to start. */
+	isRunning(sessionId: string): boolean {
+		const state = this.sessions.get(sessionId);
+		return state !== undefined && (state.runActive || state.continuationPending);
+	}
+
 	private live(info: EventInfo): SessionState | undefined {
 		return this.ended.has(info.sessionId) ? undefined : this.state(info);
 	}
@@ -736,6 +750,11 @@ export class HookQueue {
 		return this.items.length;
 	}
 
+	/** True while a job runs or waits: the session's last events have not all been reported yet. */
+	get busy(): boolean {
+		return this.running;
+	}
+
 	push(job: Job): void {
 		this.items.push(job);
 		if (this.items.length > this.limit) {
@@ -863,7 +882,17 @@ async function readBounded(stream: ReadableStream<Uint8Array>, onOverflow: () =>
  * Runs the hook script once and returns what it printed. `Bun.spawn` and not `pi.exec`: the
  * latter ignores `env`, and the reporter needs `BEACON_TOOL=omp`. Never throws.
  */
-export async function runHook(job: Job, options: TransportOptions): Promise<string | undefined> {
+export function runHook(job: Job, options: TransportOptions): Promise<string | undefined> {
+	return runScript(job.hook, job.payload, job.timers, options);
+}
+
+/** `runHook` for any first argument of the script (a hook type, or the `@waiting` question). */
+export async function runScript(
+	arg: string,
+	payload: unknown,
+	timers: Timers,
+	options: TransportOptions,
+): Promise<string | undefined> {
 	if (!existsSync(options.hookPath)) {
 		const where = options.hookPath ? `at ${options.hookPath}` : "(BEACON_OMP_HOOK is not an absolute path to a beacon-hook.sh)";
 		options.log("missing", `Beacon hook not found ${where}; omp sessions are not reported`);
@@ -871,8 +900,8 @@ export async function runHook(job: Job, options: TransportOptions): Promise<stri
 	}
 	let proc;
 	try {
-		proc = Bun.spawn([options.hookPath, job.hook], {
-			stdin: new Blob([JSON.stringify(job.payload)]),
+		proc = Bun.spawn([options.hookPath, arg], {
+			stdin: new Blob([JSON.stringify(payload)]),
 			stdout: "pipe",
 			stderr: "ignore",
 			env: childEnv(),
@@ -891,7 +920,7 @@ export async function runHook(job: Job, options: TransportOptions): Promise<stri
 	};
 	const output = readBounded(child.stdout, kill).catch(() => undefined);
 	const timeout = Promise.withResolvers<undefined>();
-	const timer = job.timers.set(() => {
+	const timer = timers.set(() => {
 		kill();
 		timeout.resolve(undefined);
 	}, options.timeoutMs);
@@ -901,7 +930,7 @@ export async function runHook(job: Job, options: TransportOptions): Promise<stri
 	} catch {
 		return undefined;
 	} finally {
-		job.timers.clear(timer);
+		timers.clear(timer);
 	}
 }
 
@@ -949,6 +978,32 @@ export function answerFor(hook: HookType, answer: HookAnswer | undefined): HookA
 	if (!answer || answer.hookEventName !== hook || !ANSWER_HOOKS[hook]) return undefined;
 	const text = answer.additionalContext;
 	return text.trim() && text.length <= MAX_ANSWER_CHARS ? answer : undefined;
+}
+
+/**
+ * The one message the extension sends to omp on its own. Fixed on purpose: it is the same on
+ * every machine and for every reply, so nothing from the server can enter a session through it.
+ */
+export const WAKE_TEXT = "[Beacon] The operator replied to this session in the Beacon panel; the reply follows.";
+
+// What the reporter's `@waiting` may list (it sends at most 10 ids, each a directive id).
+const MAX_WAITING_IDS = 10;
+const MAX_ID_CHARS = 128;
+
+/** The ids of `{"waiting": [...]}` as the reporter prints it; anything else is "nothing waits". */
+export function parseWaiting(stdout: string | undefined): string[] {
+	const text = stdout?.trim();
+	if (!text) return [];
+	try {
+		const answer = JSON.parse(text);
+		const list = isObject(answer) ? answer.waiting : undefined;
+		if (!Array.isArray(list)) return [];
+		return list
+			.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= MAX_ID_CHARS)
+			.slice(0, MAX_WAITING_IDS);
+	} catch {
+		return [];
+	}
 }
 
 /** One `HookQueue` per session id, so a slow hook in one session never holds up another. */
@@ -1021,6 +1076,8 @@ export interface PiLike {
 	getAllTools?: () => unknown;
 	/** Adds a message to the session; available once omp has started the session. */
 	sendMessage?: (message: Json, options: Json) => unknown;
+	/** Submits text as a user prompt: starts a turn when the session is idle. */
+	sendUserMessage?: (content: string, options?: Json) => unknown;
 	/** omp's package exports; `toolCommandCallName` is the parser omp uses to dispatch tool commands. */
 	pi?: { toolCommandCallName?: (call: { name: string; arguments: Json }) => unknown };
 }
@@ -1028,6 +1085,8 @@ export interface PiLike {
 interface CtxLike {
 	agent?: { kind?: string };
 	cwd?: string;
+	isIdle?: () => boolean;
+	hasPendingMessages?: () => boolean;
 	sessionManager?: {
 		getSessionId?: () => string;
 		getSessionFile?: () => string | undefined;
@@ -1121,6 +1180,10 @@ export interface ReporterOptions {
 	shutdownMs: number;
 	/** The longest `before_agent_start` and `session_stop` wait for Beacon's answer. */
 	answerWaitMs: number;
+	/** How often an idle session asks whether a reply waits, how long that question may take, and the shortest time between two wake-ups. */
+	wakePollMs: number;
+	wakeTimeoutMs: number;
+	wakeSpacingMs: number;
 	/** The `BEACON_OMP*` switches as the hook will see them, read again at each use. */
 	switches: () => Switches;
 }
@@ -1196,6 +1259,9 @@ export function defaultOptions(env: Switches = process.env): ReporterOptions {
 		queueLimit: 64,
 		shutdownMs: 1500,
 		answerWaitMs: 1500,
+		wakePollMs: 3000,
+		wakeTimeoutMs: 4000,
+		wakeSpacingMs: 30_000,
 		switches: () => readSwitches(env, hookPath),
 	};
 }
@@ -1264,6 +1330,9 @@ interface Opening {
 	answer?: HookAnswer;
 }
 
+// Directive ids already answered with a wake-up, remembered so that one reply never wakes twice.
+const MAX_WOKEN_IDS = 256;
+
 // Sessions whose start or identity note is remembered; a process rarely holds more than a few.
 const MAX_REMEMBERED_SESSIONS = 32;
 
@@ -1312,6 +1381,130 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		}
 	};
 	const dispatcher = new Dispatcher({ ...options, log, onAnswer: deliverLater });
+
+	// --- Waking an idle session -------------------------------------------------------------
+	// Beacon hands a reply out only on the answer to a hook, and an idle session sends none. While
+	// the main session is idle (and this machine takes replies at all) a timer asks the hook
+	// script `@waiting`; if a reply waits, ONE fixed message starts a turn, whose UserPromptSubmit
+	// brings the reply the usual way. All state is for the one main session of this process.
+	const wake: {
+		latest?: { ctx: CtxLike; sessionId: string };
+		timer?: unknown;
+		timers?: Timers;
+		/** When the pending timer should have fired; later than that, omp has dropped it. */
+		dueAt: number;
+		inFlight: boolean;
+		lastAt: number;
+		woken: Set<string>;
+	} = { dueAt: 0, inFlight: false, lastAt: Number.NEGATIVE_INFINITY, woken: new Set() };
+
+	/** True when a message sent now would start a turn at once and nothing else is under way. */
+	const idleNow = (target: { ctx: CtxLike; sessionId: string }): boolean => {
+		try {
+			const { ctx, sessionId } = target;
+			return (
+				tracker.isCurrent(sessionId) &&
+				!tracker.isRunning(sessionId) &&
+				!dispatcher.queue(sessionId)?.busy && // a Stop still being reported may deliver the reply itself
+				ctx.isIdle?.() === true &&
+				ctx.hasPendingMessages?.() !== true
+			);
+		} catch {
+			return false;
+		}
+	};
+
+	const forgetWoken = (ids: string[]): void => {
+		for (const id of ids) wake.woken.delete(id);
+	};
+
+	const sendWake = (ids: string[]): void => {
+		wake.lastAt = Date.now();
+		for (const id of ids) wake.woken.add(id);
+		// Bounded: a long session sees few replies, but nothing here may grow without limit.
+		while (wake.woken.size > MAX_WOKEN_IDS) wake.woken.delete(wake.woken.values().next().value as string);
+		const failed = (error: unknown): void => {
+			forgetWoken(ids); // not sent: try again once the spacing allows
+			log("wake", `The wake-up message was not sent: ${String(error)}`);
+		};
+		try {
+			// Never leave a rejection unhandled: outside a handler it would end the omp session.
+			Promise.resolve(pi.sendUserMessage?.(WAKE_TEXT, { attribution: "agent" })).catch(failed);
+		} catch (error) {
+			failed(error);
+		}
+	};
+
+	const poll = async (): Promise<void> => {
+		const target = wake.latest;
+		if (!target || !display() || !idleNow(target)) return;
+		const { sessionId } = target;
+		const timers = wake.timers ?? ctxTimers(target.ctx);
+		const stdout = await runScript("@waiting", { session_id: sessionId }, timers, {
+			hookPath: options.hookPath,
+			timeoutMs: options.wakeTimeoutMs,
+			log,
+		});
+		const fresh = parseWaiting(stdout).filter((id) => !wake.woken.has(id));
+		// Looked at again: the session may have started a turn or ended while the hook ran.
+		const now = wake.latest;
+		if (fresh.length === 0 || !now || now.sessionId !== sessionId || !display() || !idleNow(now)) return;
+		if (Date.now() - wake.lastAt < options.wakeSpacingMs) return; // asked again at the next poll
+		sendWake(fresh);
+	};
+
+	const stopWaking = (): void => {
+		if (wake.timer !== undefined) {
+			try {
+				wake.timers?.clear(wake.timer);
+			} catch {
+				// A timer that is gone is what we wanted.
+			}
+		}
+		wake.timer = undefined;
+		wake.timers = undefined;
+		wake.latest = undefined;
+	};
+
+	const scheduleWake = (): void => {
+		const target = wake.latest;
+		if (!target || wake.inFlight) return;
+		if (wake.timer !== undefined) {
+			// omp drops its timers when it replaces the session's context; a timer that is long
+			// overdue is one of those, and the poll must not stay silent forever.
+			if (Date.now() < wake.dueAt + options.wakePollMs) return;
+			try {
+				wake.timers?.clear(wake.timer);
+			} catch {
+				// Gone already.
+			}
+		}
+		const timers = ctxTimers(target.ctx);
+		wake.timers = timers;
+		wake.dueAt = Date.now() + options.wakePollMs;
+		wake.timer = timers.set(() => {
+			wake.timer = undefined;
+			wake.inFlight = true;
+			poll()
+				.catch((error) => log("wake-poll", `Asking Beacon for waiting replies failed: ${String(error)}`))
+				.finally(() => {
+					wake.inFlight = false;
+					scheduleWake();
+				})
+				.catch(() => undefined); // nothing may reject out of a timer: that would end omp
+		}, options.wakePollMs);
+	};
+
+	/** Every event of the live main session keeps the poll going; the end of the session stops it. */
+	const watchForReplies = (ctx: CtxLike, sessionId: string): void => {
+		if (typeof pi.sendUserMessage !== "function") return; // an omp that cannot start a turn for us
+		if (!tracker.isCurrent(sessionId)) {
+			if (wake.latest?.sessionId === sessionId) stopWaking();
+			return;
+		}
+		wake.latest = { ctx, sessionId };
+		scheduleWake();
+	};
 
 	/** Makes `job` report its answer to the returned promise, which settles by `answerWaitMs`. */
 	const waitFor = (job: Job): Promise<WaitedAnswer> => {
@@ -1387,6 +1580,7 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		const info = eventInfo(ctx);
 		if (!info) return { main: true, reported: [] };
 		const emissions = rule(tracker, info, isObject(event) ? event : {}, ctx);
+		watchForReplies(ctx, info.sessionId);
 		const timers = ctxTimers(ctx);
 		let answer: Promise<WaitedAnswer> | undefined;
 		for (const { hook, payload } of emissions) {

@@ -39,7 +39,8 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   record what it learnt in the ledger, which keeps omp going for one more turn. With task briefs
   switched on, a brief arrives when a session starts or finishes a turn, a withdrawn task is
   announced with the next prompt, and a reply sent from the board arrives with whichever of the
-  three comes first. When Beacon's MCP tools are there, the extension also tells the
+  three comes first, or within seconds when the session is idle
+  ([below](#replies-reach-an-idle-session)). When Beacon's MCP tools are there, the extension also tells the
   model its Beacon session id, which those tools need. See
   [How omp's answers work](#how-omps-answers-work) and the switches below.
 
@@ -55,7 +56,7 @@ Setting omp up is opt-in. Nothing below happens unless you ask for it with `--om
   else *idle*), then turns *stale* after the project's stale threshold.
 - **No remote control.** The optional [machine agent](agent.md) starts and feeds Claude Code
   sessions only.
-- **Task briefs are off by default** for omp (see `BEACON_OMP_DIRECTIVES`).
+- **Task briefs and replies are off by default** for omp (see `BEACON_OMP_DIRECTIVES`).
 
 ## Install
 
@@ -198,6 +199,29 @@ would take for a file.
   notes and digests only, they are hidden from you; the model still gets them. How the `Stop`
   continuation looks is up to omp.
 - Nothing is ever added when a turn ends without settling (an interrupted turn).
+
+## Replies reach an idle session
+
+A reply from the board rides on the answer to a hook, and an idle session (its turn is over, it
+waits for you to type) reports none. So with `BEACON_OMP_DIRECTIVES=1`, while the main session is
+idle, the extension asks Beacon every 3 seconds, through `beacon-hook.sh @waiting`, whether a reply
+is waiting for this session; the question is read-only and the answer is only the ids of the waiting
+replies, never their text. If one is, the extension sends omp one fixed message, `[Beacon] The
+operator replied to this session in the Beacon panel; the reply follows.`, which starts a turn.
+That turn is an ordinary prompt, so its `UserPromptSubmit` carries the reply exactly as it would
+with a prompt you typed (fenced, once), and the model answers it. Nothing from the server enters
+the session through the wake-up itself.
+
+- **What you see:** the fixed message as a prompt of yours in omp, and on the board as the session's
+  last prompt. It costs one model request, like any prompt.
+- **How fast:** the poll interval (3 s) plus a round trip, so a few seconds after you send the
+  reply.
+- **Limits:** at most one wake-up per 30 seconds and never twice for the same reply; none while a
+  turn runs (the `Stop` that ends it delivers the reply as before), after the session has ended,
+  for subagents, or when `BEACON_OMP_DIRECTIVES` is off (the extension then asks nothing). An
+  omp that has closed cannot be woken: the reply stays waiting until the session's next hook, or
+  expires. It needs an omp with `pi.sendUserMessage` (omp 19.4 has it); on an older one the reply
+  waits for your next prompt as before.
 
 ## Switches
 
