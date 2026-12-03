@@ -121,6 +121,17 @@ passes on only `HOME`, `PATH`, the user, locale and tmux variables. `install --o
 extension in place; see
 [`docs/omp.md`](../docs/omp.md) for what omp reports, what it cannot do and how sessions map.
 
+`beacon-hook.sh @waiting` is not a hook: it runs the reporter's `waiting` command, which reads
+`{"session_id": "..."}` from stdin, asks Beacon which of the operator's replies wait for that
+session (`GET /api/sessions/{id}/waiting-replies`, with the same URL, machine name and credential
+as a hook) and prints exactly one line, `{"waiting": ["<reply id>", ...]}`, always exiting 0.
+Anything that goes wrong (Beacon down or slow, a refusal, an unexpected answer, no python3) prints
+`{"waiting": []}`. It asks nothing at all unless this machine accepts directives (omp:
+`BEACON_OMP_DIRECTIVES=1`, Claude Code: `BEACON_DIRECTIVES=1`), and it waits at most 1.5 seconds
+for Beacon to connect or to answer, even with a longer `BEACON_TIMEOUT`. omp's extension uses it
+to wake an idle session that a reply waits for; see
+[Replying to a session](../docs/board.md#replying-to-a-session).
+
 ## What each hook says
 
 Every event carries one piece of text for the board (`message`):
