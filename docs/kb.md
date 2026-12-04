@@ -203,6 +203,16 @@ session reads its own project's; the panel names it as `GET
 (three passages, 2,000 characters); without an embedding model the route answers 409, and an
 embedder that fails or is slow answers an empty list.
 
+**Checking what is kept.** The project's **Knowledge** tab shows what Beacon holds in its database:
+each shared page with its size, how many of its chunks are embedded yet, and when its text last
+changed; opening a page shows the kept text and the chunks cut from it (`GET
+/api/projects/{slug}/knowledge`, `…/knowledge/page?path=`; panel login only, and a page that is not
+shared, or belongs to another project, answers 404). Below it, **Example prompt** takes a title and a
+brief and shows the passages Beacon would find and the prompt a session would receive for such a
+task: the same pack and the same rendering an assignment uses, cut to omp's budget (`POST
+/api/projects/{slug}/knowledge/preview`). It stores and assigns nothing, but it does embed the title
+and brief through the embedder, as an assignment does.
+
 ## Events and audit
 
 Changes publish a `kb` stream frame (`sync`, `conflict`, `written`, `adr_created`, `adr_failed`,

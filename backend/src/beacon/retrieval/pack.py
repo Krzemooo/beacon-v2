@@ -137,6 +137,12 @@ async def knowledge_for(
     return render(await passages_for(db, ai, settings, project_id, query))
 
 
+def task_query(title: str, brief: str) -> str:
+    """What a task is searched by: the same text for an assignment and for the
+    panel's preview of one."""
+    return f"{title}\n{brief}"
+
+
 async def for_task(
     db: AsyncSession, settings: Settings, task_id: str, session_id: str
 ) -> str | None:
@@ -153,4 +159,4 @@ async def for_task(
         project_id = session.project_id if session is not None else None
     if project_id is None:
         return None
-    return render(await lookup(db, settings, project_id, f"{task.title}\n{task.brief}"))
+    return render(await lookup(db, settings, project_id, task_query(task.title, task.brief)))

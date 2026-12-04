@@ -756,6 +756,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overview */
+        get: operations["overview_api_projects__slug__knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/knowledge/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Page */
+        get: operations["page_api_projects__slug__knowledge_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/knowledge/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview
+         * @description Previewing is a read: it embeds the title and brief like an assignment
+         *     does, and stores nothing.
+         */
+        post: operations["preview_api_projects__slug__knowledge_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/knowledge/search": {
         parameters: {
             query?: never;
@@ -1696,6 +1751,13 @@ export interface components {
             /** Configured */
             configured: boolean;
         };
+        /** ChunkOut */
+        ChunkOut: {
+            /** Embedded */
+            embedded: boolean;
+            /** Text */
+            text: string;
+        };
         /** ConversationDetail */
         ConversationDetail: {
             /** Archived At */
@@ -2150,6 +2212,17 @@ export interface components {
             /** Passages */
             passages: components["schemas"]["PassageOut"][];
         };
+        /** KnowledgeOverview */
+        KnowledgeOverview: {
+            /** Embedding Enabled */
+            embedding_enabled: boolean;
+            /** Not Shared */
+            not_shared: number;
+            /** Pages */
+            pages: components["schemas"]["SharedPageOut"][];
+            /** Shared Total */
+            shared_total: number;
+        };
         /** LedgerHealth */
         LedgerHealth: {
             /** Default Partition Rows */
@@ -2357,6 +2430,17 @@ export interface components {
          * @enum {string}
          */
         MessageStatus: "pending" | "delivered" | "expired" | "cancelled";
+        /** PageOut */
+        PageOut: {
+            /** Body */
+            body: string;
+            /** Chunks */
+            chunks: components["schemas"]["ChunkOut"][];
+            /** Path */
+            path: string;
+            /** Title */
+            title: string | null;
+        };
         /** PassageOut */
         PassageOut: {
             /** Path */
@@ -2387,6 +2471,22 @@ export interface components {
         /** PolicyIn */
         PolicyIn: {
             policy: components["schemas"]["Policy"];
+        };
+        /** PreviewIn */
+        PreviewIn: {
+            /** Brief */
+            brief: string;
+            /** Title */
+            title: string;
+        };
+        /** PreviewOut */
+        PreviewOut: {
+            /** Budget */
+            budget: number;
+            /** Passages */
+            passages: components["schemas"]["PassageOut"][];
+            /** Prompt */
+            prompt: string;
         };
         /** ProjectCreate */
         ProjectCreate: {
@@ -2739,6 +2839,25 @@ export interface components {
             status: components["schemas"]["SessionStatus"];
             /** Tool */
             tool: string;
+        };
+        /** SharedPageOut */
+        SharedPageOut: {
+            /** Chars */
+            chars: number;
+            /** Chunks */
+            chunks: number;
+            /** Embedded */
+            embedded: number;
+            /** Kind */
+            kind: string;
+            /** Path */
+            path: string;
+            /** Shared At */
+            shared_at: string | null;
+            /** Status */
+            status: string | null;
+            /** Title */
+            title: string | null;
         };
         /** StatusChange */
         StatusChange: {
@@ -4371,6 +4490,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectKb"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    overview_api_projects__slug__knowledge_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    page_api_projects__slug__knowledge_page_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_api_projects__slug__knowledge_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewOut"];
                 };
             };
             /** @description Validation Error */
