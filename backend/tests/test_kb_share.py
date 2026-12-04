@@ -6,18 +6,22 @@ way of omp) must be safe to send to an API *always*, so the owner opts a
 page in, page by page, and everything else of the KB stays out.
 """
 
+import importlib.util
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
 from beacon.kb import share
 from beacon.main import create_app
 from beacon.models import KbPage, Project
-from beacon.retrieval import pack
+from beacon.retrieval import chunk, pack
+from beacon.retrieval import enqueue as enq
 from tests.board_helpers import add_session, create, fetch, run_db
 from tests.conftest import PASSWORD
 from tests.fakes.fake_kb import FakeKb
@@ -384,3 +388,117 @@ def test_a_failing_embedder_never_blocks_an_assignment(
     )
     assert on.post(f"/api/tasks/{task_id}/assign", json={"session_id": "s1"}).status_code == 200
     assert brief_payload(ai_settings)["knowledge"] is None
+
+
+# --- how the pack finds and cuts passages -------------------------------------------
+
+
+def test_a_kb_chunk_is_small_enough_to_be_handed_over_whole() -> None:
+    pieces = chunk.kb_chunks("demo", "projects/demo/00-Canonical/x", "X", "word " * 2_000)
+    assert len(pieces) > 3
+    assert all(len(piece) <= chunk.KB_WINDOW_CHARS for piece in pieces)
+    assert all(piece.startswith("demo > projects/demo/00-Canonical/x > X\n") for piece in pieces)
+
+
+def test_a_long_page_is_handed_over_in_whole_passages(ai_settings: Settings) -> None:
+    fake = FakeKb()
+    rules = "\n".join(f"Rule {i}: always keep the thing number {i} tidy." for i in range(80))
+    fake.put_page(CONVENTIONS, f"---\nvisibility: shared\n---\n# Rules\n\n{rules}\n")
+    demo = prepared(ai_settings, fake)
+    text = knowledge(ai_settings, demo, "rules about keeping the thing tidy")
+    assert text is not None
+    assert "…" not in text
+    assert all(len(passage) <= pack.PASSAGE_CHARS for passage in text.split("\n\n"))
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("Write unit tests for the parser", "write or unit or tests or parser"),
+        ("pytest PYTEST Pytest", "pytest"),
+        # Operators and punctuation are not passed on; short words are noise.
+        ('-secret "or" not: a$b (x) tests', "secret or tests"),
+        ("a b c", ""),
+        ("", ""),
+    ],
+)
+def test_the_text_query_is_any_of_the_longer_words(query: str, expected: str) -> None:
+    assert pack.text_query(query) == expected
+
+
+def test_the_text_query_is_bounded() -> None:
+    words = " ".join(f"word{i:03}" for i in range(200))
+    assert len(pack.text_query(words).split(" or ")) == pack.MAX_TERMS
+
+
+def test_a_long_brief_still_gets_the_full_text_match(
+    ai_settings: Settings, fake_ai: FakeOpenAI
+) -> None:
+    # Page A is the nearest vector; page B is a little further but is the one
+    # that talks about what the brief names. With "all words" semantics the
+    # long brief would match no chunk by text and A would win on vectors alone.
+    fake_ai.seeded = {
+        "QKEY": [1.0, 0.0],
+        "AKEY": [1.0, 0.0],
+        "BKEY": [0.9, 0.4359],
+    }
+    fake = FakeKb()
+    head = "---\nvisibility: shared\n---\n"
+    fake.put_page("projects/demo/00-Canonical/alpha", f"{head}# Alpha\n\nAKEY covers branch names.")
+    fake.put_page(
+        "projects/demo/00-Canonical/beta", f"{head}# Beta\n\nBKEY says idempotency of retries."
+    )
+    demo = prepared(ai_settings, fake)
+    text = knowledge(ai_settings, demo, "QKEY design the idempotency of retries for the importer")
+    assert text is not None
+    assert text.index("BKEY") < text.index("AKEY")
+
+
+def test_a_very_long_path_cannot_make_a_chunk_larger_than_its_window() -> None:
+    path = "projects/demo/" + "deeply/nested/" * 30 + "page"
+    pieces = chunk.kb_chunks("demo", path, "T" * 300, "word " * 1_000)
+    assert pieces and all(len(piece) <= chunk.KB_WINDOW_CHARS for piece in pieces)
+
+
+def test_pages_imported_in_the_old_window_size_are_cut_again(ai_settings: Settings) -> None:
+    # The state 0021 finds: a shared page whose chunks are 1,200 characters.
+    spec = importlib.util.spec_from_file_location(
+        "rechunk", Path(__file__).parents[1] / "migrations/versions/0021_rechunk_shared_pages.py"
+    )
+    assert spec and spec.loader
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    fake = FakeKb()
+    rules = "\n".join(f"Rule {i}: always keep the thing number {i} tidy." for i in range(80))
+    fake.put_page(CONVENTIONS, f"---\nvisibility: shared\n---\n# Rules\n\n{rules}\n")
+    link(ai_settings, "demo", "projects/demo")
+    poll(ai_settings, fake.kb())
+    scan(ai_settings)
+    old = [row.content for row in chunks(ai_settings)]
+    run_db(ai_settings, lambda db: db.execute(text("DELETE FROM embeddings")))
+
+    async def old_size(db: AsyncSession) -> None:
+        page = await db.get_one(KbPage, CONVENTIONS)
+        assert page.shared_body is not None
+        source = enq.Source(
+            kind="kb_page",
+            source_id=CONVENTIONS,
+            chunks=chunk.with_header("demo > x", page.shared_body, chunk.WINDOW_CHARS),
+            source_at=NOW,
+            visibility="shared",
+            replace=True,
+        )
+        await enq.add(db, source, NOW)
+
+    run_db(ai_settings, old_size)
+    assert any(len(row.content) > chunk.KB_WINDOW_CHARS for row in chunks(ai_settings))
+
+    async def migrate(db: AsyncSession) -> None:
+        await db.execute(text(migration.RECHUNK_SQL))
+
+    run_db(ai_settings, migrate)
+    scan(ai_settings)
+    now = chunks(ai_settings)
+    assert now and all(len(row.content) <= chunk.KB_WINDOW_CHARS for row in now)
+    assert len(old) == len(now)

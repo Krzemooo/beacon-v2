@@ -97,8 +97,8 @@ all but the last 12 messages into a summary.
 
 `embed_enqueue` (every 5 min) cuts transcripts, tasks, ledger entries (those the chat's audience may
 read), chat summaries and the KB pages their owner marked `visibility: shared` into windows of at
-most 1,200 characters with 150 of overlap and queues
-them; the same text is stored once. `embed_backlog` (every minute) embeds 32 at a time with
+most 1,200 characters with 150 of overlap (650 for a KB page, which is handed over whole) and
+queues them; the same text is stored once. `embed_backlog` (every minute) embeds 32 at a time with
 `FOR UPDATE SKIP LOCKED`; when the embedder fails the job is retried with backoff and the rows wait.
 `GET /api/ai/status` shows the backlog.
 
