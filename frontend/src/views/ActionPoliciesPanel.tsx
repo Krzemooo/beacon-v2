@@ -46,7 +46,7 @@ export function ActionPoliciesPanel() {
         )
       ) : (
         <div className="table-wrap">
-          <table className="policy-table">
+          <table className="policy-table stack">
             <thead>
               <tr>
                 <th>Action</th>
@@ -73,11 +73,11 @@ function PolicyRow({ row }: { row: ActionPolicy }) {
   });
   return (
     <tr>
-      <td>
+      <td className="head">
         <code>{row.action}</code>
         <div className="hint">{row.description}</div>
       </td>
-      <td>
+      <td className="full">
         <fieldset
           className="policy-options"
           aria-label={`Policy for ${row.action}`}

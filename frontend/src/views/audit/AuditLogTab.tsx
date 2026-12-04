@@ -44,7 +44,7 @@ export function AuditLogTab() {
         )
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="stack">
             <thead>
               <tr>
                 <th>Time</th>
@@ -58,18 +58,18 @@ export function AuditLogTab() {
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
-                  <td className="nowrap">
+                  <td className="nowrap inline">
                     <time dateTime={row.at}>{new Date(row.at).toLocaleString()}</time>
                   </td>
-                  <td className="mono">
+                  <td className="mono inline">
                     {row.actor_kind}:{row.actor_id}
                   </td>
-                  <td className="mono">{row.action}</td>
-                  <td className="mono">{row.target ?? "—"}</td>
-                  <td>
+                  <td className="mono head">{row.action}</td>
+                  <td className="mono inline">{row.target ?? "—"}</td>
+                  <td className="corner">
                     <OutcomePill outcome={row.outcome} />
                   </td>
-                  <td className="mono digest-cell" title={row.payload_digest ?? undefined}>
+                  <td className="mono digest-cell minor" title={row.payload_digest ?? undefined}>
                     {row.payload_digest ? compact(row.payload_digest) : "—"}
                   </td>
                 </tr>

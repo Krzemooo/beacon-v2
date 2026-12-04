@@ -131,7 +131,7 @@ function CallsCard({ status }: { status: LlmStatus }) {
         )
       ) : (
         <div className="table-wrap">
-          <table className="llm-calls">
+          <table className="llm-calls stack">
             <thead>
               <tr>
                 {COLUMNS.map((name) => (
@@ -201,12 +201,12 @@ function CallRows({ call }: { call: LlmCall }) {
   return (
     <>
       <tr className="llm-call">
-        <td className="nowrap">
+        <td className="nowrap inline">
           <time dateTime={call.started_at} title={call.started_at}>
             {when}
           </time>
         </td>
-        <td>
+        <td className="head">
           <div className="cell-stack">
             <button
               type="button"
@@ -228,28 +228,28 @@ function CallRows({ call }: { call: LlmCall }) {
             )}
           </div>
         </td>
-        <td>
+        <td className="corner">
           <CallStatusPill status={call.status} />
         </td>
-        <td className="nowrap">
+        <td className="nowrap inline" data-label="Duration">
           <Cell>{formatDuration(call.duration_ms)}</Cell>
         </td>
-        <td className="nowrap" title={tokensTitle(call)}>
+        <td className="nowrap inline" data-label="Tokens" title={tokensTitle(call)}>
           <Cell>{formatTokens(call)}</Cell>
         </td>
-        <td>
+        <td className="minor">
           <Cell>{call.finish_reason}</Cell>
         </td>
-        <td className="mono">
+        <td className="mono minor">
           <Cell>{call.caller}</Cell>
         </td>
-        <td className="mono">
+        <td className="mono minor">
           <Cell>{call.route}</Cell>
         </td>
       </tr>
       {open && (
         <tr className="llm-detail-row">
-          <td colSpan={COLUMNS.length}>
+          <td className="full" colSpan={COLUMNS.length}>
             <CallDetail id={detailId} call={call} label={label} />
           </td>
         </tr>

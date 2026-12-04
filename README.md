@@ -394,6 +394,33 @@ sample data (see [About the images](#about-the-images)).
   </tr>
 </table>
 
+### On a phone
+
+Up to 860 px wide the sidebar gives way to a short top bar and a **tab bar** at the bottom of the
+screen: Sessions, Tasks, Chat and Review (with their counts), and **More** for Machines, Projects,
+Audit, Settings, the system status and Log out. Tables turn into short cards, so nothing scrolls
+sideways, and Sessions shows a filter (*Needs you*, *Working*, *All*) over cards that carry the
+Ack button, in place of the summary tiles and the table; it opens on *Needs you* when something
+does. Chat fills the screen with the message box at the bottom. Buttons and fields are at least
+44 px high, and fields are 16 px so that iOS does not zoom in on them.
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/images/panel-mobile-sessions.webp" alt="Sessions on a phone: three filter chips (Needs you 3, Working 1, All 11) above three cards, each with its state, age, machine and project, the last message and an Ack button, and a tab bar at the bottom">
+      <br><sub><strong>Sessions.</strong> Capture on sample data</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/images/panel-mobile-machines.webp" alt="Machines on a phone: each machine is a card with its state, last report, audience choice, Quarantine and Revoke; the form to add a machine is below the list">
+      <br><sub><strong>Machines.</strong> A table as cards. Capture on sample data</sub>
+    </td>
+    <td width="33%" align="center" valign="top">
+      <img src="docs/images/panel-mobile-chat.webp" alt="Chat on a phone: a row of conversations to swipe, the conversation, and the message box pinned above the tab bar">
+      <br><sub><strong>Chat.</strong> Capture on sample data</sub>
+    </td>
+  </tr>
+</table>
+
 ### About the images
 
 **The design mock-ups** (Sessions, Tasks, Chat, Review):
@@ -420,6 +447,10 @@ sample data (see [About the images](#about-the-images)).
 - On the Actions page `create_task` and `ack_session` are set to auto and the rest to confirm.
   The three actions with a lock can never be auto.
 - The Accept and Reject buttons on the Ledger tab are drawn, but the fake has nothing behind them.
+- The phone captures (Sessions, Machines, Chat) are taken the same way, in headless Chromium
+  emulating a touch phone, 390 × 844 CSS pixels at 2×, and not scaled. Machines are `mac-mini` and
+  `studio-laptop`; the projects are `billing-api` and `web-shop`. Nothing on a phone page was
+  hidden or edited; the Ack buttons, the filter and the tab bar do nothing against the fake.
 
 ## How it works
 
@@ -716,7 +747,8 @@ The dark panel in the [tour](#a-tour-of-the-panel) started as a static mock-up o
 Sessions, Tasks, Chat and Review. It is implemented in `frontend/`; the pages without a mock-up
 (Machines, Projects, Audit, Settings, Login) take the same shell and components.
 
-- **Dark only**, in a flat style: a sidebar, a top bar, panes joined by hairlines.
+- **Dark only**, in a flat style: a sidebar (a tab bar on a phone), a top bar, panes joined by
+  hairlines.
 - **Gold is an accent, never a status.** It marks things you can press. A status is always an
   icon plus a word, never colour alone.
 - **The two axes stay visibly apart:** a session's status is a round pill, a task's status a

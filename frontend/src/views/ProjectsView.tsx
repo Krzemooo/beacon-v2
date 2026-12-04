@@ -27,7 +27,7 @@ export function ProjectsView() {
           <p className="empty">No projects yet. Create one above, then add its repositories.</p>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="stack">
               <thead>
                 <tr>
                   <th>Project</th>
@@ -39,22 +39,22 @@ export function ProjectsView() {
               <tbody>
                 {[...live, ...archived].map((p) => (
                   <tr key={p.project_id} className={p.archived_at ? "stale" : undefined}>
-                    <td>
+                    <td className="head">
                       <div className="cell-title">
                         <Link to={`/projects/${p.slug}`}>{p.slug}</Link>{" "}
                         {p.archived_at && <span className="chip chip-stale">archived</span>}
                       </div>
                       <div className="meta">{p.name}</div>
                     </td>
-                    <td>
+                    <td className="inline">
                       {p.kb_path ? (
                         <span className="chip chip-tool">KB: {p.kb_path}</span>
                       ) : (
                         <span className="meta">none</span>
                       )}
                     </td>
-                    <td>{p.repos.length}</td>
-                    <td>{p.session_count}</td>
+                    <td className="inline" data-label="Repos">{p.repos.length}</td>
+                    <td className="inline" data-label="Sessions">{p.session_count}</td>
                   </tr>
                 ))}
               </tbody>
@@ -84,7 +84,7 @@ function NewProjectForm() {
 
   return (
     <form
-      className="card"
+      className="card form-last"
       onSubmit={(event) => {
         event.preventDefault();
         // An empty kb_path means "none": leave it out of the request.
@@ -142,7 +142,7 @@ function UnassignedRepos() {
         <p className="empty">Every repository seen so far belongs to a project.</p>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="stack">
             <thead>
               <tr>
                 <th>Remote</th>
@@ -178,18 +178,18 @@ function UnassignedRow({ repo }: { repo: UnassignedRepo }) {
 
   return (
     <tr>
-      <td className="mono">
+      <td className="mono head">
         <span className="chip chip-project">
           <FolderIcon />
           {repo.git_remote}
         </span>
       </td>
-      <td>{repo.session_count}</td>
-      <td>
+      <td className="inline" data-label="Sessions">{repo.session_count}</td>
+      <td className="inline" data-label="Last seen">
         <time dateTime={repo.last_seen_at}>{ago(repo.last_seen_at)} ago</time>
       </td>
-      <td className="mono">{repo.example_cwd ?? "—"}</td>
-      <td>
+      <td className="mono minor">{repo.example_cwd ?? "—"}</td>
+      <td className="full">
         <div className="actions">
           <select
             aria-label={`Add ${repo.git_remote} to project`}
