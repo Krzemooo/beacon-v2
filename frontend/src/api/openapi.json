@@ -990,6 +990,24 @@
         "title": "AuthState",
         "type": "object"
       },
+      "ChunkOut": {
+        "properties": {
+          "embedded": {
+            "title": "Embedded",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "embedded"
+        ],
+        "title": "ChunkOut",
+        "type": "object"
+      },
       "ConversationDetail": {
         "properties": {
           "archived_at": {
@@ -2510,6 +2528,37 @@
         "title": "KnowledgeOut",
         "type": "object"
       },
+      "KnowledgeOverview": {
+        "properties": {
+          "embedding_enabled": {
+            "title": "Embedding Enabled",
+            "type": "boolean"
+          },
+          "not_shared": {
+            "title": "Not Shared",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/SharedPageOut"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "shared_total": {
+            "title": "Shared Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "embedding_enabled",
+          "pages",
+          "shared_total",
+          "not_shared"
+        ],
+        "title": "KnowledgeOverview",
+        "type": "object"
+      },
       "LedgerHealth": {
         "properties": {
           "default_partition_rows": {
@@ -3252,6 +3301,44 @@
         "title": "MessageStatus",
         "type": "string"
       },
+      "PageOut": {
+        "properties": {
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkOut"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "body",
+          "chunks"
+        ],
+        "title": "PageOut",
+        "type": "object"
+      },
       "PassageOut": {
         "properties": {
           "path": {
@@ -3338,6 +3425,54 @@
           "policy"
         ],
         "title": "PolicyIn",
+        "type": "object"
+      },
+      "PreviewIn": {
+        "properties": {
+          "brief": {
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Brief",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "brief"
+        ],
+        "title": "PreviewIn",
+        "type": "object"
+      },
+      "PreviewOut": {
+        "properties": {
+          "budget": {
+            "title": "Budget",
+            "type": "integer"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/PassageOut"
+            },
+            "title": "Passages",
+            "type": "array"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "passages",
+          "prompt",
+          "budget"
+        ],
+        "title": "PreviewOut",
         "type": "object"
       },
       "ProjectCreate": {
@@ -4496,6 +4631,76 @@
           "started_by_beacon"
         ],
         "title": "SessionSummary",
+        "type": "object"
+      },
+      "SharedPageOut": {
+        "properties": {
+          "chars": {
+            "title": "Chars",
+            "type": "integer"
+          },
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "shared_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "kind",
+          "status",
+          "chars",
+          "shared_at",
+          "chunks",
+          "embedded"
+        ],
+        "title": "SharedPageOut",
         "type": "object"
       },
       "StatusChange": {
@@ -7546,6 +7751,154 @@
         "summary": "Project Kb",
         "tags": [
           "kb"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge": {
+      "get": {
+        "operationId": "overview_api_projects__slug__knowledge_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Overview",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge/page": {
+      "get": {
+        "operationId": "page_api_projects__slug__knowledge_page_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 500,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge/preview": {
+      "post": {
+        "description": "Previewing is a read: it embeds the title and brief like an assignment\ndoes, and stores nothing.",
+        "operationId": "preview_api_projects__slug__knowledge_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview",
+        "tags": [
+          "knowledge"
         ]
       }
     },

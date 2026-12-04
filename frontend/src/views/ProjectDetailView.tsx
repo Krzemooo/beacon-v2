@@ -16,6 +16,7 @@ import { ago } from "../sessions";
 import { CurrentTab } from "./project/CurrentTab";
 import { DigestPreview } from "./project/DigestPreview";
 import { KbCard } from "./project/KbCard";
+import { KnowledgeTab } from "./project/KnowledgeTab";
 import { LedgerTab } from "./project/LedgerTab";
 import { ReviewQueue } from "./project/ReviewQueue";
 
@@ -27,6 +28,7 @@ const TABS = [
   ["review", "Review"],
   ["digest", "Digest"],
   ["kb", "KB"],
+  ["knowledge", "Knowledge"],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -93,6 +95,7 @@ function ProjectDetail({ project }: { project: Project }) {
       {tab === "review" && <ReviewQueue slug={slug} />}
       {tab === "digest" && <DigestPreview slug={slug} />}
       {tab === "kb" && <KbCard slug={slug} />}
+      {tab === "knowledge" && <KnowledgeTab slug={slug} />}
     </section>
   );
 }

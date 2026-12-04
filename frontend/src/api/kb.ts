@@ -9,6 +9,10 @@ export type KbPage = components["schemas"]["KbPageOut"];
 export type KbWrite = components["schemas"]["KbWriteOut"];
 export type AdrRequest = components["schemas"]["AdrRequestOut"];
 export type AdrPreview = components["schemas"]["AdrPreview"];
+export type KnowledgeOverview = components["schemas"]["KnowledgeOverview"];
+export type SharedPage = components["schemas"]["SharedPageOut"];
+export type SharedPageText = components["schemas"]["PageOut"];
+export type PromptPreview = components["schemas"]["PreviewOut"];
 export type ResolveAction = components["schemas"]["ResolveIn"]["action"];
 
 export const kbApi = {
@@ -20,6 +24,18 @@ export const kbApi = {
     return request<PathCheck>(`/api/kb/validate?${query}`);
   },
   project: (slug: string) => request<ProjectKb>(`/api/projects/${encodeURIComponent(slug)}/kb`),
+  knowledge: (slug: string) =>
+    request<KnowledgeOverview>(`/api/projects/${encodeURIComponent(slug)}/knowledge`),
+  knowledgePage: (slug: string, path: string) =>
+    request<SharedPageText>(
+      `/api/projects/${encodeURIComponent(slug)}/knowledge/page?${new URLSearchParams({ path })}`,
+    ),
+  // A read, sent as POST so the brief stays out of the URL (and the access log).
+  previewPrompt: (slug: string, title: string, brief: string) =>
+    request<PromptPreview>(`/api/projects/${encodeURIComponent(slug)}/knowledge/preview`, {
+      method: "POST",
+      body: JSON.stringify({ title, brief }),
+    }),
   adrPreview: (slug: string, seq: number) =>
     request<AdrPreview>(`/api/projects/${encodeURIComponent(slug)}/decisions/${seq}/adr-preview`),
   resolve: (writeId: number, action: ResolveAction) =>

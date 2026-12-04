@@ -12,6 +12,24 @@ export function useKbStatus() {
   return useQuery({ queryKey: kbStatusKey, queryFn: kbApi.status });
 }
 
+export const projectKnowledgeKey = (slug: string) => ["kb", "knowledge", slug] as const;
+export const knowledgePageKey = (slug: string, path: string) =>
+  ["kb", "knowledge", slug, "page", path] as const;
+
+export function useProjectKnowledge(slug: string) {
+  return useQuery({
+    queryKey: projectKnowledgeKey(slug),
+    queryFn: () => kbApi.knowledge(slug),
+  });
+}
+
+export function useKnowledgePage(slug: string, path: string) {
+  return useQuery({
+    queryKey: knowledgePageKey(slug, path),
+    queryFn: () => kbApi.knowledgePage(slug, path),
+  });
+}
+
 export function useProjectKb(slug: string) {
   return useQuery({ queryKey: projectKbKey(slug), queryFn: () => kbApi.project(slug) });
 }
