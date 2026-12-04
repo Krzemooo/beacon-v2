@@ -27,6 +27,7 @@ from beacon.domain.status import effective_stale_after
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, NotFound
 from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
+from beacon.retrieval import pack
 
 router = APIRouter(prefix="/tasks", tags=["tasks"], dependencies=[CurrentUser])
 
@@ -270,7 +271,10 @@ async def set_status(
 async def assign_task(
     task_id: str, body: AssignRequest, db: Db, settings: SettingsDep, actor: HumanPrincipal
 ) -> TaskDetail:
-    await service.assign_task(db, actor, task_id, body.session_id, settings=settings)
+    knowledge = await pack.for_task(db, settings, task_id, body.session_id)
+    await service.assign_task(
+        db, actor, task_id, body.session_id, settings=settings, knowledge=knowledge
+    )
     await db.commit()
     return await task_detail(db, task_id, settings.stale_after)
 

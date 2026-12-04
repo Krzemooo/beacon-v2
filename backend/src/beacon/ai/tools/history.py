@@ -30,7 +30,7 @@ from beacon.retrieval.search import Hit
 # Each passage clipped, so ten of them fit in one tool result.
 MAX_PASSAGE = 900
 
-Kind = Literal["transcript_window", "task_result", "chat_summary", "ledger_entry"]
+Kind = Literal["transcript_window", "task_result", "chat_summary", "ledger_entry", "kb_page"]
 
 
 class SearchHistoryArgs(Args):
@@ -57,6 +57,8 @@ def _source(hit: Hit) -> str:
         return f"task {hit.source_id}"
     if hit.source_kind == "chat_summary":
         return f"conversation {hit.source_id}"
+    if hit.source_kind == "kb_page":
+        return f"knowledge-base page {hit.source_id}"
     return f"ledger entry {hit.source_id}"
 
 

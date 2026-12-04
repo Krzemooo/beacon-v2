@@ -79,6 +79,9 @@ _FILTERS = """
                             AND (q.project_id IS NULL OR q.project_id = l.project_id)
                             AND ((q.source_kind = 'machine' AND q.source_id = l.machine_id)
                               OR (q.source_kind = 'session' AND q.source_id = l.session_id)))))
+    AND (e.source_kind <> 'kb_page' OR EXISTS (
+        SELECT 1 FROM kb_pages k
+        WHERE k.path = e.source_id AND k.deleted_at IS NULL AND k.shared_body IS NOT NULL))
 """
 
 _VECTOR = f"""
@@ -131,16 +134,19 @@ async def search(
     since: datetime | None = None,
     kinds: list[str] | None = None,
     limit: int = MAX_RESULTS,
+    vector: list[float] | None = None,
 ) -> Found:
-    vector: list[float] | None = None
+    """``vector``: the query already embedded, for a caller that must bound
+    the time the embedder may take (``retrieval/pack.py``)."""
     note = None
-    if ai is not None and settings.ai_embed_model is not None:
-        try:
-            [vector] = await ai.embed([query], query=True)
-        except (AiFailed, AiUnavailable) as exc:
-            note = f"the embedding model is unavailable ({exc}); full-text matches only"
-    else:
-        note = "no embedding model is configured; full-text matches only"
+    if vector is None:
+        if ai is not None and settings.ai_embed_model is not None:
+            try:
+                [vector] = await ai.embed([query], query=True)
+            except (AiFailed, AiUnavailable) as exc:
+                note = f"the embedding model is unavailable ({exc}); full-text matches only"
+        else:
+            note = "no embedding model is configured; full-text matches only"
     params: dict[str, Any] = {
         "q": query,
         "pid": project_id,

@@ -871,11 +871,23 @@ class KbPage(Base):
     # NULL: the body was never read (the page is not in a linked project).
     content_sha256: Mapped[str | None] = mapped_column(Text)
     seen_at: Mapped[datetime] = mapped_column(Timestamp)
+    # The text of a page its owner marked ``visibility: shared``, which may go
+    # to a hosted model, cut to what ``kb/share.py`` allows. NULL for every
+    # other page: the rest of the KB's text is never kept.
+    shared_body: Mapped[str | None] = mapped_column(Text)
+    # When ``shared_body`` last changed (set, edited, cleared): the cursor
+    # ``embed_enqueue`` scans by. NULL until the page was ever shared.
+    share_updated_at: Mapped[datetime | None] = mapped_column(Timestamp)
     deleted_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     __table_args__ = (
         Index("ix_kb_pages_project_kind", "project_id", "kind"),
         Index("ix_kb_pages_project_adr", "project_id", "adr_number"),
+        Index(
+            "ix_kb_pages_share_updated",
+            "share_updated_at",
+            postgresql_where=text("share_updated_at IS NOT NULL"),
+        ),
         CheckConstraint(f"kind IN {_in(KB_PAGE_KINDS)}", name="kind"),
     )
 
@@ -1106,7 +1118,7 @@ class ActionPolicy(Base):
 # The embedder's output size. Fixed: changing it means a migration and
 # re-embedding everything (README: "Embeddings").
 EMBED_DIMENSIONS = 1024
-EMBED_SOURCE_KINDS = ["transcript_window", "task_result", "chat_summary", "ledger_entry"]
+EMBED_SOURCE_KINDS = ["transcript_window", "task_result", "chat_summary", "ledger_entry", "kb_page"]
 EMBED_TSV_SQL = "to_tsvector('simple'::regconfig, content)"
 
 

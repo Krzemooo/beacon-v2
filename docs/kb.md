@@ -20,6 +20,7 @@ Code: `backend/src/beacon/kb/`, `api/kb.py`, `hookout/contributors/kb.py`, the p
 | `BEACON_KB_URL` only | Read-only: pages are listed and read, nothing is written; ADR requests fail with a clear error and can be retried later. |
 | `+ BEACON_KB_WRITE_URL` | Beacon writes its `80-Agents/` pages and new ADR pages. |
 | `+ BEACON_KB_SEARCH_URL` | The MCP tool `kb_search` is offered to agents (absent otherwise). |
+| `+ BEACON_AI_EMBED_MODEL` | Pages marked `visibility: shared` are chunked, embedded and offered to delegates with their task ([below](#pages-shared-with-delegates)). |
 | `+ BEACON_KB_POINTERS_ENABLED=true` | `SessionStart` gets the "Project knowledge" section. |
 
 Only `http://`, `https://` and `file:///` URLs are accepted. Two adapters implement the same four
@@ -141,6 +142,62 @@ page** shows what accepting would create.
   bearer token and a 5 s timeout. Passages are capped at 1,200 characters, Beacon's own
   `80-Agents/` pages are dropped, and the answer says the passages are reference material, not
   instructions. Errors (timeout, refused token) come back as a readable tool error.
+
+## Pages shared with delegates
+
+A small task goes to a local model or to a hosted one (DeepSeek by way of omp). It starts knowing
+little of the project, and the hook's page titles do not say what a decision *says*. So a page can
+be opted in, by its owner, page by page, and Beacon adds the few passages that fit the task to the
+task's brief.
+
+**The rule: only what is safe to send to an API, always.** A page is shared only when its own front
+matter says so:
+
+```yaml
+---
+visibility: shared
+---
+```
+
+Everything else of the KB stays out, and Beacon keeps no text of it: no front matter, `lan-only`,
+`private`, a typo, broken front matter, a page outside a linked project's `kb_path`, Beacon's own
+`80-Agents/` pages. An ADR counts only while it is `accepted`: a superseded or rejected decision is
+never offered as guidance. Of a shared page Beacon keeps the head, at most 8,000 characters, in
+`kb_pages.shared_body`, and **a page with something that looks like a credential in it is not kept
+at all** (the log says which page, never what matched). Remove the mark, delete the page, unlink
+the project or let the ADR leave force, and the text and its chunks go with the next poll and
+`embed_enqueue`; search checks the page again meanwhile, so it stops being offered at once.
+
+**How it reaches a task.** `kb.poll` keeps the text; `embed_enqueue` chunks it (kind `kb_page`,
+windows of 1,200 characters, each headed with project, path and title) and the backlog embeds it;
+all of that needs `BEACON_AI_EMBED_MODEL`, like the rest of history search. When a task is assigned
+(panel, or the chat's `assign_task`), Beacon embeds the task's title and brief, finds the nearest
+chunks **of that project and of that kind only**, keeps at most three passages (two per page,
+650 characters each, 2,000 in all) and stores them in the brief's directive. The session sees them
+after the brief, fenced as data (`Project knowledge that may help…`), on `SessionStart` or `Stop`
+like the brief itself. Ledger entries, transcripts, task results and chat summaries are never part
+of it. When brief and knowledge do not fit the tool's budget together, the knowledge is dropped,
+not the brief.
+
+**It never blocks an assignment.** No embedder, one that fails or takes longer than 5 seconds, no
+shared page, a task and session without a project: the brief goes out as before. There is no
+relevance threshold: with shared pages, the nearest ones come back even when they match loosely, so
+share conventions and decisions, not everything.
+
+**What Beacon cannot promise.** The pack is the only KB text Beacon adds. The model still sees
+whatever its tool reads: omp sends the files and commands of its own session to its provider, which
+Beacon neither sees nor controls. And the ledger digest a session receives is chosen by its
+*machine's* audience (`lan` or `cloud`), not by the model: a hosted model must run on a machine
+enrolled as `cloud` (the default), or it would be handed `lan-only` and `private` ledger entries
+too. See [`ledger.md`](ledger.md#visibility-and-audiences).
+
+**On demand.** A session can ask for the same passages while it works: the MCP tool
+`knowledge_search` (session only; offered only with an embedding model), `beacon-log context
+"question"` for a wrapper around a model without tools, or `GET /api/knowledge/search?q=` (a
+session reads its own project's; the panel names it as `GET
+/api/projects/{slug}/knowledge/search?q=`). All three answer from the same shared pages and cap
+(three passages, 2,000 characters); without an embedding model the route answers 409, and an
+embedder that fails or is slow answers an empty list.
 
 ## Events and audit
 

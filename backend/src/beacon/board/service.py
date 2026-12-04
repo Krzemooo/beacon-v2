@@ -292,9 +292,19 @@ async def live_assignment(db: AsyncSession, task_id: str) -> Assignment | None:
 
 
 async def assign_task(
-    db: AsyncSession, actor: Principal, task_id: str, session_id: str, *, settings: Settings
+    db: AsyncSession,
+    actor: Principal,
+    task_id: str,
+    session_id: str,
+    *,
+    settings: Settings,
+    knowledge: str | None = None,
 ) -> Task:
     """Lease a queued task to one session.
+
+    ``knowledge`` is text the caller chose to go with the brief (the pack of
+    ``retrieval/pack.py``). The board only carries it: it imports nothing
+    from the AI side, so whoever may reach the embedder builds it.
 
     Checks, each a different way the assignment would be wrong: the task is
     queued; the session exists, is not done and not stale; the machine and
@@ -362,7 +372,9 @@ async def assign_task(
             )
             db.add(assignment)
             await db.flush()
-            await _on_assigned(db, actor, task, assignment, settings=settings, now=now)
+            await _on_assigned(
+                db, actor, task, assignment, settings=settings, now=now, knowledge=knowledge
+            )
     except IntegrityError:
         raise Conflict("the task or the session was assigned at the same moment") from None
 
@@ -380,6 +392,7 @@ async def _on_assigned(
     *,
     settings: Settings,
     now: datetime,
+    knowledge: str | None,
 ) -> None:
     """What else an assignment creates: the brief to deliver (when
     directives are on) and the tool grants (when the task has an allowlist)."""
@@ -401,6 +414,7 @@ async def _on_assigned(
             "title": task.title,
             "brief": task.brief,
             "acceptance": task.acceptance,
+            "knowledge": knowledge,
         },
         session_id=assignment.session_id,
         task_id=task.task_id,

@@ -35,7 +35,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.kb import events, frontmatter, paths, writes
+from beacon.kb import events, frontmatter, paths, share, writes
 from beacon.kb.base import KbError, KnowledgeBase, PageMeta
 from beacon.ledger import append
 from beacon.ledger.digest import clean
@@ -93,6 +93,28 @@ async def sync_state(db: AsyncSession) -> KbSyncState:
     return state
 
 
+def _set_shared(row: KbPage, text: str | None, now: datetime, *, asked: bool = False) -> None:
+    """Keep ``text`` as the page's shared text; a change (including clearing
+    it) moves ``share_updated_at``, which ``embed_enqueue`` scans by.
+
+    ``asked``: the page is marked shared. Even when nothing of it is kept
+    (a credential in it, a decision not accepted) the page is then marked as
+    judged, so ``needs_share_pass`` does not read it again every minute."""
+    if row.shared_body != text or (asked and row.share_updated_at is None):
+        row.shared_body = text
+        row.share_updated_at = now
+
+
+def _needs_share_pass(row: KbPage) -> bool:
+    """A page read before sharing existed, marked shared, never judged: it
+    is read once more even though the KB did not change it."""
+    return (
+        row.share_updated_at is None
+        and row.front_matter is not None
+        and share.requested(row.front_matter)
+    )
+
+
 def _metadata_only(row: KbPage, meta: PageMeta, project_id: str | None, now: datetime) -> None:
     """Update a row whose body Beacon does not read."""
     unlinked = row.project_id != project_id
@@ -114,6 +136,7 @@ def _metadata_only(row: KbPage, meta: PageMeta, project_id: str | None, now: dat
         row.title = row.front_matter = row.status = row.adr_number = None
         row.content_sha256 = None
         row.kind = "other"
+        _set_shared(row, None, now)
 
 
 async def _index_page(
@@ -158,6 +181,11 @@ async def _index_page(
     row.content_sha256 = hashlib.sha256(page.text.encode()).hexdigest()
     row.seen_at = now
     row.deleted_at = None
+    asked = share.requested(front)
+    shared = share.shared_text(front, body, kind=kind, status=row.status, broken=broken)
+    if asked and shared is None:
+        log.info("KB poll: %s is marked shared but its text is not kept", meta.path)
+    _set_shared(row, shared, now, asked=asked)
     return row
 
 
@@ -205,6 +233,7 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
             and row.project_id == project_id
             and row.last_modified == meta.last_modified
             and row.deleted_at is None
+            and not _needs_share_pass(row)
         ):
             continue  # unchanged: no read
         linked = by_id[project_id]
@@ -224,6 +253,7 @@ async def poll(db: AsyncSession, kb: KnowledgeBase, *, now: datetime) -> PollRep
     for path, row in rows.items():
         if path not in listed and row.deleted_at is None:
             row.deleted_at = now
+            _set_shared(row, None, now)
             report.deleted += 1
 
     for path, old, new in report.transitions:

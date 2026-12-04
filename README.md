@@ -334,6 +334,11 @@ Each project has a **KB** tab ([the page](#other-views)).
   a ledger entry with trust `kb`, never `human`.
 - **Agent text is sanitised** before it goes into a page, and `private` entries are never
   exported.
+- **Shared pages reach delegates.** A page you mark `visibility: shared` in its front matter (and
+  only such a page) is kept, embedded and, when a task is assigned, the few passages that fit the
+  task go into its brief: for a small local model or a hosted one such as DeepSeek, so it does
+  not start blind. A session can also ask for them (`beacon-log context`, the MCP tool
+  `knowledge_search`). Needs an embedding model; nothing else of the KB is kept or sent.
 
 Design and safety notes: [`docs/kb.md`](docs/kb.md).
 

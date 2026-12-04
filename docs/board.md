@@ -85,6 +85,12 @@ Beacon does, so:
   instructions nor its permissions. The fence's delimiter contains the directive's random id, and
   the delimiter is removed from the brief, so text inside the brief cannot close the fence. A long
   brief is cut, never the framing.
+- **Project knowledge rides along.** When the task's project has KB pages their owner marked
+  `visibility: shared`, the passages that fit the task (at most 2,000 characters) follow the brief
+  in a fence of their own, framed as reference data. They are chosen when the task is assigned, so
+  the hook makes no network call, and they are the first thing dropped when brief and knowledge do
+  not fit the tool's budget together. Details and limits:
+  [`kb.md`](kb.md#pages-shared-with-delegates).
 - **Delivered at most once per event.** The claim is a conditional UPDATE that records the event
   that carried it (`delivered_event_id`, unique), inside the event's own transaction, together
   with the stored hook answer. A retried POST replays the stored bytes.
