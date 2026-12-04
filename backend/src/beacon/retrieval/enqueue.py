@@ -222,11 +222,37 @@ async def summaries(db: AsyncSession, since: datetime) -> list[Source]:
     ]
 
 
+async def kb_pages(db: AsyncSession, since: datetime) -> list[Source]:
+    """Pages whose shared text changed (set, edited or cleared). A cleared
+    page yields no chunks, so ``replace`` removes the ones it had."""
+    rows = await db.execute(
+        text(
+            "SELECT k.path, k.title, k.shared_body, k.share_updated_at, k.project_id, p.slug "
+            "FROM kb_pages k LEFT JOIN projects p ON p.project_id = k.project_id "
+            "WHERE k.share_updated_at >= :since ORDER BY k.share_updated_at LIMIT :limit"
+        ),
+        {"since": since, "limit": SCAN_LIMIT},
+    )
+    return [
+        Source(
+            kind="kb_page",
+            source_id=r.path,
+            chunks=chunk.kb_chunks(r.slug, r.path, r.title, r.shared_body) if r.shared_body else [],
+            source_at=r.share_updated_at,
+            project_id=r.project_id,
+            # Only pages their owner marked shared get here; the search checks again.
+            visibility="shared",
+            replace=True,
+        )
+        for r in rows
+    ]
+
+
 async def scan(db: AsyncSession, settings: Settings, now: datetime | None = None) -> int:
     """One pass over every source; returns how many chunks were queued."""
     now = now or datetime.now(UTC)
     added = 0
-    for kind in ("transcript_window", "task_result", "ledger_entry", "chat_summary"):
+    for kind in ("transcript_window", "task_result", "ledger_entry", "chat_summary", "kb_page"):
         since = await _cursor(db, kind)
         if kind == "transcript_window":
             found = await transcripts(db, since)
@@ -234,6 +260,8 @@ async def scan(db: AsyncSession, settings: Settings, now: datetime | None = None
             found = await tasks(db, since)
         elif kind == "ledger_entry":
             found = await ledger_entries(db, since, settings)
+        elif kind == "kb_page":
+            found = await kb_pages(db, since)
         else:
             found = await summaries(db, since)
         for source in found:

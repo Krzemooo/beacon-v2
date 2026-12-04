@@ -24,6 +24,7 @@ from beacon.domain.actions import ActionName, ProposalStatus
 from beacon.domain.sessions import acknowledge_session
 from beacon.errors import Conflict, NotFound
 from beacon.models import Project, Proposal
+from beacon.retrieval import pack
 
 
 @handles(ActionName.CREATE_TASK)
@@ -74,8 +75,14 @@ async def assign_task(ctx: ActionContext, payload: actions.AssignTask) -> dict[s
     else:
         assert payload.create_proposal_id is not None  # the payload checks exactly one
         task_id = await _task_from_proposal(ctx, payload.create_proposal_id)
+    knowledge = await pack.for_task(ctx.db, ctx.settings, task_id, payload.session_id)
     task = await board.assign_task(
-        ctx.db, ctx.actor, task_id, payload.session_id, settings=ctx.settings
+        ctx.db,
+        ctx.actor,
+        task_id,
+        payload.session_id,
+        settings=ctx.settings,
+        knowledge=knowledge,
     )
     return {"task_id": task.task_id, "session_id": payload.session_id, "status": task.status.value}
 

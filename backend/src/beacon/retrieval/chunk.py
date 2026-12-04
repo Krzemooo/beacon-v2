@@ -115,3 +115,8 @@ def ledger_chunks(
 
 def summary_chunks(title: str, summary: str) -> list[str]:
     return with_header(header("chat", title), summary)
+
+
+def kb_chunks(project: str | None, path: str, title: str | None, body: str) -> list[str]:
+    """A shared KB page, each window headed with the page it came from."""
+    return with_header(header(project, path, title), body)

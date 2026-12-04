@@ -17,6 +17,9 @@ Off unless ``BEACON_KB_URL`` is set; Beacon writes only when
 * ``adr.py``: a new ADR page when a decision is accepted.
 * ``knowledge.py``, ``search.py``: what agents get (hook pointers,
   ``kb_search``).
+* ``share.py``: which pages keep their text for delegates
+  (``visibility: shared``); the knowledge pack itself is
+  ``beacon.retrieval.pack``.
 
 Design and safety notes: ``docs/kb.md``.
 """

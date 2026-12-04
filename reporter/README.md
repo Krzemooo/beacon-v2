@@ -297,6 +297,17 @@ $L digest --tool local-llm --start-session --audience lan 2>session.txt >digest.
 $L append --from-model-output answer.txt --session "$(sed -n 's/^beacon-session-id: //p' session.txt)"
 ```
 
+To give such a model the project's conventions too, ask for the shared knowledge-base passages
+that fit its task (needs the server's embedding model; see `docs/kb.md`) and put them after the
+digest:
+
+```sh
+$L context "add unit tests for the invoice parser" --session <id> >knowledge.txt
+```
+
+They come fenced as data (`<<<BEGIN BEACON KNOWLEDGE ...>>>`); nothing is printed, and the exit
+code stays 0, when no page fits.
+
 ## Machines set up for Beacon v1
 
 The event format and the HMAC tokens from the shared `BEACON_INGEST_SECRET` are unchanged. A v1
