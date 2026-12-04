@@ -117,6 +117,18 @@ def summary_chunks(title: str, summary: str) -> list[str]:
     return with_header(header("chat", title), summary)
 
 
+# A shared KB page is cut finer than the rest: the pack hands a matched chunk
+# over whole, and a delegate's brief has room for only a few of them.
+KB_WINDOW_CHARS = 650
+# The header (project > path > title) is clipped so that it never eats the
+# window: ``with_header`` keeps at least 300 characters of text per chunk.
+KB_HEADER_CHARS = 160
+
+
 def kb_chunks(project: str | None, path: str, title: str | None, body: str) -> list[str]:
-    """A shared KB page, each window headed with the page it came from."""
-    return with_header(header(project, path, title), body)
+    """A shared KB page, each window headed with the page it came from and at
+    most ``KB_WINDOW_CHARS`` long."""
+    head = header(project, path, title)
+    if len(head) > KB_HEADER_CHARS:
+        head = head[: KB_HEADER_CHARS - 1] + "\u2026"
+    return with_header(head, body, KB_WINDOW_CHARS)

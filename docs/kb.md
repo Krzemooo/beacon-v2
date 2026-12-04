@@ -169,15 +169,19 @@ the project or let the ADR leave force, and the text and its chunks go with the 
 `embed_enqueue`; search checks the page again meanwhile, so it stops being offered at once.
 
 **How it reaches a task.** `kb.poll` keeps the text; `embed_enqueue` chunks it (kind `kb_page`,
-windows of 1,200 characters, each headed with project, path and title) and the backlog embeds it;
-all of that needs `BEACON_AI_EMBED_MODEL`, like the rest of history search. When a task is assigned
-(panel, or the chat's `assign_task`), Beacon embeds the task's title and brief, finds the nearest
-chunks **of that project and of that kind only**, keeps at most three passages (two per page,
-650 characters each, 2,000 in all) and stores them in the brief's directive. The session sees them
-after the brief, fenced as data (`Project knowledge that may help…`), on `SessionStart` or `Stop`
-like the brief itself. Ledger entries, transcripts, task results and chat summaries are never part
-of it. When brief and knowledge do not fit the tool's budget together, the knowledge is dropped,
-not the brief.
+windows of at most 650 characters, each headed with project, path and title) and the backlog embeds
+it; all of that needs `BEACON_AI_EMBED_MODEL`, like the rest of history search. A chunk is a whole
+passage: what the search matched is what the delegate reads. When a task is assigned (panel, or the
+chat's `assign_task`), Beacon embeds the task's title and brief and asks for two lists of chunks
+**of that project and of that kind only**: the 50 nearest by cosine distance, and the 50 best
+full-text matches for *any* of the brief's longer words (four letters or more, at most 24; plain
+full-text search would need every word of the brief in one chunk, and match nothing). The two are
+merged by reciprocal-rank fusion (a chunk near the top of both wins), and the top eight are
+narrowed to at most three passages, two per page, in that order. They are stored in the brief's
+directive. The session sees them after the brief, fenced as data (`Project knowledge that may
+help…`), on `SessionStart` or `Stop` like the brief itself. Ledger entries, transcripts, task
+results and chat summaries are never part of it. When brief and knowledge do not fit the tool's
+budget together, the knowledge is dropped, not the brief.
 
 **It never blocks an assignment.** No embedder, one that fails or takes longer than 5 seconds, no
 shared page, a task and session without a project: the brief goes out as before. There is no

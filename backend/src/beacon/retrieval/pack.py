@@ -25,14 +25,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.config import Settings
 from beacon.models import AgentSession, Task
-from beacon.retrieval import search
+from beacon.retrieval import chunk, search
 from beacon.retrieval.enqueue import embed_on
 
 MAX_PASSAGES = 3
 MAX_PER_PAGE = 2
+# A ceiling: three whole chunks (650 characters each) come to 1,954.
 MAX_CHARS = 2_000
-# A chunk is up to 1,200 characters; clipped so that three passages fit.
-PASSAGE_CHARS = 650
+# A shared page's chunks are cut to this size (chunk.kb_chunks), so a passage
+# is a whole chunk. The clip below is only for a chunk stored before that.
+PASSAGE_CHARS = chunk.KB_WINDOW_CHARS
+# The full-text list asks for any of this many of the query's longer words.
+MAX_TERMS = 24
+MIN_TERM_CHARS = 4
 # Candidates asked of the search, so that skipping a page's third chunk still
 # leaves enough to fill the pack.
 CANDIDATES = 8
@@ -42,6 +47,24 @@ QUERY_CHARS = 1_500
 EMBED_TIMEOUT_SECONDS = 5.0
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_WORD = re.compile(r"\w+")
+
+
+def text_query(query: str) -> str:
+    """The full-text side of the search: *any* of the query's longer words.
+
+    ``websearch_to_tsquery`` joins plain words with AND, so a whole brief
+    would match no chunk and only the vectors would rank. Joined with ``or``,
+    a chunk is found by any word and ranked by how many it covers. Only
+    letters, digits and ``_`` get through, so nothing of the query can act as
+    an operator; words shorter than ``MIN_TERM_CHARS`` are noise; the number
+    of terms is bounded.
+    """
+    seen: dict[str, None] = {}
+    for word in _WORD.findall(query.lower()):
+        if len(word) >= MIN_TERM_CHARS:
+            seen.setdefault(word)
+    return " or ".join(list(seen)[:MAX_TERMS])
 
 
 @dataclass(frozen=True)
@@ -68,7 +91,7 @@ async def passages_for(
         db,
         None,
         settings,
-        query,
+        text_query(query),
         project_id=project_id,
         kinds=["kb_page"],
         limit=CANDIDATES,
