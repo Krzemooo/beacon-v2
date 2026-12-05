@@ -1,0 +1,447 @@
+/*
+ * The phone layout (window up to 860px wide; useIsMobile.ts uses the same
+ * number). PanelLayout renders a short top bar and a tab bar instead of the
+ * sidebar; the rules below also make controls big enough for a thumb and turn
+ * wide tables into stacked cards.
+ */
+
+/* --- Shell ----------------------------------------------------------------------------- */
+.shell-mobile {
+  display: block;
+  min-height: 100dvh;
+}
+.m-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 3.25rem;
+  padding: env(safe-area-inset-top) 1rem 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-soft);
+}
+.m-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+/* The connection: a dot here, the word for a screen reader (the More sheet has the full status). */
+.live-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--faint);
+}
+.live-dot-live {
+  background: var(--ok);
+}
+.live-dot-reconnecting {
+  background: var(--warn);
+}
+.shell-mobile .content {
+  padding: 1rem 1rem calc(5.5rem + env(safe-area-inset-bottom));
+}
+
+/* --- Tab bar -------------------------------------------------------------------------- */
+.tabbar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--sidebar);
+  border-top: 1px solid var(--line-soft);
+}
+.tab-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  min-height: 3.5rem;
+  padding: 0.35rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+}
+.tab-item:hover {
+  background: transparent;
+}
+.tab-item .icon {
+  font-size: 1.4rem;
+}
+.tab-item[aria-current="page"],
+.tab-item.active {
+  color: var(--fg);
+}
+/* The yellow bar on the active tab, as on the sidebar's active item. */
+.tab-item[aria-current="page"]::before,
+.tab-item.active::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 28%;
+  right: 28%;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: var(--accent);
+}
+.tab-icon {
+  position: relative;
+  display: inline-flex;
+}
+.tab-item > .badge {
+  position: absolute;
+  top: 0.2rem;
+  left: calc(50% + 0.2rem);
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.25rem;
+  font-size: 0.625rem;
+}
+
+/* --- The "More" sheet ---------------------------------------------------------------- */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: rgb(0 0 0 / 0.55);
+}
+.sheet-backdrop:hover {
+  background: rgb(0 0 0 / 0.55);
+}
+.sheet {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 31;
+  max-height: 85dvh;
+  overflow-y: auto;
+  padding: 0.5rem 0 calc(1rem + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  border-radius: 1rem 1rem 0 0;
+  animation: sheet-up 0.18s ease-out;
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet {
+    animation: none;
+  }
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  padding: 0.25rem 1rem;
+}
+.sheet-list {
+  display: grid;
+  margin: 0;
+  padding: 0 0.5rem;
+  list-style: none;
+}
+.sheet-item {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-height: 3rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.65rem;
+  font-size: 1.0625rem;
+  color: var(--fg);
+  text-decoration: none;
+}
+.sheet-item .icon {
+  font-size: 1.2rem;
+  color: var(--muted);
+}
+.sheet-item[aria-current="page"] {
+  background: var(--surface-2);
+  font-weight: 650;
+}
+.sheet .sys-status {
+  margin-top: 0.5rem;
+}
+.sheet-logout {
+  width: calc(100% - 2rem);
+  margin: 0.5rem 1rem 0;
+  min-height: 3rem;
+}
+
+/* --- Controls a thumb can hit --------------------------------------------------------- */
+@media (max-width: 860px) {
+  button:not(.btn-link, .llm-toggle),
+  .btn,
+  select,
+  input:not([type="checkbox"], [type="radio"]),
+  textarea {
+    min-height: 2.75rem;
+  }
+  /* Under 16px iOS Safari zooms the page in when a field gets focus. */
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+  .btn-sm {
+    min-height: 2.5rem;
+    padding-inline: 0.9rem;
+  }
+}
+
+/* A page never scrolls sideways: whatever is too wide scrolls inside its own box. */
+.shell-mobile .content {
+  min-width: 0;
+  overflow-x: clip;
+}
+
+/* --- Sessions as cards ---------------------------------------------------------------- */
+.filter-chips {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.9rem;
+  overflow-x: auto;
+}
+.filter-chip {
+  flex: 1 0 auto;
+  gap: 0.4rem;
+  padding-inline: 0.6rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+}
+.filter-chip .count {
+  min-width: 1.4rem;
+  padding: 0 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  font-size: 0.8125rem;
+  text-align: center;
+}
+.filter-chip.active {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.filter-chip.active .count {
+  background: color-mix(in srgb, var(--accent-fg) 18%, transparent);
+}
+.scards {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scard {
+  position: relative;
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+}
+.scard.alerting.st-waiting {
+  border-left-color: var(--waiting);
+}
+.scard.alerting.st-done {
+  border-left-color: var(--done);
+}
+.scard.alerting.st-error {
+  border-left-color: var(--error);
+}
+.scard.stale {
+  opacity: 0.75;
+}
+.scard-top,
+.scard-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.scard-title {
+  font-size: 1.0625rem;
+}
+/* What is clickable inside the card sits above the title link's stretched ::after. */
+.scard a:not(.session-link),
+.scard button,
+.scard [role="alert"] {
+  position: relative;
+  z-index: 1;
+}
+
+/* --- Tables as stacked cards ---------------------------------------------------------- */
+/* A table with class `stack` becomes one card per row. Its header row is hidden, so a
+   cell that is not the title says what it is with data-label. Cell classes:
+     head    the card's title, first whatever its place in the row
+     corner  a short status, at the card's top right (a pill)
+     inline  small and muted, sharing a line with the other inline cells
+     full    the whole width, label (if any) above: forms, buttons and long text
+     minor   not shown on a phone (detail that is of no use there)
+   A cell with none of these is a "LABEL ...... value" line. */
+@media (max-width: 860px) {
+  table.stack,
+  table.stack tbody,
+  table.stack tr,
+  table.stack td {
+    display: block;
+  }
+  table.stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  table.stack tr {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem 0.9rem;
+    padding: 0.85rem 1rem;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  table.stack tr:last-child {
+    border-bottom: 0;
+  }
+  /* Beats the desktop table's padding on the first and last cell (styles/other.css). */
+  table.stack td,
+  .page .card table.stack :is(th, td):is(:first-child, :last-child) {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  table.stack td {
+    box-sizing: border-box;
+    max-width: 100%;
+    display: flex;
+    flex: 1 0 100%;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  table.stack td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  table.stack td.head {
+    order: -1;
+    display: block;
+    font-size: 1.0625rem;
+    font-weight: 650;
+  }
+  table.stack tr:has(> td.corner) > td.head {
+    padding-right: 6.5rem;
+  }
+  table.stack td.corner {
+    position: absolute;
+    top: 0.85rem;
+    right: 1rem;
+    display: block;
+    flex: none;
+  }
+  table.stack td.inline {
+    flex: 0 1 auto;
+    justify-content: flex-start;
+    gap: 0.35rem;
+    font-size: 0.875rem;
+    color: var(--muted);
+  }
+  table.stack td.full {
+    display: block;
+  }
+  table.stack td.full[data-label]::before {
+    display: block;
+    margin-bottom: 0.2rem;
+  }
+  table.stack td.minor {
+    display: none;
+  }
+  /* The row that opens under a call or page is a card of its own. */
+  table.stack tr.llm-detail-row {
+    padding: 0.5rem;
+  }
+}
+
+/* --- Pages: the list first, the form to add to it after -------------------------------- */
+/* On a phone the thing you came to look at comes before the form for a new one. */
+.shell-mobile .form-last {
+  order: 1;
+}
+
+/* --- Chat: the conversation fills the screen, the composer stays in reach ---------------- */
+/* The topbar, the page padding and the tab bar come off the window's height. */
+.shell-mobile .chat {
+  grid-template-rows: auto minmax(0, 1fr);
+  height: calc(100dvh - 9.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  min-height: 22rem;
+}
+/* The conversation list is one row to swipe, not a block above the conversation. */
+.shell-mobile .chat-list {
+  flex-direction: row;
+  align-items: stretch;
+  max-height: none;
+  overflow: auto hidden;
+}
+.shell-mobile .chat-list-head {
+  flex: none;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 0;
+}
+.shell-mobile .chat-list-items {
+  display: flex;
+}
+.shell-mobile .chat-list-items a {
+  min-width: 10rem;
+  max-width: 14rem;
+  border-bottom: 0;
+  border-left: 1px solid var(--line-soft);
+}
+.shell-mobile .chat-log {
+  max-height: none;
+}
+
+/* --- Tabs inside a page: one row to swipe --------------------------------------------- */
+.shell-mobile .project-tabs,
+.shell-mobile .page-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.shell-mobile .project-tabs .tab,
+.shell-mobile .page-tabs .tab {
+  flex: none;
+}
+
+/* No double-tap zoom on controls, and no 300 ms wait for a tap on older browsers. */
+@media (max-width: 860px) {
+  a,
+  button,
+  select,
+  summary,
+  label {
+    touch-action: manipulation;
+  }
+}

@@ -75,7 +75,7 @@ function StoredPages({ slug }: { slug: string }) {
       )}
       {data && data.pages.length > 0 && (
         <div className="table-wrap">
-          <table>
+          <table className="stack">
             <thead>
               <tr>
                 <th>Page</th>
@@ -130,25 +130,25 @@ function PageRows({
   return (
     <>
       <tr>
-        <td>
+        <td className="head">
           <button type="button" className="llm-toggle" aria-expanded={open} onClick={onToggle}>
             {page.title ?? page.path}
           </button>
           <div className="meta mono">{page.path}</div>
         </td>
-        <td>{page.status ? `${page.kind} · ${page.status}` : page.kind}</td>
-        <td>{page.chars}</td>
-        <td>
+        <td className="inline">{page.status ? `${page.kind} · ${page.status}` : page.kind}</td>
+        <td className="minor">{page.chars}</td>
+        <td className="inline" data-label="Embedded">
           {page.embedded} of {page.chunks}
           {waiting > 0 && " (waiting for the worker)"}
         </td>
-        <td>
+        <td className="inline" data-label="Changed">
           {page.shared_at ? <time dateTime={page.shared_at}>{ago(page.shared_at)} ago</time> : "—"}
         </td>
       </tr>
       {open && (
         <tr>
-          <td colSpan={5}>
+          <td className="full" colSpan={5}>
             <PageText slug={slug} path={page.path} />
           </td>
         </tr>

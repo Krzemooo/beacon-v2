@@ -25,7 +25,7 @@ export function CurrentTab({ slug }: { slug: string }) {
         <p className="empty">Nothing decided yet.</p>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="stack">
             <thead>
               <tr>
                 <th>Subject</th>
@@ -54,11 +54,11 @@ function Row({ slug, item }: { slug: string; item: CurrentItem }) {
   });
   return (
     <tr>
-      <td className="mono">{item.subject}</td>
-      <td className="cell-message">
+      <td className="mono head">{item.subject}</td>
+      <td className="cell-message full" data-label="Accepted">
         {item.accepted ? `#${item.accepted.seq} ${item.accepted.summary}` : "—"}
       </td>
-      <td className="cell-message">
+      <td className="cell-message full" data-label="Proposed">
         {item.pending ? (
           <>
             #{item.pending.seq} {item.pending.summary}{" "}
@@ -85,7 +85,7 @@ function Row({ slug, item }: { slug: string; item: CurrentItem }) {
           "—"
         )}
       </td>
-      <td className="mono">{item.kb_ref ?? "—"}</td>
+      <td className="mono inline" data-label="KB">{item.kb_ref ?? "—"}</td>
     </tr>
   );
 }

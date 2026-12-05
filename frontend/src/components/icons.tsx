@@ -32,6 +32,17 @@ function Svg({ className, children }: IconProps & { children: ReactNode }) {
 
 // --- navigation -------------------------------------------------------------
 
+/** More (the phone's tab bar): three dots. */
+export function MoreIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </Svg>
+  );
+}
+
 /** Sessions: a pulse line. */
 export function PulseIcon(props: IconProps) {
   return (

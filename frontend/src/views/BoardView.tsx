@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router";
 import type { SessionSummary } from "../api/client";
+import { MobileSessions } from "../components/sessions/MobileSessions";
 import { NeedsYouCard } from "../components/sessions/NeedsYouCard";
 import { SessionMonitor } from "../components/sessions/SessionMonitor";
 import { SummaryStrip } from "../components/sessions/SummaryStrip";
@@ -9,6 +10,7 @@ import type { PanelContext } from "../PanelLayout";
 import { sessionsKey, useProjects, useSessions } from "../queries";
 import { sortSessions } from "../sessions";
 import { tasksBySession, useTasks } from "../tasks";
+import { useIsMobile } from "../useIsMobile";
 
 const CLOCK_MS = 5_000;
 
@@ -25,6 +27,7 @@ export function BoardView() {
   // session_id -> the task it holds, for the "task:" chip.
   const held = tasksBySession(useTasks().data ?? []);
   const [now, setNow] = useState(() => Date.now());
+  const mobile = useIsMobile();
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), CLOCK_MS);
@@ -44,13 +47,18 @@ export function BoardView() {
 
   return (
     <section className="board">
-      <div className="bar page-title">
-        <h2>Sessions</h2>
-        <p className="meta">Every Claude Code and omp session Beacon has heard from.</p>
-      </div>
+      {/* On a phone the top bar already names the page. */}
+      {!mobile && (
+        <div className="bar page-title">
+          <h2>Sessions</h2>
+          <p className="meta">Every Claude Code and omp session Beacon has heard from.</p>
+        </div>
+      )}
       {query.error && <p role="alert">{query.error.message}</p>}
       {!query.data ? (
         !query.error && <p className="empty">Loading…</p>
+      ) : mobile ? (
+        <MobileSessions sessions={sessions} tasks={held} now={now} />
       ) : (
         <>
           <SummaryStrip sessions={sessions} now={now} />
@@ -62,7 +70,9 @@ export function BoardView() {
               now={now}
               onPointerOver={onPointerOver}
             >
-              <p className="empty">No sessions yet. Connect a machine and start Claude Code or omp.</p>
+              <p className="empty">
+                No sessions yet. Connect a machine and start Claude Code or omp.
+              </p>
             </SessionMonitor>
             <NeedsYouCard sessions={sessions} tasks={held} now={now} />
           </div>

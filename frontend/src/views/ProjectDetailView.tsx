@@ -277,7 +277,7 @@ function RecentSessions({ slug }: { slug: string }) {
         <p className="empty">No sessions in this project yet.</p>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className="stack">
             <thead>
               <tr>
                 <th>State</th>
@@ -289,12 +289,12 @@ function RecentSessions({ slug }: { slug: string }) {
             <tbody>
               {sessions.map((s) => (
                 <tr key={s.session_id}>
-                  <td>
+                  <td className="corner">
                     <StatusPill status={s.status} />
                   </td>
-                  <td>{s.machine}</td>
-                  <td className="cell-message">{s.last_message ?? ""}</td>
-                  <td>
+                  <td className="inline">{s.machine}</td>
+                  <td className="cell-message head">{s.last_message ?? ""}</td>
+                  <td className="inline">
                     <time dateTime={s.last_event_received_at}>
                       {ago(s.last_event_received_at)} ago
                     </time>

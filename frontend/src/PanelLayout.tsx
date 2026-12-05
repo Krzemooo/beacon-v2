@@ -1,31 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { api, type SessionSummary } from "./api/client";
 import { chatKey } from "./chat";
-import {
-  BeaconMark,
-  BellIcon,
-  BoardIcon,
-  ChatIcon,
-  CheckSquareIcon,
-  DotIcon,
-  FolderIcon,
-  ListIcon,
-  LogOutIcon,
-  MonitorIcon,
-  PulseIcon,
-  RingIcon,
-  SlidersIcon,
-} from "./components/icons";
+import { BeaconMark, BellIcon, DotIcon, LogOutIcon, RingIcon } from "./components/icons";
+import { MoreSheet, TabBar, useCloseOnNavigate } from "./components/MobileChrome";
 import { SystemStatus } from "./components/SystemStatus";
 import { TopbarSlotContext } from "./components/TopbarActions";
 import { kbKey } from "./kb";
 import { ledgerKey, useLedgerHealth } from "./ledger";
+import { Badge, NAV, placeOf } from "./navigation";
 import { sessionsKey, useSessions } from "./queries";
 import { sessionMessagesKey } from "./sessionMessages";
 import { upsertSession } from "./sessions";
 import { tasksKey } from "./tasks";
+import { useIsMobile } from "./useIsMobile";
 
 export type Connection = "connecting" | "live" | "reconnecting";
 
@@ -75,25 +64,36 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // A task changed (from the panel, a session's report or the worker's
     // lease sweep). The frame names only the task, so re-read the board and
     // any open task: every ["tasks", ...] query.
-    stream.addEventListener("task", () => void queryClient.invalidateQueries({ queryKey: tasksKey }));
+    stream.addEventListener(
+      "task",
+      () => void queryClient.invalidateQueries({ queryKey: tasksKey }),
+    );
     // A ledger changed. The frame carries ids only (entries are untrusted
     // text), so re-read every ledger query: lists, review queue, health.
-    stream.addEventListener("ledger", () => void queryClient.invalidateQueries({ queryKey: ledgerKey }));
+    stream.addEventListener(
+      "ledger",
+      () => void queryClient.invalidateQueries({ queryKey: ledgerKey }),
+    );
     // The KB link's state changed (a poll, a write, a conflict, an ADR page).
     // The frame holds no page content: re-read every KB query.
     stream.addEventListener("kb", () => void queryClient.invalidateQueries({ queryKey: kbKey }));
     // A conversation changed (in another tab, or a continuation after an
     // Approve click). Ids only: re-read the chat queries.
-    stream.addEventListener("chat", () => void queryClient.invalidateQueries({ queryKey: chatKey }));
+    stream.addEventListener(
+      "chat",
+      () => void queryClient.invalidateQueries({ queryKey: chatKey }),
+    );
     // A proposal was made, decided, run or expired: its card changes.
-    stream.addEventListener("proposal", () =>
-      void queryClient.invalidateQueries({ queryKey: chatKey }),
+    stream.addEventListener(
+      "proposal",
+      () => void queryClient.invalidateQueries({ queryKey: chatKey }),
     );
     // A reply to a session was sent, cancelled or delivered. The frame names
     // the session and the message, but a list is cheap to re-read: refresh
     // every reply list on screen.
-    stream.addEventListener("session_message", () =>
-      void queryClient.invalidateQueries({ queryKey: sessionMessagesKey }),
+    stream.addEventListener(
+      "session_message",
+      () => void queryClient.invalidateQueries({ queryKey: sessionMessagesKey }),
     );
     stream.onerror = () => {
       // EventSource retries by itself. It cannot see the HTTP status, so ask
@@ -130,7 +130,51 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     "/review": pending > 0 && <Badge count={pending} label="waiting for review" />,
   };
 
+  const mobile = useIsMobile();
+  const { pathname } = useLocation();
+  const [moreOpen, setMoreOpen] = useState(false);
+  const closeMore = () => setMoreOpen(false);
+  useCloseOnNavigate(closeMore);
+  const logOut = () => api.logout().finally(onLoggedOut);
+
   const context: PanelContext = { connection, pointerOverTable };
+  const content = (
+    <main className="content">
+      {health && health.default_partition_rows > 0 && (
+        <p role="alert" className="banner">
+          {health.default_partition_rows} ledger status entries landed in the default partition: the
+          daily <code>ledger.partitions</code> job has not run or failed. Check the worker's log;
+          the next run moves them.
+        </p>
+      )}
+      <Outlet context={context} />
+    </main>
+  );
+
+  // A phone gets a short top bar and a tab bar at the bottom instead of the
+  // sidebar (which would fill the first screen); see styles/mobile.css.
+  if (mobile) {
+    return (
+      <TopbarSlotContext value={actionsSlot}>
+        <div className="shell shell-mobile">
+          <header className="m-topbar">
+            <h1 className="m-title">{placeOf(pathname)?.label ?? "Beacon"}</h1>
+            <span className="spacer" />
+            <div className="topbar-actions" ref={setActionsSlot} />
+            <span
+              className={`live-dot live-dot-${connection}`}
+              role="img"
+              aria-label={CONNECTION_LABEL[connection]}
+            />
+          </header>
+          {content}
+          <TabBar badges={badges} moreOpen={moreOpen} onMore={() => setMoreOpen(true)} />
+          {moreOpen && <MoreSheet connection={connection} onClose={closeMore} onLogOut={logOut} />}
+        </div>
+      </TopbarSlotContext>
+    );
+  }
+
   return (
     <TopbarSlotContext value={actionsSlot}>
       <div className="shell">
@@ -180,25 +224,12 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
                 {alerting} need you
               </Link>
             )}
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => api.logout().finally(onLoggedOut)}
-            >
+            <button type="button" className="btn-ghost" onClick={logOut}>
               <LogOutIcon />
               Log out
             </button>
           </header>
-          <main className="content">
-            {health && health.default_partition_rows > 0 && (
-              <p role="alert" className="banner">
-                {health.default_partition_rows} ledger status entries landed in the default
-                partition: the daily <code>ledger.partitions</code> job has not run or failed.
-                Check the worker's log; the next run moves them.
-              </p>
-            )}
-            <Outlet context={context} />
-          </main>
+          {content}
         </div>
       </div>
     </TopbarSlotContext>
@@ -211,41 +242,9 @@ const CONNECTION_LABEL: Record<Connection, string> = {
   reconnecting: "Reconnecting",
 };
 
-type NavItem = { to: string; label: string; icon: ComponentType };
-
-/** The sidebar, in its groups; the breadcrumb is read from the same list. */
-const NAV: { group: string; items: NavItem[] }[] = [
-  {
-    group: "Monitor",
-    items: [
-      { to: "/sessions", label: "Sessions", icon: PulseIcon },
-      { to: "/tasks", label: "Tasks", icon: BoardIcon },
-      { to: "/machines", label: "Machines", icon: MonitorIcon },
-      { to: "/projects", label: "Projects", icon: FolderIcon },
-    ],
-  },
-  {
-    group: "Orchestrate",
-    items: [
-      { to: "/chat", label: "Chat", icon: ChatIcon },
-      { to: "/review", label: "Review", icon: CheckSquareIcon },
-    ],
-  },
-  {
-    group: "System",
-    items: [
-      { to: "/audit", label: "Audit", icon: ListIcon },
-      { to: "/settings", label: "Settings", icon: SlidersIcon },
-    ],
-  },
-];
-
 /** "Monitor / Sessions": the group and page the current path belongs to. */
 function Breadcrumb() {
-  const { pathname } = useLocation();
-  const place = NAV.flatMap(({ group, items }) => items.map((item) => ({ group, ...item }))).find(
-    ({ to }) => pathname === to || pathname.startsWith(`${to}/`),
-  );
+  const place = placeOf(useLocation().pathname);
   return (
     <nav className="breadcrumb" aria-label="Breadcrumb">
       {place && (
@@ -255,21 +254,6 @@ function Breadcrumb() {
         </ol>
       )}
     </nav>
-  );
-}
-
-/** A count next to a nav item. The number is shown; the words are for screen readers. */
-function Badge({ count, label, accent = false }: { count: number; label: string; accent?: boolean }) {
-  // The leading space keeps the link's name "Sessions 4 need you" (the flex
-  // layout does not draw it).
-  return (
-    <>
-      {" "}
-      <span className={accent ? "badge badge-accent" : "badge"}>
-        {count}
-        <span className="visually-hidden"> {label}</span>
-      </span>
-    </>
   );
 }
 

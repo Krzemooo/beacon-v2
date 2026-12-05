@@ -89,7 +89,7 @@ export function MachinesView() {
     <section className="page">
       {error && <p role="alert">{error.message}</p>}
 
-      <div className="card">
+      <div className="card form-last">
         <div className="card-header">
           <h2 className="card-title">Add a machine</h2>
         </div>
@@ -173,7 +173,7 @@ export function MachinesView() {
           </p>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="stack">
               <thead>
                 <tr>
                   <th>Machine</th>
@@ -189,24 +189,24 @@ export function MachinesView() {
               <tbody>
                 {machines.map((m) => (
                   <tr key={m.machine_id} className={m.revoked_at ? "stale" : undefined}>
-                    <td>
+                    <td className="head">
                       <div className="cell-title">{m.name}</div>
                       <div className="meta mono">{m.hostname ?? "—"}</div>
                     </td>
-                    <td>
+                    <td className="corner">
                       <MachineStatePill state={machineState(m, staleAfter, now)} />
                     </td>
-                    <td>
+                    <td className="minor" data-label="Enrolled">
                       <time dateTime={m.enrolled_at}>{ago(m.enrolled_at)} ago</time>
                     </td>
-                    <td>
+                    <td className="inline" data-label="Last report">
                       {m.last_seen_at ? (
                         <time dateTime={m.last_seen_at}>{ago(m.last_seen_at)} ago</time>
                       ) : (
                         "never"
                       )}
                     </td>
-                    <td>
+                    <td data-label="Audience">
                       {m.revoked_at ? (
                         <span className="chip">{m.audience}</span>
                       ) : (
@@ -246,7 +246,7 @@ export function MachinesView() {
                         </div>
                       )}
                     </td>
-                    <td>
+                    <td className="full">
                       <div className="actions row-actions">
                         <QuarantineButton kind="machine" id={m.machine_id} label={m.name} />
                         {m.revoked_at ? null : confirming === m.machine_id ? (

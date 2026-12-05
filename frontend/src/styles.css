@@ -61,6 +61,7 @@
 @import "./styles/chat.css" layer(views);
 @import "./styles/review.css" layer(views);
 @import "./styles/other.css" layer(views);
+@import "./styles/mobile.css" layer(views);
 
 @layer shared {
   /* --- Tokens -------------------------------------------------------------- */
@@ -389,46 +390,6 @@
   .content {
     flex: 1;
     padding: 1.25rem 1.5rem 2rem;
-  }
-
-  @media (max-width: 860px) {
-    .shell {
-      grid-template-columns: 1fr;
-    }
-    .sidebar {
-      position: static;
-      height: auto;
-      border-right: 0;
-      border-bottom: 1px solid var(--line-soft);
-    }
-    /* The sidebar is a block above the page here: keep it short, so the page
-       starts near the top of the window. Groups sit side by side, and the
-       system status runs in two columns. */
-    .nav {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0 1.25rem;
-      padding-bottom: 0.5rem;
-    }
-    .nav-group {
-      margin: 0.5rem 0.75rem 0.2rem;
-    }
-    .nav-list {
-      grid-auto-flow: column;
-      grid-auto-columns: max-content;
-      overflow-x: auto;
-    }
-    .sys-status > ul {
-      grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-      column-gap: 2rem;
-    }
-    .topbar {
-      flex-wrap: wrap;
-      padding: 0.5rem 1rem;
-    }
-    .content {
-      padding: 1rem;
-    }
   }
 
   /* --- Buttons ------------------------------------------------------------- */
