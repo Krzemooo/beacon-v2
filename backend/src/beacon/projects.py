@@ -41,7 +41,7 @@ from beacon.domain.status import (
     StaleThresholds,
 )
 from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
-from beacon.models import AgentSession, Project, ProjectRepo, SeenRemote
+from beacon.models import AgentSession, Event, Project, ProjectRepo, SeenRemote
 from beacon.realtime.bus import notify, notify_ref
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -282,7 +282,34 @@ async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url:
         .values(project_id=None)
         .returning(AgentSession.session_id)
     )
-    await _announce_sessions(db, list(changed))
+    changed_ids = list(changed)
+    await _announce_sessions(db, changed_ids)
+    # The repo is unassigned again: make it show up in the panel at once, not
+    # only after the next event. Its sessions are still stored, so their own
+    # numbers seed the row; a row from earlier events is left as it is.
+    latest = (
+        await db.execute(
+            select(AgentSession.cwd)
+            .where(AgentSession.session_id.in_(changed_ids))
+            .order_by(AgentSession.last_event_received_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    event_count = await db.scalar(
+        select(func.count()).select_from(Event).where(Event.session_id.in_(changed_ids))
+    )
+    now = utcnow()
+    await db.execute(
+        insert(SeenRemote)
+        .values(
+            remote_url_normalized=remote,
+            first_seen_at=now,
+            last_seen_at=now,
+            event_count=event_count or 0,
+            example_cwd=latest,
+        )
+        .on_conflict_do_nothing(index_elements=[SeenRemote.remote_url_normalized])
+    )
     audit.record(
         db, actor, "project.repo_remove", target=project.project_id, payload={"remote": remote}
     )

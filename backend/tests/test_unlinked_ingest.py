@@ -124,8 +124,8 @@ def test_a_session_that_lost_its_repo_keeps_being_updated(
         None,
     )
     assert len(session["recent_events"]) == 2
-    # The repo is still worth listing, now that sessions of it belong nowhere.
-    assert [tuple(r) for r in _seen(settings)] == [(REMOTE, 1, "/work/two")]
+    # The repo stays listed: seeded at the removal (one event), counting on.
+    assert [tuple(r) for r in _seen(settings)] == [(REMOTE, 2, "/work/two")]
 
 
 def test_a_retried_event_of_an_unlinked_session_is_counted_once(
@@ -139,7 +139,8 @@ def test_a_retried_event_of_an_unlinked_session_is_counted_once(
     for _ in range(2):
         assert user_client.post("/events", json=event, headers=auth_for(event)).status_code == 204
 
-    assert [(r.remote_url_normalized, r.event_count) for r in _seen(settings)] == [(REMOTE, 1)]
+    # One from seeding at the removal, one from the retried event (counted once).
+    assert [(r.remote_url_normalized, r.event_count) for r in _seen(settings)] == [(REMOTE, 2)]
 
 
 def test_an_event_of_a_linked_session_leaves_seen_remotes_alone(
@@ -157,9 +158,12 @@ def test_an_event_without_a_repo_for_an_unlinked_session_records_nothing(
     post_event(user_client, git_remote=REMOTE)
     _disown_repo(user_client)
 
+    seeded = [tuple(r) for r in _seen(settings)]
+    assert [row[:2] for row in seeded] == [(REMOTE, 1)]  # from removing the repo
+
     post_event(user_client, git_remote=None)  # a hook that skipped the git lookup
 
-    assert _seen(settings) == []
+    assert [tuple(r) for r in _seen(settings)] == seeded
     assert len(user_client.get("/api/sessions/session-1").json()["recent_events"]) == 2
 
 

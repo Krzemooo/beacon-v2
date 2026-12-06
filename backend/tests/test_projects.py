@@ -146,9 +146,15 @@ def test_removing_a_repo_clears_its_sessions(user_client: TestClient) -> None:
     assert response.json()["repos"] == []
     assert _session(user_client)["project_id"] is None
 
-    # The session goes on reporting from a repo no project owns: now it is offered.
+    # The repo is offered right away, with what its session had sent so far.
+    offered = user_client.get("/api/repos/unassigned").json()
+    assert [(r["git_remote"], r["event_count"]) for r in offered] == [
+        ("github.com/example/demo", 1)
+    ]
+
+    # The session goes on reporting from a repo no project owns: the same row counts on.
     post_event(user_client, git_remote=TOKEN_URL)
-    assert len(user_client.get("/api/repos/unassigned").json()) == 1
+    assert [r["event_count"] for r in user_client.get("/api/repos/unassigned").json()] == [2]
 
 
 def test_archive_unarchive_and_typed_confirm_delete(user_client: TestClient) -> None:

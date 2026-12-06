@@ -351,9 +351,10 @@ def test_a_repo_removed_while_an_event_is_in_flight_does_not_keep_the_session(
             # first event of a session of no project is not stored.
             assert await app.fetch("SELECT count(*) FROM sessions") == [(0,)]
             assert await app.fetch("SELECT count(*) FROM events") == [(0,)]
-        # Either way the repo is offered to a project again.
+        # Either way the repo is offered to a project again. A known session's
+        # earlier event was counted when the repo was removed, the in-flight one after.
         assert await app.fetch("SELECT remote_url_normalized, event_count FROM seen_remotes") == [
-            (REMOTE, 1)
+            (REMOTE, 2 if known_session else 1)
         ]
 
     run(settings, scenario)
