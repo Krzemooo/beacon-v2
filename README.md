@@ -894,7 +894,10 @@ a version tag `vX.Y.Z` publishes that tag. Skip `docker compose build`, set
 or pin a `sha-…` tag when the data matters.
 
 **Connect a machine.** Open **Machines → Add machine** in the panel and run the command it shows
-on that machine (it needs `curl` and `python3`). Details, settings and removal:
+on that machine (it needs `curl` and `python3`). If the machine cannot resolve or trust Beacon's name
+(`BEACON_PUBLIC_URL`, or the panel's address), type the address it should use, an IP for example,
+in the form's address field: the command then carries it, and the machine reports there.
+Details, settings and removal:
 [`reporter/README.md`](reporter/README.md). Machines wired to Beacon v1 with the shared
 `BEACON_INGEST_SECRET` report here unchanged once their `BEACON_URL` points at this server.
 

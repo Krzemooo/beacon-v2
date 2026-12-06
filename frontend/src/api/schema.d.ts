@@ -1869,6 +1869,8 @@ export interface components {
              * @enum {string}
              */
             audience: "cloud" | "lan";
+            /** Base Url */
+            base_url?: string | null;
         };
         /** EnrollmentCreated */
         EnrollmentCreated: {

@@ -1,4 +1,6 @@
+import subprocess
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -43,6 +45,68 @@ def test_public_url_overrides_the_request_address(settings: Settings) -> None:
         client.post("/api/auth/login", json={"password": "correct horse battery staple"})
         command = client.post("/api/enrollments").json()["command"]
     assert command.startswith("curl -fsSL https://beacon.example/install.sh |")
+
+
+def test_the_command_can_use_another_address_than_the_public_url(settings: Settings) -> None:
+    # The machine cannot resolve (or trust) the public name: the panel user picks an IP.
+    configured = settings.model_copy(update={"public_url": "https://beacon.example"})
+    with TestClient(create_app(configured)) as client:
+        client.post("/api/auth/login", json={"password": "correct horse battery staple"})
+        body = client.post("/api/enrollments", json={"base_url": " http://10.0.0.5:8000/ "}).json()
+    assert body["command"] == (
+        "curl -fsSL http://10.0.0.5:8000/install.sh | "
+        f"BEACON_INSTALL_URL='http://10.0.0.5:8000' sh -s -- {body['token']}"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://x.example/'; rm -rf ~; '",
+        "ftp://x.example",
+        "x.example",
+        "http://a b",
+        "http://$(id)",
+    ],
+)
+def test_an_unsafe_base_url_is_refused(user_client: TestClient, url: str) -> None:
+    assert user_client.post("/api/enrollments", json={"base_url": url}).status_code == 400
+
+
+def test_a_custom_address_works_even_when_the_default_cannot_be_built(settings: Settings) -> None:
+    hostile = settings.model_copy(update={"public_url": "https://x.example/'; rm -rf ~; '"})
+    with TestClient(create_app(hostile)) as client:
+        client.post("/api/auth/login", json={"password": "correct horse battery staple"})
+        assert client.post("/api/enrollments").status_code == 500
+        assert (
+            client.post("/api/enrollments", json={"base_url": "http://10.0.0.5"}).status_code == 201
+        )
+
+
+def test_the_install_script_obeys_the_address_the_command_gives(
+    client: TestClient, tmp_path: Path
+) -> None:
+    # Run the real script with curl and python3 replaced by recorders.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    for name in ("curl", "python3"):
+        stub = bin_dir / name
+        stub.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\n')
+        stub.chmod(0o755)
+    script = client.get("/install.sh").text
+
+    def run(extra_env: dict[str, str]) -> str:
+        log.write_text("")
+        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", **extra_env}
+        subprocess.run(["sh", "-s", "--", "be_tok"], input=script, text=True, env=env, check=True)
+        return log.read_text()
+
+    assert "http://testserver/reporter/" in run({})
+    moved = run({"BEACON_INSTALL_URL": "http://10.0.0.5:8000"})
+    assert "testserver" not in moved
+    assert "http://10.0.0.5:8000/reporter/beacon_reporter.py" in moved
+    assert "--beacon-url http://10.0.0.5:8000 --enroll-token be_tok" in moved
 
 
 def test_an_unsafe_url_is_never_put_into_a_shell_command(settings: Settings) -> None:

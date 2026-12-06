@@ -1318,6 +1318,18 @@
             ],
             "title": "Audience",
             "type": "string"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
           }
         },
         "title": "EnrollmentCreate",
