@@ -12,7 +12,7 @@ from beacon.config import Settings
 from beacon.db import create_engine
 from beacon.main import create_app
 from tests.board_helpers import fetch
-from tests.conftest import auth_for, live_stream, make_event, post_event
+from tests.conftest import DEFAULT_REMOTE, auth_for, live_stream, make_event, post_event
 
 
 def _session(client: TestClient, session_id: str = "session-1") -> dict:
@@ -261,8 +261,10 @@ def test_a_project_added_during_ingest_is_still_applied(
 
 def test_an_overlong_git_remote_is_ignored_not_rejected(user_client: TestClient) -> None:
     # Truncating could turn it into a different, valid-looking repository.
+    post_event(user_client)  # the session exists, in the default project
     post_event(user_client, git_remote="https://github.com/ex/" + "a" * 600)
-    assert _session(user_client)["git_remote"] is None
+    assert _session(user_client)["git_remote"] == DEFAULT_REMOTE
+    assert user_client.get("/api/repos/unassigned").json() == []
 
 
 def _times(settings: Settings) -> tuple[datetime, datetime]:

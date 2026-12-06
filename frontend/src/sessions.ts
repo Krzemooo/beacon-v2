@@ -31,6 +31,23 @@ export function upsertSession(
   return sessions.map((s, i) => (i === index ? updated : s));
 }
 
+/**
+ * `upsertSession`, except for a session that belongs to no project: the
+ * sessions list shows linked sessions only (the server hides the others), so
+ * such a session is removed from it. This happens when a repository leaves a
+ * project and its sessions lose their link.
+ */
+export function applySessionUpdate(
+  sessions: SessionSummary[],
+  updated: SessionSummary,
+  options: { inPlace?: boolean } = {},
+): SessionSummary[] {
+  if (updated.project_id === null) {
+    return sessions.filter((s) => s.session_id !== updated.session_id);
+  }
+  return upsertSession(sessions, updated, options);
+}
+
 /** "12 s", "4 min", "3 h", "2 d" for a number of seconds. */
 export function span(seconds: number): string {
   if (seconds < 60) return `${seconds} s`;

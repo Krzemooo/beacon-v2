@@ -16,7 +16,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const unassigned = {
   git_remote: "github.com/example/demo",
-  session_count: 2,
+  event_count: 2,
   last_seen_at: "2026-11-21T12:00:00Z",
   example_cwd: "/home/dev/demo",
 };
@@ -155,6 +155,17 @@ test("a project shows its KB path, or says it has none", async () => {
   expect(within(withKb).getByText("KB: notes/with-kb")).toBeInTheDocument();
   const bare = screen.getByRole("link", { name: "bare" }).closest("tr")!;
   expect(within(bare).getByText("none")).toBeInTheDocument();
+});
+
+test("an unassigned repo shows how many events were seen, not sessions", async () => {
+  routeFetch({
+    "GET /api/projects": () => json(200, [project()]),
+    "GET /api/repos/unassigned": () => json(200, [{ ...unassigned, event_count: 7 }]),
+  });
+  renderWithProviders("/projects");
+  const row = (await screen.findByText("github.com/example/demo")).closest("tr")!;
+  expect(within(row).getByText("7")).toHaveAttribute("data-label", "Events");
+  expect(screen.getByRole("columnheader", { name: "Events" })).toBeInTheDocument();
 });
 
 test("a failed assignment is shown on its row", async () => {

@@ -11,6 +11,14 @@ that can carry an answer, and some contributor had something to say: then
 ``beacon/hookout/compose.py``. v1 reporters never send that header, so they
 always get 204.
 
+Beacon keeps only the sessions that belong to a project. An event of a session
+that does not exist yet is stored only if its git remote belongs to a project;
+otherwise it is dropped (and answered 204, as if it had been stored): no
+session, no event, no answer, no announcement. All that is kept of it is the
+repository, in ``seen_remotes``, so the panel can offer it to a project. A
+session that already exists keeps being updated, whether or not it still
+belongs to a project.
+
 Credential-shaped text in the event's message, transcript and tmux capture is
 replaced by the secret scanner's marker before anything is stored or announced
 (see ``_redacted``); the event itself is always kept.
@@ -18,16 +26,16 @@ replaced by the secret scanner's marker before anything is stored or announced
 
 import json
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Header, HTTPException, Response, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, model_validator
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, exists, func, literal, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon import machines
+from beacon import machines, projects
 from beacon.api.deps import Db, SettingsDep
 from beacon.auth.principals import Principal, authenticate_ingest
 from beacon.clock import utcnow
@@ -206,7 +214,7 @@ async def ingest_event(
         .where(ProjectRepo.remote_url_normalized == git_remote)
         .scalar_subquery()
         if git_remote is not None
-        else None
+        else literal(None, AgentSession.project_id.type)
     )
 
     # 1. Create the session, or bring it up to date. An event that is *older*
@@ -230,7 +238,6 @@ async def ingest_event(
         "first_seen_at": received_at,
         "last_event_at": event_at,
         "last_event_received_at": received_at,
-        "project_id": project_id,
         "git_remote": git_remote,
         "git_branch": event.git_branch,
         "git_head": event.git_head,
@@ -239,7 +246,27 @@ async def ingest_event(
         session_values["last_turn_kind"] = turn_kind
         session_values["last_turn_message"] = event.message
         session_values["last_turn_at"] = event_at
-    upsert = insert(AgentSession).values(session_values)
+    # INSERT ... SELECT, not INSERT ... VALUES, to create a session only if it
+    # belongs to a project. The SELECT has no FROM: it is one row of values
+    # that exists only if the repo belongs to a project or the session already
+    # does. A check in Python first ("is it linked? then insert") would race
+    # with a repo added or removed in between; here the decision and the write
+    # are one statement on one snapshot, like the project lookup above.
+    # No row means nothing is inserted and ON CONFLICT is not reached, which is
+    # why an existing session must make the SELECT yield its row too.
+    columns = AgentSession.__table__.c
+    one_row = select(
+        *(literal(value, columns[name].type).label(name) for name, value in session_values.items()),
+        project_id.label("project_id"),
+    )
+    session_exists = exists().where(AgentSession.session_id == event.session_id)
+    if git_remote is not None:
+        one_row = one_row.where(
+            or_(exists().where(ProjectRepo.remote_url_normalized == git_remote), session_exists)
+        )
+    else:
+        one_row = one_row.where(session_exists)
+    upsert = insert(AgentSession).from_select([*session_values, "project_id"], one_row)
     excluded = upsert.excluded  # Postgres's name for the row we tried to insert
 
     # Each column takes the new value only if this event is not older than
@@ -279,23 +306,33 @@ async def ingest_event(
         if git_remote is not None
         else AgentSession.project_id
     )
-    claimed = await db.scalar(
-        upsert.on_conflict_do_update(
-            index_elements=[AgentSession.session_id],
-            set_=set_,
-            # Only the machine that owns the session: the owner check above
-            # is a separate statement, so two machines posting the first event
-            # of one session can race past it.
-            where=AgentSession.machine == excluded.machine,
-        ).returning(AgentSession.session_id)
-    )
+    claimed = (
+        await db.execute(
+            upsert.on_conflict_do_update(
+                index_elements=[AgentSession.session_id],
+                set_=set_,
+                # Only the machine that owns the session: the owner check above
+                # is a separate statement, so two machines posting the first event
+                # of one session can race past it.
+                where=AgentSession.machine == excluded.machine,
+            ).returning(AgentSession.session_id, AgentSession.project_id)
+        )
+    ).one_or_none()
     if claimed is None:
-        # Nothing written: another machine owns the session.
+        # Nothing written: either another machine owns the session, or this is
+        # the first event of a session that belongs to no project.
         owner = await db.scalar(
             select(AgentSession.machine).where(AgentSession.session_id == event.session_id)
         )
-        if owner != event.machine:
+        if owner is not None and owner != event.machine:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "session belongs to another machine")
+        return await _drop_unlinked(db, principal, git_remote, event.cwd, received_at)
+    if claimed.project_id is None and git_remote is not None:
+        # An existing session that belongs to no project (its repo was removed
+        # from the project, or the project deleted) still reports from a repo
+        # worth offering. Before the event is stored, so a retried POST rolls
+        # this back with the rest and counts once.
+        await projects.record_seen_remote(db, git_remote, cwd=event.cwd, at=received_at)
 
     # 2. Store the event, unless this event_id was stored before (a retried
     #    POST). RETURNING gives back the id only if a row was really inserted.
@@ -358,6 +395,24 @@ async def ingest_event(
     await announce(db, row, settings)
     await db.commit()
     return _answer(body)
+
+
+async def _drop_unlinked(
+    db: AsyncSession,
+    principal: Principal,
+    git_remote: str | None,
+    cwd: str | None,
+    received_at: datetime,
+) -> Response:
+    """Answer the first event of a session that belongs to no project: it is
+    not stored, but the reporter is told it was (a hook must never fail), the
+    machine counts as alive, and the repository is remembered."""
+    if git_remote is not None:
+        await projects.record_seen_remote(db, git_remote, cwd=cwd, at=received_at)
+    if principal.machine_id is not None:
+        await machines.touch(db, principal.machine_id, received_at)
+    await db.commit()
+    return _answer(None)
 
 
 async def _compose_body(

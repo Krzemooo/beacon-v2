@@ -38,7 +38,8 @@ export function useHealth() {
 export const projectsKey = ["projects"] as const;
 export const projectKey = (slug: string) => ["projects", slug] as const;
 export const unassignedKey = ["repos", "unassigned"] as const;
-export const projectSessionsKey = (slug: string) => ["sessions", "project", slug] as const;
+export const projectSessionsRootKey = ["sessions", "project"] as const;
+export const projectSessionsKey = (slug: string) => [...projectSessionsRootKey, slug] as const;
 export const auditKey = ["audit"] as const;
 
 export function useProjects() {

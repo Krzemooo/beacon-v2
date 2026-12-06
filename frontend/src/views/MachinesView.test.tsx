@@ -76,6 +76,40 @@ test("add machine sends the chosen audience", async () => {
   expect(JSON.parse(call[1]!.body as string)).toEqual({ audience: "lan" });
 });
 
+test("add machine sends the address the user typed, and only then", async () => {
+  const fetchMock = routeFetch({
+    "GET /api/machines": () => json(200, []),
+    "POST /api/enrollments": () =>
+      json(201, { token: "be_abc", expires_at: "2026-11-21T12:30:00Z", command: "sh be_abc" }),
+  });
+  renderWithProviders("/machines");
+  await userEvent.type(
+    screen.getByLabelText(/Address the machine reaches Beacon at/),
+    "  http://192.0.2.10:8000 ",
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Add machine" }));
+  await screen.findByText("sh be_abc");
+
+  const call = fetchMock.mock.calls.find(([url]) => url === "/api/enrollments")!;
+  expect(JSON.parse(call[1]!.body as string)).toEqual({
+    audience: "cloud",
+    base_url: "http://192.0.2.10:8000",
+  });
+});
+
+test("an address the server refuses is shown, and no command appears", async () => {
+  routeFetch({
+    "GET /api/machines": () => json(200, []),
+    "POST /api/enrollments": () => json(400, { detail: "not a usable address" }),
+  });
+  renderWithProviders("/machines");
+  await userEvent.type(screen.getByLabelText(/Address the machine reaches Beacon at/), "nope");
+  await userEvent.click(screen.getByRole("button", { name: "Add machine" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("not a usable address");
+  expect(screen.queryByText("Install command")).not.toBeInTheDocument();
+});
+
 test("the list shows each machine's audience", async () => {
   routeFetch({
     "GET /api/machines": () =>

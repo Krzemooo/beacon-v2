@@ -87,15 +87,19 @@ def test_ack_is_clamped_to_now_and_never_moves_back(user_client: TestClient) -> 
     assert earlier["acked_at"] == future["acked_at"]
 
 
-def test_the_list_can_be_filtered_by_project(user_client: TestClient) -> None:
+def test_the_list_can_be_filtered_by_project(user_client: TestClient, settings: Settings) -> None:
+    # The project and its repo come first: an event is stored only when its
+    # remote already belongs to a project.
+    user_client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
+    user_client.post("/api/projects", json={"slug": "other", "name": "Other"})
+    user_client.post("/api/projects/demo/repos", json={"remote_url": "github.com/example/demo"})
+    user_client.post("/api/projects/other/repos", json={"remote_url": "github.com/example/other"})
     post_event(user_client, session_id="in", git_remote="github.com/example/demo")
     post_event(user_client, session_id="out", git_remote="github.com/example/other")
-    user_client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
-    user_client.post("/api/projects/demo/repos", json={"remote_url": "github.com/example/demo"})
 
     filtered = user_client.get("/api/sessions", params={"project": "demo"}).json()
     assert [s["session_id"] for s in filtered] == ["in"]
-    # No parameter: unchanged behaviour.
+    # No parameter: every linked session.
     assert len(user_client.get("/api/sessions").json()) == 2
 
 
@@ -120,7 +124,7 @@ def test_the_list_uses_each_projects_own_threshold(
 ) -> None:
     _three_quiet_sessions(settings)
 
-    listed = user_client.get("/api/sessions").json()
+    listed = user_client.get("/api/sessions", params={"include_unlinked": "true"}).json()
 
     assert {s["session_id"]: s["stale"] for s in listed} == {
         "in-fast": True,

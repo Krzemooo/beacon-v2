@@ -215,6 +215,11 @@ tool call, so each `git` call is capped at 300 ms and the answers are cached per
 `~/.beacon/cache.json` (remote 10 minutes, branch and HEAD 30 seconds, "not a repository" too).
 Deleting the file is always safe.
 
+Beacon keeps a session only when this remote belongs to one of its projects. Events from a
+repository that no project owns (or from a directory without a remote) are answered with 204 like
+any other, so the hook never fails, but they are not stored; add the repository to a project in the
+panel and the session appears with its next event.
+
 ## Answers from Beacon
 
 The reporter tells Beacon what this machine will act on in the `X-Beacon-Hook-Output` header

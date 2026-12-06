@@ -1103,7 +1103,9 @@ export interface paths {
         };
         /**
          * Unassigned Repos
-         * @description Remotes seen on sessions that belong to no project, most recent first.
+         * @description Remotes that sent events while no project owned them, most recent first.
+         *     A repo a project owns now is left out (its row stays, in case the project
+         *     lets it go again).
          */
         get: operations["unassigned_repos_api_repos_unassigned_get"];
         put?: never;
@@ -1124,6 +1126,10 @@ export interface paths {
         /**
          * List Sessions
          * @description Newest activity first; ``?project=<slug>`` keeps one project's sessions.
+         *
+         *     Only sessions that belong to a project are listed, unless
+         *     ``?include_unlinked=true`` (a repo removed from its project leaves
+         *     sessions behind with no project).
          */
         get: operations["list_sessions_api_sessions_get"];
         put?: never;
@@ -1863,6 +1869,8 @@ export interface components {
              * @enum {string}
              */
             audience: "cloud" | "lan";
+            /** Base Url */
+            base_url?: string | null;
         };
         /** EnrollmentCreated */
         EnrollmentCreated: {
@@ -3037,6 +3045,8 @@ export interface components {
         };
         /** UnassignedRepo */
         UnassignedRepo: {
+            /** Event Count */
+            event_count: number;
             /** Example Cwd */
             example_cwd: string | null;
             /** Git Remote */
@@ -3046,8 +3056,6 @@ export interface components {
              * Format: date-time
              */
             last_seen_at: string;
-            /** Session Count */
-            session_count: number;
         };
         /** ValidationError */
         ValidationError: {
@@ -5228,6 +5236,7 @@ export interface operations {
         parameters: {
             query?: {
                 project?: string | null;
+                include_unlinked?: boolean;
             };
             header?: never;
             path?: never;

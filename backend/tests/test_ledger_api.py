@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from beacon.config import Settings
 from beacon.main import create_app
-from tests.conftest import auth_for, make_event, post_event
+from tests.conftest import auth_for, make_event, post_event, unlink_session
 from tests.ledger_helpers import body, lan_machine, login, logout, s_headers, world
 
 URL = "/api/projects/demo/ledger/entries"
@@ -57,7 +57,7 @@ def test_who_may_call(client: TestClient) -> None:
     assert mismatch.status_code == 400
 
 
-def test_a_session_uses_only_its_own_project(client: TestClient) -> None:
+def test_a_session_uses_only_its_own_project(client: TestClient, settings: Settings) -> None:
     token = world(client)
     login(client)
     client.post("/api/projects", json={"slug": "other", "name": "Other"})
@@ -73,6 +73,7 @@ def test_a_session_uses_only_its_own_project(client: TestClient) -> None:
 
     # A session in no project can do nothing.
     post_event(client, session_id="s-lost")
+    unlink_session(settings, "s-lost")
     lost = client.post("/api/ledger/entries", json=body(), headers=s_headers(token, "s-lost"))
     assert lost.status_code == 403
     # The project-less routes use the session's own project.

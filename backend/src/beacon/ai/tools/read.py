@@ -251,10 +251,14 @@ class ListSessionsArgs(Args):
 
 @read_tool("list_sessions", ListSessionsArgs)
 async def list_sessions(ctx: ToolContext, args: ListSessionsArgs) -> ToolOutput:
-    """The coding-agent sessions Beacon knows, newest activity first: id,
-    machine, tool, project, status, how long since the last event, whether
-    it is stale or alerting, and its last message."""
-    query = select(AgentSession).order_by(desc(AgentSession.last_event_received_at))
+    """The coding-agent sessions that belong to a project, newest activity
+    first: id, machine, tool, project, status, how long since the last event,
+    whether it is stale or alerting, and its last message."""
+    query = (
+        select(AgentSession)
+        .where(AgentSession.project_id.is_not(None))
+        .order_by(desc(AgentSession.last_event_received_at))
+    )
     if args.status is not None:
         query = query.where(AgentSession.status == args.status)
     elif not args.include_done:

@@ -99,10 +99,11 @@ export const api = {
       { method: "POST" },
     ),
   machines: () => request<MachineSummary[]>("/api/machines"),
-  enroll: (audience: MachineAudience) =>
+  // `baseUrl` is only sent when the user typed one; the server then builds the command for it.
+  enroll: (audience: MachineAudience, baseUrl?: string) =>
     request<EnrollmentCreated>("/api/enrollments", {
       method: "POST",
-      body: JSON.stringify({ audience }),
+      body: JSON.stringify(baseUrl ? { audience, base_url: baseUrl } : { audience }),
     }),
   revoke: (machineId: string) =>
     request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {

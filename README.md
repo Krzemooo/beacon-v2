@@ -362,7 +362,8 @@ Machines are added and listed on the **Machines** page
   by default, and in this release only an operator's command in the Beacon container can send it
   an action; the panel and the chat cannot. Notes: [`docs/agent.md`](docs/agent.md).
 
-The panel also has **Projects** (repositories are mapped to projects by git remote), a task
+The panel also has **Projects** (repositories are mapped to projects by git remote; only sessions
+of a mapped repository are kept, see [Quick start](#quick-start)), a task
 detail page, **Audit** (the append-only audit log, and, with Phoenix configured, a tab of the LLM calls the model proxy traced) and **Settings** (knowledge-base and AI status).
 
 ### Other views
@@ -544,6 +545,8 @@ flowchart TD
   leaves its state alone, but still counts as a sign of life.
 - **A retried POST changes nothing.** Events are idempotent on `event_id`, and a retry replays
   the hook answer that was stored the first time.
+- **Only sessions of a project are kept.** An event whose git remote maps to no project (or that
+  has none) is answered with 204 but not stored, unless its session already exists.
 - **A session belongs to the machine that first reported it.** Another machine posting for it
   gets 403.
 - **Two axes.** A session's status says what the process is doing right now and is never chosen.
@@ -891,9 +894,23 @@ a version tag `vX.Y.Z` publishes that tag. Skip `docker compose build`, set
 or pin a `sha-…` tag when the data matters.
 
 **Connect a machine.** Open **Machines → Add machine** in the panel and run the command it shows
-on that machine (it needs `curl` and `python3`). Details, settings and removal:
+on that machine (it needs `curl` and `python3`). If the machine cannot resolve or trust Beacon's name
+(`BEACON_PUBLIC_URL`, or the panel's address), type the address it should use, an IP for example,
+in the form's address field: the command then carries it, and the machine reports there.
+Details, settings and removal:
 [`reporter/README.md`](reporter/README.md). Machines wired to Beacon v1 with the shared
 `BEACON_INGEST_SECRET` report here unchanged once their `BEACON_URL` points at this server.
+
+**Add a project and its repository before the first session shows up.** Beacon keeps only
+sessions whose git remote belongs to a project. Open **Projects**, create a project and add the
+repository's remote to it. Events from any other repository are acknowledged (the reporter still
+gets its 204) but not stored; Beacon remembers just the repository (remote, last seen, event count,
+example working directory) and lists it under **Unassigned repos** on the Projects page, from where
+you can add it to a project. A session whose first event arrived before the repository was mapped
+is not recovered: it appears with its next event after the mapping. Sessions without a project that
+an older Beacon stored are removed when the database is migrated. `GET /api/sessions` lists only
+sessions with a project; `?include_unlinked=true` also returns sessions whose repository was later
+removed from its project.
 
 **Check the worker.** The second service, `worker`, runs background jobs from the same image
 (`beacon-worker`). It waits for the app and refuses to run against an older schema.

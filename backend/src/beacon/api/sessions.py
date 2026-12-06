@@ -53,10 +53,20 @@ LIST_LIMIT = 500
 
 @router.get("", response_model=list[SessionSummary])
 async def list_sessions(
-    db: Db, settings: SettingsDep, project: Annotated[str | None, Query()] = None
+    db: Db,
+    settings: SettingsDep,
+    project: Annotated[str | None, Query()] = None,
+    include_unlinked: Annotated[bool, Query()] = False,
 ) -> list[SessionSummary]:
-    """Newest activity first; ``?project=<slug>`` keeps one project's sessions."""
+    """Newest activity first; ``?project=<slug>`` keeps one project's sessions.
+
+    Only sessions that belong to a project are listed, unless
+    ``?include_unlinked=true`` (a repo removed from its project leaves
+    sessions behind with no project)."""
     query = select(AgentSession).order_by(AgentSession.last_event_received_at.desc())
+    if not include_unlinked:
+        # Filter before LIST_LIMIT so unlinked rows never crowd out linked ones.
+        query = query.where(AgentSession.project_id.is_not(None))
     if project is not None:
         # Raises NotFound (a 404) for an unknown slug, so a typo is not
         # mistaken for "a project with no sessions".

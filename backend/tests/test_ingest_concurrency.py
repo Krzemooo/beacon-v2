@@ -279,32 +279,25 @@ def test_the_same_event_posted_twice_at_once_is_stored_once_and_answered_alike(
 
 
 async def ingest_while(
-    app: Running,
-    monkeypatch: pytest.MonkeyPatch,
-    change: Callable[[], Awaitable[None]],
-    *,
-    known_session: bool,
-    project_before: str | None = None,
+    app: Running, monkeypatch: pytest.MonkeyPatch, change: Callable[[], Awaitable[None]]
 ) -> httpx2.Response:
     """POST an event from the repo, held just before its session write, while
     ``change`` runs to completion (its own request, its own transaction);
-    then let the event go on. Returns the answer to the event.
-
-    ``known_session``: the session already exists (an earlier event of it was
-    ingested), instead of this being its first event. Then
-    ``project_before`` is the project that session is expected to be in.
-    """
-    if known_session:
-        first = await post_event(app, make_event(git_remote=REMOTE_URL))
-        assert first.status_code == 204, first.text
-        assert await app.project_of_session() == project_before
-
+    then let the event go on. Returns the answer to the event."""
     gate = hold_session_upserts(monkeypatch, parties=1)
     ingest = asyncio.create_task(post_event(app, make_event(git_remote=REMOTE_URL)))
     await gate.wait_until_held([ingest])
     await change()
     gate.release()
     return await ingest
+
+
+async def ingest_first_event(app: Running) -> None:
+    """An earlier event of the session, so that it is a known one by the time
+    the event under test arrives. The repo must be mapped for it to be kept."""
+    first = await post_event(app, make_event(git_remote=REMOTE_URL))
+    assert first.status_code == 204, first.text
+    assert await app.fetch("SELECT count(*) FROM sessions") == [(1,)]
 
 
 KNOWN_SESSION = pytest.mark.parametrize(
@@ -319,10 +312,14 @@ def test_a_repo_added_while_an_event_is_in_flight_still_reaches_the_session(
     async def scenario(app: Running) -> None:
         await login(app)
         project_id = await create_project(app)
+        if known_session:
+            # A session whose repo was let go: it exists, in no project.
+            await map_repo(app)
+            await ingest_first_event(app)
+            await unmap_repo(app)
+            assert await app.project_of_session() is None
 
-        response = await ingest_while(
-            app, monkeypatch, lambda: map_repo(app), known_session=known_session
-        )
+        response = await ingest_while(app, monkeypatch, lambda: map_repo(app))
 
         assert response.status_code == 204, response.text
         assert await app.project_of_session() == project_id
@@ -338,18 +335,27 @@ def test_a_repo_removed_while_an_event_is_in_flight_does_not_keep_the_session(
         await login(app)
         project_id = await create_project(app)
         await map_repo(app)
+        if known_session:
+            await ingest_first_event(app)
+            assert await app.project_of_session() == project_id
 
-        response = await ingest_while(
-            app,
-            monkeypatch,
-            lambda: unmap_repo(app),
-            known_session=known_session,
-            project_before=project_id,
-        )
+        response = await ingest_while(app, monkeypatch, lambda: unmap_repo(app))
 
         assert response.status_code == 204, response.text
-        assert await app.project_of_session() is None
         assert await app.fetch("SELECT count(*) FROM project_repos") == [(0,)]
+        if known_session:
+            # Still updated, but it belongs to no project any more.
+            assert await app.project_of_session() is None
+        else:
+            # By the time the event was written the repo had no project: the
+            # first event of a session of no project is not stored.
+            assert await app.fetch("SELECT count(*) FROM sessions") == [(0,)]
+            assert await app.fetch("SELECT count(*) FROM events") == [(0,)]
+        # Either way the repo is offered to a project again. A known session's
+        # earlier event was counted when the repo was removed, the in-flight one after.
+        assert await app.fetch("SELECT remote_url_normalized, event_count FROM seen_remotes") == [
+            (REMOTE, 2 if known_session else 1)
+        ]
 
     run(settings, scenario)
 
@@ -362,22 +368,23 @@ def test_a_project_deleted_while_an_event_is_in_flight_is_not_a_server_error(
         await login(app)
         project_id = await create_project(app)
         await map_repo(app)
+        if known_session:
+            await ingest_first_event(app)
+            assert await app.project_of_session() == project_id
 
-        response = await ingest_while(
-            app,
-            monkeypatch,
-            lambda: delete_project(app),
-            known_session=known_session,
-            project_before=project_id,
-        )
+        response = await ingest_while(app, monkeypatch, lambda: delete_project(app))
 
         # Not a 500 from the foreign key on sessions.project_id: the event is
-        # stored, and the session simply belongs to no project any more.
+        # stored if its session exists, and the session simply belongs to no
+        # project any more. A new session of no project is not stored.
         assert response.status_code == 204, response.text
-        assert await app.project_of_session() is None
         assert await app.fetch("SELECT count(*) FROM projects") == [(0,)]
-        [(events,)] = await app.fetch("SELECT count(*) FROM events")
-        assert events == (2 if known_session else 1)
+        if known_session:
+            assert await app.project_of_session() is None
+            assert await app.fetch("SELECT count(*) FROM events") == [(2,)]
+        else:
+            assert await app.fetch("SELECT count(*) FROM sessions") == [(0,)]
+            assert await app.fetch("SELECT count(*) FROM events") == [(0,)]
 
     run(settings, scenario)
 
@@ -416,5 +423,32 @@ def test_two_turns_of_a_session_at_once_leave_the_newer_one_whole(
             "SELECT last_turn_kind, last_turn_message, last_turn_at FROM sessions"
         )
         assert (kind, message, at) == ("finished", "the answer", now + timedelta(seconds=2))
+
+    run(settings, scenario)
+
+
+# 5. First events of a session that belongs to no project, at once ------------
+
+
+def test_first_events_of_a_session_of_no_project_at_once_store_nothing_and_all_count(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def scenario(app: Running) -> None:
+        # Nobody owns the repo. Two different events of one new session reach
+        # the session write together: both find nothing to create, neither fails.
+        events = [make_event(git_remote=REMOTE_URL) for _ in range(2)]
+        gate = hold_session_upserts(monkeypatch, parties=2)
+        tasks = [asyncio.create_task(post_event(app, e)) for e in events]
+        await gate.wait_until_held(tasks)
+        gate.release()
+        responses = await asyncio.gather(*tasks)
+
+        assert [r.status_code for r in responses] == [204, 204], [r.text for r in responses]
+        assert await app.fetch("SELECT count(*) FROM sessions") == [(0,)]
+        assert await app.fetch("SELECT count(*) FROM events") == [(0,)]
+        # Both upserts of the repo's row ran at once, and neither overwrote the other.
+        assert await app.fetch("SELECT remote_url_normalized, event_count FROM seen_remotes") == [
+            (REMOTE, 2)
+        ]
 
     run(settings, scenario)

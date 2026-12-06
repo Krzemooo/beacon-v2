@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from beacon.config import Settings
 from beacon.main import create_app
 from beacon.mcp import server
-from tests.conftest import PASSWORD, enroll_machine, post_event
+from tests.conftest import PASSWORD, enroll_machine, post_event, unlink_session
 
 # Streamable HTTP clients accept both; with json_response the server picks JSON.
 ACCEPT = "application/json, text/event-stream"
@@ -122,8 +122,11 @@ def test_whoami_as_a_session_via_header_and_argument(user_client: TestClient, to
     assert whoami(user_client, token, arguments={"session_id": "s-1"}) == expected
 
 
-def test_a_session_without_a_project(user_client: TestClient, token: str) -> None:
+def test_a_session_without_a_project(
+    user_client: TestClient, token: str, settings: Settings
+) -> None:
     post_event(user_client, machine="mac-mini", session_id="s-1")
+    unlink_session(settings, "s-1")
     assert whoami(user_client, token, arguments={"session_id": "s-1"})["project"] is None
 
 

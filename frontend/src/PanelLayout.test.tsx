@@ -237,6 +237,22 @@ test("a session frame updates the board while on the machines page", async () =>
   expect(FakeEventSource.latest().closed).toBe(false);
 });
 
+test("a frame for a session that lost its project removes it from the list", async () => {
+  const kept = session({ session_id: "kept", machine: "studio" });
+  const unlinked = session({ session_id: "gone", machine: "laptop" });
+  routeFetch({ "GET /api/sessions": () => json(200, [kept, unlinked]) });
+  const { queryClient } = renderWithProviders("/sessions");
+  expect(await screen.findByText("laptop")).toBeInTheDocument();
+
+  act(() =>
+    FakeEventSource.latest().emit("session", frame({ ...unlinked, project_id: null })),
+  );
+
+  expect(queryClient.getQueryData<SessionSummary[]>(["sessions"])).toEqual([kept]);
+  await vi.waitFor(() => expect(screen.queryByText("laptop")).not.toBeInTheDocument());
+  expect(screen.getByText("studio")).toBeInTheDocument();
+});
+
 test("resync reloads what is on screen", async () => {
   let machineName = "studio";
   const fetchMock = routeFetch({

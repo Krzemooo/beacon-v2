@@ -20,6 +20,7 @@ from beacon.auth.principals import Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.audience import DEFAULT_AUDIENCE, Audience
+from beacon.errors import Invalid
 from beacon.ids import new_id
 from beacon.models import AgentConnection, Enrollment, Machine
 
@@ -53,6 +54,19 @@ class EnrollmentCreate(BaseModel):
     # The ledger audience of the machine this invitation creates: `lan` only
     # for a machine that runs a model inside your network.
     audience: Audience = DEFAULT_AUDIENCE
+    # Where the machine reaches Beacon, when that differs from BEACON_PUBLIC_URL
+    # (an IP address, say, when the machine cannot resolve or trust the name).
+    base_url: str | None = Field(default=None, max_length=300)
+
+
+def _install_command(url: str, token: str, *, custom: bool) -> str:
+    command = f"curl -fsSL {url}/install.sh | "
+    if custom:
+        # The script is generated for BEACON_PUBLIC_URL when that is set, which
+        # may be an address this machine cannot reach (or trust): tell the
+        # script where it was really fetched from.
+        command += f"BEACON_INSTALL_URL='{url}' "
+    return command + f"sh -s -- {token}"
 
 
 class EnrollmentCreated(BaseModel):
@@ -106,7 +120,13 @@ async def create_enrollment(
     The token is an argument to `sh`, not part of the URL, so it does not end
     up in proxy access logs.
     """
-    url = base_url(request, settings)
+    custom = body.base_url.strip().rstrip("/") if body and body.base_url else ""
+    # An address the user typed is checked like any other before it is pasted
+    # into a shell command; the default (BEACON_PUBLIC_URL or the request's) is
+    # only built when it is needed.
+    if custom and not SAFE_URL.fullmatch(custom):
+        raise Invalid("not a usable address: use http(s)://host[:port][/path], no spaces or quotes")
+    url = custom or base_url(request, settings)
     now = utcnow()
     token = machines.new_token(machines.ENROLLMENT_PREFIX)
     enrollment = Enrollment(
@@ -128,7 +148,7 @@ async def create_enrollment(
     return EnrollmentCreated(
         token=token,
         expires_at=enrollment.expires_at,
-        command=f"curl -fsSL {url}/install.sh | sh -s -- {token}",
+        command=_install_command(url, token, custom=bool(custom)),
     )
 
 

@@ -33,6 +33,9 @@ INSTALL_SCRIPT = """#!/bin/sh
 # Add --omp (after the token) to set up omp (oh-my-pi) too.
 set -eu
 BEACON_URL='{url}'
+# The panel's install command sets this when the machine must reach Beacon at another
+# address than the one this script was generated for (an IP, say, instead of the name).
+BEACON_URL=${{BEACON_INSTALL_URL:-$BEACON_URL}}
 if [ "$#" -lt 1 ]; then
   echo "usage: curl -fsSL $BEACON_URL/install.sh | sh -s -- <enrollment token>" >&2
   echo "Get a token from the Machines page of the Beacon panel." >&2

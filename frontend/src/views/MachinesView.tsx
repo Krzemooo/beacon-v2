@@ -37,8 +37,13 @@ export function MachinesView() {
   const [widening, setWidening] = useState<string | null>(null);
   const [newAudience, setNewAudience] = useState<MachineAudience>("cloud");
   const [copied, setCopied] = useState(false);
+  const [baseUrl, setBaseUrl] = useState("");
 
-  const enroll = useMutation({ mutationFn: api.enroll, onMutate: () => setCopied(false) });
+  const enroll = useMutation({
+    mutationFn: ({ audience, baseUrl }: { audience: MachineAudience; baseUrl: string }) =>
+      api.enroll(audience, baseUrl),
+    onMutate: () => setCopied(false),
+  });
   const revokeMachine = useMutation({
     mutationFn: api.revoke,
     // The machine list changed on the server: mark it stale and re-read it.
@@ -119,12 +124,27 @@ export function MachinesView() {
           Local: the model runs inside your own network, so its sessions also read lan-only and
           private entries. You choose this; the machine cannot.
         </p>
+        <label>
+          Address the machine reaches Beacon at (optional)
+          <input
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+            placeholder="http://192.0.2.10:8000"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <p className="hint">
+          Empty: the address Beacon is configured with, or this panel's. Set it when the machine
+          cannot resolve or trust that name, for example an IP address.
+        </p>
         <div className="card-footer">
           <button
             type="button"
             className="btn-primary"
             disabled={enroll.isPending}
-            onClick={() => enroll.mutate(newAudience)}
+            onClick={() => enroll.mutate({ audience: newAudience, baseUrl: baseUrl.trim() })}
           >
             <PlusIcon />
             Add machine

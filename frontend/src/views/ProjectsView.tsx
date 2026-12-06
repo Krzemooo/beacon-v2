@@ -146,7 +146,7 @@ function UnassignedRepos() {
             <thead>
               <tr>
                 <th>Remote</th>
-                <th>Sessions</th>
+                <th>Events</th>
                 <th>Last seen</th>
                 <th>Example cwd</th>
                 <th>
@@ -184,7 +184,7 @@ function UnassignedRow({ repo }: { repo: UnassignedRepo }) {
           {repo.git_remote}
         </span>
       </td>
-      <td className="inline" data-label="Sessions">{repo.session_count}</td>
+      <td className="inline" data-label="Events">{repo.event_count}</td>
       <td className="inline" data-label="Last seen">
         <time dateTime={repo.last_seen_at}>{ago(repo.last_seen_at)} ago</time>
       </td>

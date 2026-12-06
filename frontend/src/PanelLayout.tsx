@@ -10,9 +10,10 @@ import { TopbarSlotContext } from "./components/TopbarActions";
 import { kbKey } from "./kb";
 import { ledgerKey, useLedgerHealth } from "./ledger";
 import { Badge, NAV, placeOf } from "./navigation";
-import { sessionsKey, useSessions } from "./queries";
+import { projectSessionsRootKey, sessionsKey, useSessions } from "./queries";
 import { sessionMessagesKey } from "./sessionMessages";
-import { upsertSession } from "./sessions";
+import { sessionKey } from "./sessionQueries";
+import { applySessionUpdate } from "./sessions";
 import { tasksKey } from "./tasks";
 import { useIsMobile } from "./useIsMobile";
 
@@ -50,16 +51,25 @@ export function PanelLayout({ onLoggedOut }: { onLoggedOut: () => void }) {
     // the stream stayed open, but updates may have been missed in between.
     stream.addEventListener("resync", () => void queryClient.invalidateQueries());
     // One session changed: write it straight into the cache, no refetch.
+    // A session without a project is removed from the list instead: the list
+    // shows linked sessions only, and this frame is how the panel learns that
+    // a repository left its project.
     // Other kinds of frame are ignored, so the server can add new ones.
     stream.addEventListener("session", (event) => {
       const { session } = JSON.parse((event as MessageEvent<string>).data) as {
         session: SessionSummary;
       };
       queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-        upsertSession(current ?? [], session, {
+        applySessionUpdate(current ?? [], session, {
           inPlace: pointerOverTable.current,
         }),
       );
+      if (session.project_id === null) {
+        // It may still be open on its own page (which keeps working for any
+        // stored session) or listed under the project it just left.
+        void queryClient.invalidateQueries({ queryKey: sessionKey(session.session_id) });
+        void queryClient.invalidateQueries({ queryKey: projectSessionsRootKey });
+      }
     });
     // A task changed (from the panel, a session's report or the worker's
     // lease sweep). The frame names only the task, so re-read the board and
