@@ -15,6 +15,8 @@ JAR=$(mktemp)
 FAKE_HOME=$(mktemp -d)
 STREAM=$(mktemp)
 STREAM_PID=""
+# A checkout the reporter reads its git remote from (a project owns its repo below).
+REPO_DIR=$(mktemp -d)
 # The KB section adds a fake knowledge base with a second compose file.
 COMPOSE_FILES=(-f compose.yaml)
 compose() { docker compose -p beacon-smoke --env-file "$ENV_FILE" "${COMPOSE_FILES[@]}" "$@"; }
@@ -23,7 +25,7 @@ cleanup() {
   [ -z "$STREAM_PID" ] || kill "$STREAM_PID" 2>/dev/null || true
   [ "$status" -eq 0 ] || compose logs --tail 100 || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
-  rm -rf "$ENV_FILE" "$JAR" "$FAKE_HOME" "$STREAM"
+  rm -rf "$ENV_FILE" "$JAR" "$FAKE_HOME" "$STREAM" "$REPO_DIR"
   exit "$status"
 }
 trap cleanup EXIT
@@ -72,15 +74,24 @@ expect_code 404 "$URL/api/nope"
 step "the board is closed without a login"
 expect_code 401 "$URL/api/sessions"
 
-step "a machine wired the v1 way (shared ingest secret) reports at /events"
-echo '{"session_id":"smoke-session","cwd":"/work/smoke","message":"needs you"}' |
-  BEACON_URL="$URL" BEACON_INGEST_SECRET="$INGEST_SECRET" BEACON_MACHINE=smoke-host \
-  BEACON_TOKEN_FILE=/nonexistent python3 reporter/beacon_reporter.py report --hook-type Notification
-
-step "login, then the session is on the board"
+step "login, then a project owns the repo the machines report from"
 expect_code 401 -X POST "$URL/api/auth/login" -H 'Content-Type: application/json' -d '{"password":"wrong"}'
 expect_code 204 -c "$JAR" -X POST "$URL/api/auth/login" \
   -H 'Content-Type: application/json' -d "{\"password\":\"$PASSWORD\"}"
+# Beacon keeps only the sessions of a project: map the repo before anything reports.
+curl -fsS -b "$JAR" -X POST "$URL/api/projects" -H 'Content-Type: application/json' \
+  -d '{"slug":"smoke","name":"Smoke"}' | grep -q '"slug":"smoke"'
+expect_code 200 -b "$JAR" -X POST "$URL/api/projects/smoke/repos" \
+  -H 'Content-Type: application/json' -d '{"remote_url":"github.com/example/smoke"}'
+# A checkout of that repo, so the reporter finds the remote the way it does on a real machine.
+# (REPO_DIR is made at the top and removed in cleanup.)
+git -C "$REPO_DIR" init -q
+git -C "$REPO_DIR" remote add origin https://github.com/example/smoke.git
+
+step "a machine wired the v1 way (shared ingest secret) reports at /events; the session is on the board"
+printf '{"session_id":"smoke-session","cwd":"%s","message":"needs you"}' "$REPO_DIR" |
+  BEACON_URL="$URL" BEACON_INGEST_SECRET="$INGEST_SECRET" BEACON_MACHINE=smoke-host \
+  BEACON_TOKEN_FILE=/nonexistent python3 reporter/beacon_reporter.py report --hook-type Notification
 curl -fsS -b "$JAR" "$URL/api/sessions" | tee /dev/stderr | grep -q '"status":"waiting"'
 
 step "acknowledge"
@@ -111,7 +122,7 @@ if grep -qF "$(cat "$FAKE_HOME/.beacon/token")" "$FAKE_HOME/.omp/agent/mcp.json"
 fi
 
 step "a hook on the enrolled machine shows up on the board"
-echo '{"session_id":"enrolled-session","cwd":"/work/enrolled","tool_name":"Bash","tool_input":{"command":"make"}}' |
+printf '{"session_id":"enrolled-session","cwd":"%s","tool_name":"Bash","tool_input":{"command":"make"}}' "$REPO_DIR" |
   HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PermissionRequest
 curl -fsS -b "$JAR" "$URL/api/sessions/enrolled-session" | grep -q '"machine":"smoke-machine"'
 curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"last_seen_at":"20'
@@ -119,7 +130,7 @@ curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"last_seen_at":"20'
 step "a hook answer: 204 without the header, 200 with it, identical on retry"
 MACHINE_TOKEN=$(cat "$FAKE_HOME/.beacon/token")
 hook_event() {  # hook_event <event_id>
-  printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"answer-session","hook_event_name":"SessionStart","status":"idle","timestamp":"%s"}' \
+  printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"answer-session","hook_event_name":"SessionStart","status":"idle","git_remote":"https://github.com/example/smoke.git","timestamp":"%s"}' \
     "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
 post_hook() {  # post_hook <event_id> <output file> [extra curl args...]
@@ -137,12 +148,12 @@ cmp "$ANSWER1" "$ANSWER2"
 rm -f "$ANSWER1" "$ANSWER2"
 
 step "the installed reporter prints Beacon's answer, and only on hooks that take one"
-OUT=$(echo '{"session_id":"printed-session","cwd":"/work/printed"}' |
+OUT=$(printf '{"session_id":"printed-session","cwd":"%s"}' "$REPO_DIR" |
   HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" SessionStart)
 echo "$OUT"
 [ "$(printf '%s\n' "$OUT" | wc -l | tr -d ' ')" = 1 ]
 printf '%s' "$OUT" | python3 -c "import json,sys; o=json.load(sys.stdin)['hookSpecificOutput']; assert o['hookEventName']=='SessionStart' and 'printed-session' in o['additionalContext']"
-OUT=$(echo '{"session_id":"printed-session","cwd":"/work/printed","tool_name":"Bash","tool_input":{}}' |
+OUT=$(printf '{"session_id":"printed-session","cwd":"%s","tool_name":"Bash","tool_input":{}}' "$REPO_DIR" |
   HOME="$FAKE_HOME" "$FAKE_HOME/.beacon/beacon-hook.sh" PreToolUse)
 [ -z "$OUT" ]
 
@@ -196,28 +207,41 @@ wait_for_stream() {  # wait_for_stream <grep pattern>
 wait_for_stream '^event: hello'
 compose exec -T worker beacon-worker enqueue ping >/dev/null
 wait_for_stream '^event: ping'
-echo '{"session_id":"live-session","cwd":"/work/live"}' |
+printf '{"session_id":"live-session","cwd":"%s"}' "$REPO_DIR" |
   BEACON_URL="$URL" BEACON_INGEST_SECRET="$INGEST_SECRET" BEACON_MACHINE=smoke-host \
   BEACON_TOKEN_FILE=/nonexistent python3 reporter/beacon_reporter.py report --hook-type UserPromptSubmit
 wait_for_stream '"session_id":"live-session"'
-step "projects: assign a repo, filter the board, see it live and in the audit log"
-post_repo_event() {  # an event carrying a git remote, from the enrolled machine
+step "projects: only sessions of a project are kept; other repos are offered, not stored"
+post_repo_event() {  # an event carrying the project's git remote, from the enrolled machine
   printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"project-session","hook_event_name":"SessionStart","status":"idle","git_remote":"https://github.com/example/smoke.git","timestamp":"%s"}' \
     "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 }
+post_stray_event() {  # an event from a repo no project owns
+  printf '{"event_id":"%s","machine":"smoke-machine","tool":"claude-code","session_id":"stray-session","hook_event_name":"SessionStart","status":"idle","git_remote":"https://github.com/example/stray.git","timestamp":"%s"}' \
+    "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+}
+expect_code 404 -b "$JAR" "$URL/api/sessions?project=nosuch"
 curl -fsS -o /dev/null -X POST "$URL/events" -H "Authorization: Bearer $MACHINE_TOKEN" \
   -H 'Content-Type: application/json' -d "$(post_repo_event repo-event-1)"
-curl -fsS -b "$JAR" "$URL/api/repos/unassigned" | grep -q '"git_remote":"github.com/example/smoke"'
-expect_code 404 -b "$JAR" "$URL/api/sessions?project=smoke"
-curl -fsS -b "$JAR" -X POST "$URL/api/projects" -H 'Content-Type: application/json' \
-  -d '{"slug":"smoke","name":"Smoke"}' | grep -q '"slug":"smoke"'
-expect_code 200 -b "$JAR" -X POST "$URL/api/projects/smoke/repos" \
-  -H 'Content-Type: application/json' -d '{"remote_url":"github.com/example/smoke"}'
 curl -fsS -b "$JAR" "$URL/api/sessions?project=smoke" | grep -q '"session_id":"project-session"'
-! curl -fsS -b "$JAR" "$URL/api/sessions?project=smoke" | grep -q 'live-session'
+# The reporter is answered as always (204), but nothing of the session is stored.
+expect_code 204 -X POST "$URL/events" -H "Authorization: Bearer $MACHINE_TOKEN" \
+  -H 'Content-Type: application/json' -d "$(post_stray_event stray-event-1)"
+expect_code 404 -b "$JAR" "$URL/api/sessions/stray-session"
+# `if`, not `! grep`: set -e ignores a negated command.
+if curl -fsS -b "$JAR" "$URL/api/sessions?include_unlinked=true" | grep -q 'stray-session'; then
+  echo "a session of no project was stored" >&2
+  exit 1
+fi
+curl -fsS -b "$JAR" "$URL/api/repos/unassigned" | grep -q '"git_remote":"github.com/example/stray"'
+if curl -fsS -b "$JAR" "$URL/api/repos/unassigned" | grep -q 'github.com/example/smoke'; then
+  echo "a repo of a project is offered as unassigned" >&2
+  exit 1
+fi
 curl -fsS -b "$JAR" "$URL/api/audit" | grep -q '"action":"project.repo_add"'
-# The assignment reached the open stream as a session frame with a project.
+# The linked session reached the open stream as a session frame with a project.
 wait_for_stream '"session_id":"project-session".*"project_id":"[0-9a-f]'
+if grep -q 'stray-session' "$STREAM"; then echo "a session of no project reached the stream" >&2; exit 1; fi
 kill "$STREAM_PID"; STREAM_PID=""
 
 step "the task board: closed without a login, migration applied"
