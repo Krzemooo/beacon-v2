@@ -40,10 +40,7 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** The response as text, for the plain-text endpoints (the ledger digest). */
-export async function requestText(
-  path: string,
-  init?: RequestInit,
-): Promise<string> {
+export async function requestText(path: string, init?: RequestInit): Promise<string> {
   return (await send(path, init)).text();
 }
 
@@ -80,32 +77,22 @@ export const api = {
   session: (sessionId: string) =>
     request<SessionDetail>(`/api/sessions/${encodeURIComponent(sessionId)}`),
   projectSessions: (slug: string) =>
-    request<SessionSummary[]>(
-      `/api/sessions?project=${encodeURIComponent(slug)}`,
-    ),
+    request<SessionSummary[]>(`/api/sessions?project=${encodeURIComponent(slug)}`),
   // `seen` is the last_event_received_at the panel displayed: the server
   // silences only events up to it, never one that arrived meanwhile.
   ack: (sessionId: string, seen: string) =>
-    request<SessionSummary>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/ack`,
-      {
-        method: "POST",
-        body: JSON.stringify({ seen_event_received_at: seen }),
-      },
-    ),
+    request<SessionSummary>(`/api/sessions/${encodeURIComponent(sessionId)}/ack`, {
+      method: "POST",
+      body: JSON.stringify({ seen_event_received_at: seen }),
+    }),
   // A reply from the operator to a session; it reaches the session with a later hook.
   sessionMessages: (sessionId: string) =>
-    request<SessionMessage[]>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-    ),
+    request<SessionMessage[]>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`),
   sendSessionMessage: (sessionId: string, text: string) =>
-    request<SessionMessage>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
-      {
-        method: "POST",
-        body: JSON.stringify({ text }),
-      },
-    ),
+    request<SessionMessage>(`/api/sessions/${encodeURIComponent(sessionId)}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
   cancelSessionMessage: (sessionId: string, messageId: string) =>
     request<SessionMessage>(
       `/api/sessions/${encodeURIComponent(sessionId)}/messages/${encodeURIComponent(messageId)}/cancel`,
@@ -116,35 +103,26 @@ export const api = {
   enroll: (audience: MachineAudience, baseUrl?: string) =>
     request<EnrollmentCreated>("/api/enrollments", {
       method: "POST",
-      body: JSON.stringify(
-        baseUrl ? { audience, base_url: baseUrl } : { audience },
-      ),
+      body: JSON.stringify(baseUrl ? { audience, base_url: baseUrl } : { audience }),
     }),
   revoke: (machineId: string) =>
-    request<MachineSummary>(
-      `/api/machines/${encodeURIComponent(machineId)}/revoke`,
-      {
-        method: "POST",
-      },
-    ),
+    request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}/revoke`, {
+      method: "POST",
+    }),
   setMachineAudience: (machineId: string, audience: MachineAudience) =>
     request<MachineSummary>(`/api/machines/${encodeURIComponent(machineId)}`, {
       method: "PATCH",
       body: JSON.stringify({ audience }),
     }),
   projects: () => request<Project[]>("/api/projects"),
-  project: (slug: string) =>
-    request<Project>(`/api/projects/${encodeURIComponent(slug)}`),
+  project: (slug: string) => request<Project>(`/api/projects/${encodeURIComponent(slug)}`),
   createProject: (body: { slug: string; name: string; kb_path?: string }) =>
     request<Project>("/api/projects", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   // Only the fields present change; `kb_path: null` clears the path.
-  updateProject: (
-    slug: string,
-    body: { name?: string; kb_path?: string | null },
-  ) =>
+  updateProject: (slug: string, body: { name?: string; kb_path?: string | null }) =>
     request<Project>(`/api/projects/${encodeURIComponent(slug)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
@@ -158,12 +136,9 @@ export const api = {
       method: "POST",
     }),
   deleteProject: (slug: string) =>
-    request<void>(
-      `/api/projects/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`,
-      {
-        method: "DELETE",
-      },
-    ),
+    request<void>(`/api/projects/${encodeURIComponent(slug)}?confirm=${encodeURIComponent(slug)}`, {
+      method: "DELETE",
+    }),
   addRepo: (slug: string, remoteUrl: string) =>
     request<Project>(`/api/projects/${encodeURIComponent(slug)}/repos`, {
       method: "POST",
@@ -176,17 +151,11 @@ export const api = {
     ),
   unassignedRepos: () => request<UnassignedRepo[]>("/api/repos/unassigned"),
   tasks: () => request<TaskSummary[]>("/api/tasks"),
-  task: (taskId: string) =>
-    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`),
+  task: (taskId: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`),
   taskAssignments: (taskId: string) =>
-    request<Assignment[]>(
-      `/api/tasks/${encodeURIComponent(taskId)}/assignments`,
-    ),
+    request<Assignment[]>(`/api/tasks/${encodeURIComponent(taskId)}/assignments`),
   createTask: (body: TaskSpec) =>
-    request<TaskDetail>("/api/tasks", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    request<TaskDetail>("/api/tasks", { method: "POST", body: JSON.stringify(body) }),
   // Only the fields present change; `null` clears an optional one.
   updateTask: (taskId: string, body: TaskPatch) =>
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}`, {
@@ -196,9 +165,7 @@ export const api = {
   setTaskStatus: (taskId: string, status: TaskStatus, result?: string) =>
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/status`, {
       method: "POST",
-      body: JSON.stringify(
-        result === undefined ? { status } : { status, result },
-      ),
+      body: JSON.stringify(result === undefined ? { status } : { status, result }),
     }),
   assignTask: (taskId: string, sessionId: string) =>
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/assign`, {
@@ -206,9 +173,7 @@ export const api = {
       body: JSON.stringify({ session_id: sessionId }),
     }),
   releaseTask: (taskId: string) =>
-    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/release`, {
-      method: "POST",
-    }),
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/release`, { method: "POST" }),
   grantTool: (taskId: string, tool: string) =>
     request<Grant>(`/api/tasks/${encodeURIComponent(taskId)}/grants`, {
       method: "POST",
