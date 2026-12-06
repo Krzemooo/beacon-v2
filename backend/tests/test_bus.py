@@ -31,6 +31,8 @@ from beacon.realtime.bus import (
 from tests.ai_helpers import execute
 from tests.conftest import post_event
 
+REMOTE = "github.com/example/demo"
+
 
 @dataclass
 class Bench:
@@ -234,11 +236,21 @@ def _assign(client: TestClient, remote: str) -> None:
     assert client.post("/api/projects/demo/repos", json={"remote_url": remote}).status_code == 200
 
 
+def _unassigned_sessions(client: TestClient, *session_ids: str) -> None:
+    """Sessions of ``REMOTE`` that belong to no project. Ingest keeps only the
+    sessions of a project, so they report while the repo has an owner, and then
+    the owner lets go of it."""
+    _assign(client, REMOTE)
+    for session_id in session_ids:
+        post_event(client, session_id=session_id, git_remote=REMOTE)
+    response = client.delete("/api/projects/demo/repos", params={"remote": REMOTE})
+    assert response.status_code == 200
+
+
 def test_assigning_and_unassigning_a_repo_announces_each_session(
     client: TestClient, user_client: TestClient, settings: Settings
 ) -> None:
-    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
-    post_event(user_client, session_id="s-b", git_remote="github.com/example/demo")
+    _unassigned_sessions(user_client, "s-a", "s-b")
 
     async def scenario(b: Bench) -> None:
         await asyncio.to_thread(_assign, user_client, "github.com/example/demo")
@@ -261,8 +273,7 @@ def test_a_big_reassignment_sends_one_resync(
     user_client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("beacon.projects.FRAME_LIMIT", 1)
-    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
-    post_event(user_client, session_id="s-b", git_remote="github.com/example/demo")
+    _unassigned_sessions(user_client, "s-a", "s-b")
 
     async def scenario(b: Bench) -> None:
         await asyncio.to_thread(_assign, user_client, "github.com/example/demo")
@@ -274,8 +285,7 @@ def test_a_big_reassignment_sends_one_resync(
 def test_a_rolled_back_assignment_announces_nothing(
     user_client: TestClient, settings: Settings
 ) -> None:
-    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
-    user_client.post("/api/projects", json={"slug": "demo", "name": "Demo"})
+    _unassigned_sessions(user_client, "s-a")
     actor = Principal(kind="human", id="tester")
 
     async def scenario(b: Bench) -> None:
@@ -294,8 +304,8 @@ def test_a_rolled_back_assignment_announces_nothing(
 def test_changing_the_threshold_announces_the_projects_sessions(
     user_client: TestClient, settings: Settings
 ) -> None:
-    post_event(user_client, session_id="s-a", git_remote="github.com/example/demo")
-    _assign(user_client, "github.com/example/demo")
+    _assign(user_client, REMOTE)
+    post_event(user_client, session_id="s-a", git_remote=REMOTE)
     # Quiet for ten minutes: live under the 15-minute default.
     execute(
         settings,

@@ -10,15 +10,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import Text, func, select
-from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
+from sqlalchemy import exists, func, select
 
 from beacon import projects
 from beacon.api.deps import CurrentUser, Db, HumanPrincipal
 from beacon.api.kb import Kb
 from beacon.domain.status import MAX_STALE_AFTER_SECONDS, MIN_STALE_AFTER_SECONDS
 from beacon.kb import link
-from beacon.models import AgentSession, Project, ProjectRepo
+from beacon.models import AgentSession, Project, ProjectRepo, SeenRemote
 
 router = APIRouter(tags=["projects"], dependencies=[CurrentUser])
 
@@ -63,7 +62,9 @@ class ProjectOut(BaseModel):
 
 class UnassignedRepo(BaseModel):
     git_remote: str
-    session_count: int
+    # Events received from it while no project owned it. Sessions of such
+    # repos are not stored, so there is no session count.
+    event_count: int
     last_seen_at: datetime
     example_cwd: str | None
 
@@ -193,22 +194,22 @@ async def remove_repo(
 
 @router.get("/repos/unassigned", response_model=list[UnassignedRepo])
 async def unassigned_repos(db: Db) -> list[UnassignedRepo]:
-    """Remotes seen on sessions that belong to no project, most recent first."""
-    last_seen = func.max(AgentSession.last_event_received_at)
-    # array_agg(cwd ORDER BY last_event_received_at DESC)[1]: the cwd of the
-    # most recent session, as an example of where the repo is checked out.
-    # Postgres arrays are 1-based.
-    example_cwd = func.array_agg(
-        aggregate_order_by(AgentSession.cwd, AgentSession.last_event_received_at.desc()),
-        type_=ARRAY(Text),
-    )[1]
-    rows = await db.execute(
-        select(AgentSession.git_remote, func.count(), last_seen, example_cwd)
-        .where(AgentSession.project_id.is_(None), AgentSession.git_remote.is_not(None))
-        .group_by(AgentSession.git_remote)
-        .order_by(last_seen.desc())
+    """Remotes that sent events while no project owned them, most recent first.
+    A repo a project owns now is left out (its row stays, in case the project
+    lets it go again)."""
+    rows = await db.scalars(
+        select(SeenRemote)
+        .where(
+            ~exists().where(ProjectRepo.remote_url_normalized == SeenRemote.remote_url_normalized)
+        )
+        .order_by(SeenRemote.last_seen_at.desc())
     )
     return [
-        UnassignedRepo(git_remote=remote, session_count=count, last_seen_at=seen, example_cwd=cwd)
-        for remote, count, seen, cwd in rows
+        UnassignedRepo(
+            git_remote=seen.remote_url_normalized,
+            event_count=seen.event_count,
+            last_seen_at=seen.last_seen_at,
+            example_cwd=seen.example_cwd,
+        )
+        for seen in rows
     ]

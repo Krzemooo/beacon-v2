@@ -14,7 +14,7 @@ from beacon.ai.runner import LOCK_CLASS
 from beacon.config import Settings
 from beacon.db import create_engine
 from tests.ai_helpers import execute, injected_session, kinds, new_conversation, turn
-from tests.board_helpers import add_session, fetch
+from tests.board_helpers import add_project, add_session, fetch
 from tests.fakes.openai_server import FakeOpenAI, Reply, ToolCall
 
 
@@ -47,7 +47,8 @@ def test_text_only(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
 
 
 def test_one_tool_round(ai_settings: Settings, fake_ai: FakeOpenAI) -> None:
-    add_session(ai_settings, "s-live")
+    add_project(ai_settings, "p1", "demo")
+    add_session(ai_settings, "s-live", project_id="p1")
     cid = new_conversation(ai_settings)
     fake_ai.script.extend(
         [

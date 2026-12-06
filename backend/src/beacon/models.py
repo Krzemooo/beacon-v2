@@ -113,8 +113,9 @@ class AgentSession(Base):
     last_event_received_at: Mapped[datetime] = mapped_column(Timestamp)
     # Set by "acknowledge"; silences the alert until the next event.
     acked_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    # Resolved from the git remote through project_repos; None while the repo
-    # belongs to no project (the panel lists it as "unassigned").
+    # Resolved from the git remote through project_repos. Ingest creates a
+    # session only when this is set; it is None afterwards only if the repo
+    # was removed from the project or the project deleted (the session stays).
     project_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey("projects.project_id", ondelete="SET NULL")
     )
@@ -266,6 +267,30 @@ class ProjectRepo(Base):
         Text, ForeignKey("projects.project_id", ondelete="CASCADE"), index=True
     )
     added_at: Mapped[datetime] = mapped_column(Timestamp)
+
+
+class SeenRemote(Base):
+    """A repository (normalised remote URL) that sent events while no project
+    owned it: what the panel lists as "unassigned".
+
+    Beacon keeps only the sessions that belong to a project, so this is all it
+    remembers of the rest: enough to offer the repository to a project, not a
+    session, an event or a message. Rows stay when a project takes the repo
+    over (the listing hides owned repos), so a repo that is removed again shows
+    up with its history.
+    """
+
+    __tablename__ = "seen_remotes"
+
+    remote_url_normalized: Mapped[str] = mapped_column(Text, primary_key=True)
+    first_seen_at: Mapped[datetime] = mapped_column(Timestamp)
+    # Beacon's clock, like sessions.last_event_received_at.
+    last_seen_at: Mapped[datetime] = mapped_column(Timestamp)
+    # Events received, not distinct ones: a retried POST of an event that was
+    # never stored cannot be told apart from a new one.
+    event_count: Mapped[int] = mapped_column(BigInteger)
+    # Where the newest event was checked out, as an example for the panel.
+    example_cwd: Mapped[str | None] = mapped_column(Text)
 
 
 class HookOutput(Base):

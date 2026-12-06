@@ -9,6 +9,7 @@ import asyncio
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,12 +67,14 @@ def password_hash() -> str:
 
 @pytest.fixture
 def settings(database_url: str, password_hash: str) -> Iterator[Settings]:
+    _default_repo.start(database_url)
     yield Settings(
         database_url=database_url,
         ingest_secret=SecretStr(INGEST_SECRET),
         panel_password_hash=SecretStr(password_hash),
         secret_key=SecretStr("test-secret-key"),
     )
+    _default_repo.stop()
     # Every test starts from empty tables.
     asyncio.run(_truncate(database_url))
 
@@ -156,8 +159,72 @@ def user_client(client: TestClient) -> TestClient:
     return client
 
 
+# Beacon keeps only the sessions that belong to a project, so the events the
+# tests post must come from a repository a project owns. ``make_event`` sends
+# DEFAULT_REMOTE unless told otherwise, and the first time a test builds such an
+# event the project that owns it is created (see ``_DefaultRepo``). Pass
+# ``git_remote=`` (another repository, or None for none) to choose differently.
+DEFAULT_REMOTE = "github.com/example/default"
+
+
+class _DefaultRepo:
+    """The project that owns DEFAULT_REMOTE in the current test's database.
+
+    Created lazily, by plain SQL: through the API it would also add audit rows,
+    a ledger partition and a ``projects`` entry to every test that posts one
+    event, and most of them never look at projects.
+    """
+
+    def __init__(self) -> None:
+        self._database_url: str | None = None
+        self._ready = False
+
+    def start(self, database_url: str) -> None:
+        self._database_url = database_url
+        self._ready = False
+
+    def stop(self) -> None:
+        self._database_url = None
+
+    def ensure(self) -> None:
+        # No database (a test of pure code): nothing to create.
+        if self._ready or self._database_url is None:
+            return
+        url = self._database_url
+
+        async def create() -> None:
+            engine = create_engine(url)
+            try:
+                async with engine.begin() as conn:
+                    await conn.execute(
+                        text(
+                            "INSERT INTO projects (project_id, slug, name, created_at) "
+                            "VALUES ('p-default', 'default-project', 'Default project', now())"
+                        )
+                    )
+                    await conn.execute(
+                        text(
+                            "INSERT INTO project_repos (remote_url_normalized, project_id, "
+                            "added_at) VALUES (:remote, 'p-default', now())"
+                        ),
+                        {"remote": DEFAULT_REMOTE},
+                    )
+            finally:
+                await engine.dispose()
+
+        # A worker thread, because make_event is also called inside running
+        # event loops, where asyncio.run cannot nest; .result() re-raises its errors.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(asyncio.run, create()).result()
+        self._ready = True
+
+
+_default_repo = _DefaultRepo()
+
+
 def make_event(**overrides: Any) -> dict[str, Any]:
-    """A valid POST /events body, as the v1 reporter builds it."""
+    """A valid POST /events body, as the v1 reporter builds it. Its session
+    belongs to the default project (see DEFAULT_REMOTE)."""
     event: dict[str, Any] = {
         "event_id": str(uuid.uuid4()),
         "machine": "mac-mini",
@@ -165,6 +232,7 @@ def make_event(**overrides: Any) -> dict[str, Any]:
         "session_id": "session-1",
         "project": "beacon",
         "cwd": "/home/dev/beacon",
+        "git_remote": DEFAULT_REMOTE,
         "hook_event_name": "UserPromptSubmit",
         "status": "working",
         "message": "fix the tests",
@@ -172,6 +240,8 @@ def make_event(**overrides: Any) -> dict[str, Any]:
         "timestamp": datetime.now(UTC).isoformat(),
     }
     event.update(overrides)
+    if event["git_remote"] == DEFAULT_REMOTE:
+        _default_repo.ensure()
     return event
 
 
@@ -185,6 +255,25 @@ def post_event(client: TestClient, **overrides: Any) -> dict[str, Any]:
     response = client.post("/events", json=event, headers=auth_for(event))
     assert response.status_code == 204, response.text
     return event
+
+
+def unlink_session(settings: Settings, session_id: str = "session-1") -> None:
+    """Take an existing session out of its project, as if its repo had been
+    removed from the project. (Ingest never creates such a session, so a test
+    that needs one makes it this way.)"""
+
+    async def go() -> None:
+        engine = create_engine(settings.database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text("UPDATE sessions SET project_id = NULL WHERE session_id = :id"),
+                    {"id": session_id},
+                )
+        finally:
+            await engine.dispose()
+
+    asyncio.run(go())
 
 
 @contextmanager

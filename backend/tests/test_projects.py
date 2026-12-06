@@ -78,22 +78,31 @@ def test_an_unknown_repo_is_listed_without_its_credentials(user_client: TestClie
     assert unassigned == [
         {
             "git_remote": "github.com/example/demo",
-            "session_count": 1,
+            "event_count": 1,
             "last_seen_at": unassigned[0]["last_seen_at"],
             "example_cwd": "/home/dev/beacon",
         }
     ]
-    session = _session(user_client)
-    assert session["git_remote"] == "github.com/example/demo"
-    assert (session["git_branch"], session["git_head"]) == ("main", "abc1234")
-    assert session["project_id"] is None
+    # No project owns the repo, so the session was not kept.
+    assert user_client.get("/api/sessions/session-1").status_code == 404
 
 
 def test_adding_a_repo_backfills_and_later_events_keep_the_project(
     user_client: TestClient,
 ) -> None:
-    post_event(user_client, git_remote=TOKEN_URL)
     project = _create(user_client)
+    user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+    post_event(user_client, git_remote=TOKEN_URL, git_branch="main", git_head="abc1234")
+    session = _session(user_client)
+    assert session["git_remote"] == "github.com/example/demo"
+    assert (session["git_branch"], session["git_head"]) == ("main", "abc1234")
+    assert session["project_id"] == project["project_id"]
+
+    # The repo is let go and the session, which keeps reporting, belongs to no
+    # project; adding the repo again takes it back in.
+    user_client.delete("/api/projects/demo/repos", params={"remote": "github.com/example/demo"})
+    post_event(user_client, git_remote=TOKEN_URL)
+    assert _session(user_client)["project_id"] is None
 
     added = user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL}).json()
     assert added["repos"] == ["github.com/example/demo"]
@@ -103,7 +112,7 @@ def test_adding_a_repo_backfills_and_later_events_keep_the_project(
 
     # An event without git info (an older reporter) keeps both the remote
     # and the project.
-    post_event(user_client)
+    post_event(user_client, git_remote=None)
     session = _session(user_client)
     assert session["project_id"] == project["project_id"]
     assert session["git_remote"] == "github.com/example/demo"
@@ -126,9 +135,9 @@ def test_a_repo_belongs_to_one_project(user_client: TestClient) -> None:
 
 
 def test_removing_a_repo_clears_its_sessions(user_client: TestClient) -> None:
-    post_event(user_client, git_remote=TOKEN_URL)
     _create(user_client)
     user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+    post_event(user_client, git_remote=TOKEN_URL)
 
     response = user_client.delete(
         "/api/projects/demo/repos", params={"remote": "github.com/example/demo"}
@@ -136,13 +145,16 @@ def test_removing_a_repo_clears_its_sessions(user_client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json()["repos"] == []
     assert _session(user_client)["project_id"] is None
+
+    # The session goes on reporting from a repo no project owns: now it is offered.
+    post_event(user_client, git_remote=TOKEN_URL)
     assert len(user_client.get("/api/repos/unassigned").json()) == 1
 
 
 def test_archive_unarchive_and_typed_confirm_delete(user_client: TestClient) -> None:
-    post_event(user_client, git_remote=TOKEN_URL)
     _create(user_client)
     user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+    post_event(user_client, git_remote=TOKEN_URL)
 
     assert user_client.post("/api/projects/demo/archive").json()["archived_at"] is not None
     assert user_client.post("/api/projects/demo/unarchive").json()["archived_at"] is None
@@ -199,9 +211,9 @@ def test_a_failing_listener_rolls_the_create_back(
 def test_re_adding_a_repo_repairs_an_unassigned_session(
     user_client: TestClient, settings: Any
 ) -> None:
-    post_event(user_client, git_remote=TOKEN_URL)
     project = _create(user_client)
     user_client.post("/api/projects/demo/repos", json={"remote_url": TOKEN_URL})
+    post_event(user_client, git_remote=TOKEN_URL)
 
     # A session left unassigned (e.g. by a race between ingest and add_repo).
     async def unassign() -> None:

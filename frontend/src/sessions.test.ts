@@ -1,5 +1,6 @@
 import {
   ago,
+  applySessionUpdate,
   countByStatus,
   describeMessage,
   needsYou,
@@ -33,6 +34,24 @@ test("upsert replaces by id and moves the session to the top", () => {
 
 test("upsert adds a new session", () => {
   expect(upsertSession([], session())).toHaveLength(1);
+});
+
+test("a session update without a project removes the session from the list", () => {
+  const a = session({ session_id: "a" });
+  const b = session({ session_id: "b" });
+
+  const result = applySessionUpdate([a, b], { ...a, project_id: null });
+  expect(result.map((s) => s.session_id)).toEqual(["b"]);
+  // an unlinked session that was never listed does not appear
+  expect(applySessionUpdate([b], { ...a, project_id: null })).toEqual([b]);
+});
+
+test("a session update with a project upserts like before", () => {
+  const a = session({ session_id: "a", last_event_received_at: "2026-11-21T10:00:00Z" });
+  const aNewer = { ...a, status: "waiting" as const, last_event_received_at: "2026-11-21T12:00:00Z" };
+
+  expect(applySessionUpdate([a], aNewer).map((s) => s.status)).toEqual(["waiting"]);
+  expect(applySessionUpdate([], a)).toHaveLength(1);
 });
 
 test("ago is short and human", () => {

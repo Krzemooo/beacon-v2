@@ -5312,6 +5312,10 @@
       },
       "UnassignedRepo": {
         "properties": {
+          "event_count": {
+            "title": "Event Count",
+            "type": "integer"
+          },
           "example_cwd": {
             "anyOf": [
               {
@@ -5331,15 +5335,11 @@
             "format": "date-time",
             "title": "Last Seen At",
             "type": "string"
-          },
-          "session_count": {
-            "title": "Session Count",
-            "type": "integer"
           }
         },
         "required": [
           "git_remote",
-          "session_count",
+          "event_count",
           "last_seen_at",
           "example_cwd"
         ],
@@ -9347,7 +9347,7 @@
     },
     "/api/repos/unassigned": {
       "get": {
-        "description": "Remotes seen on sessions that belong to no project, most recent first.",
+        "description": "Remotes that sent events while no project owned them, most recent first.\nA repo a project owns now is left out (its row stays, in case the project\nlets it go again).",
         "operationId": "unassigned_repos_api_repos_unassigned_get",
         "responses": {
           "200": {
@@ -9373,7 +9373,7 @@
     },
     "/api/sessions": {
       "get": {
-        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions.",
+        "description": "Newest activity first; ``?project=<slug>`` keeps one project's sessions.\n\nOnly sessions that belong to a project are listed, unless\n``?include_unlinked=true`` (a repo removed from its project leaves\nsessions behind with no project).",
         "operationId": "list_sessions_api_sessions_get",
         "parameters": [
           {
@@ -9390,6 +9390,16 @@
                 }
               ],
               "title": "Project"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_unlinked",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Unlinked",
+              "type": "boolean"
             }
           }
         ],

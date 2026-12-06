@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type SessionSummary } from "./api/client";
 import { sessionsKey } from "./queries";
-import { upsertSession } from "./sessions";
+import { applySessionUpdate } from "./sessions";
 
 // One session with its recent events. Under ["sessions"], so everything that
 // invalidates the sessions (the stream's hello/resync, a project change)
@@ -27,7 +27,7 @@ export function useAckSession() {
     onSuccess: (updated: SessionSummary) => {
       // In place: an Ack must not move the row away from under the pointer.
       queryClient.setQueryData<SessionSummary[]>(sessionsKey, (current) =>
-        upsertSession(current ?? [], updated, { inPlace: true }),
+        applySessionUpdate(current ?? [], updated, { inPlace: true }),
       );
       void queryClient.invalidateQueries({ queryKey: sessionKey(updated.session_id) });
     },

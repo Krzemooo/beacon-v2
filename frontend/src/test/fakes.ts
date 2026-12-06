@@ -77,7 +77,7 @@ export function session(overrides: Partial<SessionSummary> = {}): SessionSummary
     first_seen_at: "2026-11-21T12:00:00Z",
     last_event_at: "2026-11-21T12:00:00Z",
     last_event_received_at: "2026-11-21T12:00:00Z",
-    project_id: null,
+    project_id: "p1",
     git_remote: null,
     git_branch: null,
     git_head: null,

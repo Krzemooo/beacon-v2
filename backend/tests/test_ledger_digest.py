@@ -15,7 +15,7 @@ from beacon.ledger.digest import FENCE_BEGIN, FENCE_END, DigestInputs, DigestLin
 from beacon.main import create_app
 from beacon.models import Project
 from tests.board_helpers import fetch, run_db
-from tests.conftest import auth_for, make_event
+from tests.conftest import auth_for, make_event, post_event, unlink_session
 from tests.ledger_helpers import (
     REMOTE,
     body,
@@ -223,8 +223,12 @@ def test_session_start_shows_the_digest(digest_client: TestClient, settings: Set
     assert "(nothing new since your last read)" in _context(_hook(digest_client, later))
 
 
-def test_no_project_no_digest(digest_client: TestClient) -> None:
-    event = make_event(session_id="s-x", hook_event_name="SessionStart", status="idle")
+def test_no_project_no_digest(digest_client: TestClient, settings: Settings) -> None:
+    post_event(digest_client, session_id="s-x", hook_event_name="SessionStart", status="idle")
+    unlink_session(settings, "s-x")  # its repo was let go: it belongs to no project
+    event = make_event(
+        session_id="s-x", hook_event_name="SessionStart", status="idle", git_remote=None
+    )
     assert _hook(digest_client, event).status_code == 204
 
 
@@ -276,25 +280,40 @@ def test_the_stop_nudge_comes_once(nudge_client: TestClient) -> None:
     assert _hook(nudge_client, stop).status_code == 204  # too little work yet
 
     for _ in range(2):
-        nudge_client.post("/events", json=(e := make_event(session_id="s-1")), headers=auth_for(e))
+        nudge_client.post(
+            "/events",
+            json=(e := make_event(session_id="s-1", git_remote=REMOTE)),
+            headers=auth_for(e),
+        )
     text = _context(
-        _hook(nudge_client, make_event(session_id="s-1", hook_event_name="Stop", status="idle"))
+        _hook(
+            nudge_client,
+            make_event(session_id="s-1", git_remote=REMOTE, hook_event_name="Stop", status="idle"),
+        )
     )
     assert text.startswith("[Beacon] Before stopping")
-    again = make_event(session_id="s-1", hook_event_name="Stop", status="idle")
+    again = make_event(session_id="s-1", git_remote=REMOTE, hook_event_name="Stop", status="idle")
     assert _hook(nudge_client, again).status_code == 204
 
 
 def test_no_nudge_after_writing_or_on_a_continued_stop(nudge_client: TestClient) -> None:
     token = world(nudge_client)
     for _ in range(3):
-        nudge_client.post("/events", json=(e := make_event(session_id="s-1")), headers=auth_for(e))
+        nudge_client.post(
+            "/events",
+            json=(e := make_event(session_id="s-1", git_remote=REMOTE)),
+            headers=auth_for(e),
+        )
     continued = make_event(
-        session_id="s-1", hook_event_name="Stop", status="idle", stop_hook_active=True
+        session_id="s-1",
+        git_remote=REMOTE,
+        hook_event_name="Stop",
+        status="idle",
+        stop_hook_active=True,
     )
     assert _hook(nudge_client, continued).status_code == 204
     nudge_client.post(URL, json=body(), headers=s_headers(token))
-    stop = make_event(session_id="s-1", hook_event_name="Stop", status="idle")
+    stop = make_event(session_id="s-1", git_remote=REMOTE, hook_event_name="Stop", status="idle")
     assert _hook(nudge_client, stop).status_code == 204
 
 

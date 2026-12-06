@@ -262,11 +262,19 @@ def _minute(minute: int) -> datetime:
     return datetime(2026, 11, 30, 12, minute, tzinfo=UTC)
 
 
+# 0022 deletes the sessions that belong to no project, so the sessions the tests
+# below carry across it belong to this one.
+OLD_PROJECT = (
+    "INSERT INTO projects (project_id, slug, name, created_at) "
+    "VALUES ('p-old', 'old', 'Old', now())"
+)
+
+
 def _old_session(session_id: str) -> str:
     return (
         "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
-        f"last_event_at, last_event_received_at) VALUES ('{session_id}', 'mac-mini', "
-        "'claude-code', 'idle', now(), now(), now())"
+        "last_event_at, last_event_received_at, project_id) VALUES "
+        f"('{session_id}', 'mac-mini', 'claude-code', 'idle', now(), now(), now(), 'p-old')"
     )
 
 
@@ -310,6 +318,7 @@ BACKFILLED = [
 
 def _insert_old_turns(settings: Settings) -> None:
     """Sessions and events as they were before 0018, one case per session."""
+    execute(settings, OLD_PROJECT)
     for session_id, *_ in BACKFILLED:
         execute(settings, _old_session(session_id))
     for statement in (
@@ -466,11 +475,13 @@ def test_a_batched_backfill_of_generated_history_matches_an_independent_oracle(
     events = _random_old_events(random.Random(18), len(session_ids))
     run_migrations(settings.database_url, "0017", downgrade=True)
     try:
+        execute(settings, OLD_PROJECT)
         execute(
             settings,
             "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
-            "last_event_at, last_event_received_at) SELECT s, 'mac-mini', 'claude-code', "
-            "'idle', now(), now(), now() FROM unnest(CAST(:ids AS text[])) AS s",
+            "last_event_at, last_event_received_at, project_id) SELECT s, 'mac-mini', "
+            "'claude-code', 'idle', now(), now(), now(), 'p-old' "
+            "FROM unnest(CAST(:ids AS text[])) AS s",
             ids=session_ids,
         )
         execute(
@@ -633,11 +644,12 @@ def _directive(settings: Settings, directive_id: str, kind: str) -> None:
 
 
 def _old_session_for_directives(settings: Settings) -> None:
+    execute(settings, OLD_PROJECT)
     execute(
         settings,
         "INSERT INTO sessions (session_id, machine, tool, status, first_seen_at, "
-        "last_event_at, last_event_received_at) VALUES ('s', 'm', 'claude-code', 'idle', "
-        "now(), now(), now())",
+        "last_event_at, last_event_received_at, project_id) VALUES ('s', 'm', 'claude-code', "
+        "'idle', now(), now(), now(), 'p-old')",
     )
 
 
@@ -666,3 +678,124 @@ def test_downgrading_past_operator_messages_deletes_only_them(settings: Settings
         run_migrations(settings.database_url, "head")
     # Back at head, a reply can be stored again.
     _directive(settings, "reply-at-head", "operator_message")
+
+
+# --- 0022: only sessions that belong to a project are kept ----------------------
+
+
+def _unlinked_session(
+    settings: Settings, session_id: str, remote: str | None, cwd: str, first: int, last: int
+) -> None:
+    execute(
+        settings,
+        "INSERT INTO sessions (session_id, machine, tool, status, cwd, git_remote, first_seen_at, "
+        "last_event_at, last_event_received_at) VALUES (:id, 'mac-mini', 'claude-code', 'idle', "
+        ":cwd, :remote, :first, :last, :last)",
+        id=session_id,
+        cwd=cwd,
+        remote=remote,
+        first=_minute(first),
+        last=_minute(last),
+    )
+
+
+def _task(settings: Settings, task_id: str, status: str, session_id: str, *, live: bool) -> None:
+    execute(
+        settings,
+        "INSERT INTO tasks (task_id, title, brief, status, created_at, updated_at, "
+        "created_by_kind, created_by_id) VALUES (:id, 't', 'b', :status, now(), now(), "
+        "'human', 'owner')",
+        id=task_id,
+        status=status,
+    )
+    execute(
+        settings,
+        "INSERT INTO assignments (assignment_id, task_id, session_id, machine, claimed_at, "
+        "released_at, outcome) VALUES (:a, :id, :session, 'mac-mini', now(), "
+        "CASE WHEN :live THEN NULL ELSE now() END, CASE WHEN :live THEN NULL ELSE 'review' END)",
+        a=f"a-{task_id}",
+        id=task_id,
+        session=session_id,
+        live=live,
+    )
+
+
+def _window(settings: Settings, source_id: str, session_id: str | None, kind: str) -> None:
+    execute(
+        settings,
+        "INSERT INTO embeddings (source_kind, source_id, chunk_no, session_id, content, "
+        "content_sha256, source_at, created_at) VALUES (:kind, :id, 0, :session, :id, :id, "
+        "now(), now())",
+        kind=kind,
+        id=source_id,
+        session=session_id,
+    )
+
+
+def _column(settings: Settings, sql: str) -> list[object]:
+    return [row[0] for row in fetch(settings, sql)]
+
+
+def test_sessions_of_no_project_are_purged_and_their_repos_remembered(settings: Settings) -> None:
+    run_migrations(settings.database_url, "0021", downgrade=True)
+    try:
+        execute(settings, OLD_PROJECT)
+        execute(settings, _old_session("kept"))  # belongs to a project
+        # Two sessions of one repo, one of another, one with no repo at all.
+        _unlinked_session(settings, "a", "github.com/ex/gone", "/work/a", 1, 5)
+        _unlinked_session(settings, "b", "github.com/ex/gone", "/work/b", 3, 9)
+        _unlinked_session(settings, "c", "github.com/ex/other", "/work/c", 2, 2)
+        _unlinked_session(settings, "bare", None, "/work/bare", 4, 4)
+        for event_id, session_id in [
+            ("e-kept", "kept"),
+            ("e-a1", "a"),
+            ("e-a2", "a"),
+            ("e-b", "b"),
+        ]:
+            execute(settings, _old_event(event_id, session_id, "Stop", "done", 1))
+        execute(settings, _old_event("e-c", "c", "Stop", "done", 1))
+        # The board: a task held by an unlinked session goes back in the queue (its
+        # assignment is deleted with the session, and a held task with no lease
+        # would be stuck); one held by a kept session, and finished work, stay.
+        _task(settings, "held", "in_progress", "a", live=True)
+        _task(settings, "finished", "review", "a", live=False)
+        _task(settings, "mine", "in_progress", "kept", live=True)
+        for directive_id, session_id in [("d-a", "a"), ("d-kept", "kept")]:
+            execute(
+                settings,
+                "INSERT INTO directives (directive_id, session_id, kind, payload, created_at, "
+                "created_by_kind, created_by_id, expires_at) VALUES (:id, :session, "
+                "'operator_message', '{}', now(), 'human', 'owner', now() + interval '1 hour')",
+                id=directive_id,
+                session=session_id,
+            )
+        # Derived data of the deleted events is deleted too, the rest stays.
+        _window(settings, "e-a1", "a", "transcript_window")
+        _window(settings, "e-kept", "kept", "transcript_window")
+        _window(settings, "task-result", None, "task_result")
+
+        run_migrations(settings.database_url, "head")
+
+        assert _column(settings, "SELECT session_id FROM sessions") == ["kept"]
+        assert _column(settings, "SELECT event_id FROM events") == ["e-kept"]
+        assert dict(fetch(settings, "SELECT task_id, status FROM tasks")) == {
+            "held": "queued",
+            "finished": "review",
+            "mine": "in_progress",
+        }
+        assert _column(settings, "SELECT assignment_id FROM assignments") == ["a-mine"]
+        assert _column(settings, "SELECT directive_id FROM directives") == ["d-kept"]
+        assert sorted(_column(settings, "SELECT source_id FROM embeddings")) == [
+            "e-kept",
+            "task-result",
+        ]
+        remotes = fetch(settings, "SELECT * FROM seen_remotes ORDER BY remote_url_normalized")
+        assert [
+            (r.remote_url_normalized, r.first_seen_at, r.last_seen_at, r.event_count, r.example_cwd)
+            for r in remotes
+        ] == [
+            ("github.com/ex/gone", _minute(1), _minute(9), 3, "/work/b"),
+            ("github.com/ex/other", _minute(2), _minute(2), 1, "/work/c"),
+        ]
+    finally:
+        run_migrations(settings.database_url, "head")

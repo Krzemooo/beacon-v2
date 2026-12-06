@@ -4,7 +4,9 @@ A project owns repositories (normalised git remotes). A session belongs to a
 project when its remote belongs to that project; the mapping is stored on
 the session (``sessions.project_id``) and kept up to date in both directions:
 an event carrying a known remote sets it, and adding or removing a repo
-backfills or clears it for sessions already seen.
+backfills or clears it for sessions already seen. Beacon keeps only sessions
+of a project (ingest drops the first event of any other), so the repos that
+sent such events are remembered in ``seen_remotes`` (``record_seen_remote``).
 
 Every function takes the acting ``Principal``, writes one audit row, and
 never commits: the caller (an HTTP route today, a chat action later) owns
@@ -21,10 +23,11 @@ back.
 import re
 import secrets
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit
@@ -38,7 +41,7 @@ from beacon.domain.status import (
     StaleThresholds,
 )
 from beacon.errors import Conflict, Invalid, NotFound, Unprocessable
-from beacon.models import AgentSession, Project, ProjectRepo
+from beacon.models import AgentSession, Project, ProjectRepo, SeenRemote
 from beacon.realtime.bus import notify, notify_ref
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -282,6 +285,44 @@ async def remove_repo(db: AsyncSession, actor: Principal, slug: str, remote_url:
     await _announce_sessions(db, list(changed))
     audit.record(
         db, actor, "project.repo_remove", target=project.project_id, payload={"remote": remote}
+    )
+
+
+async def record_seen_remote(
+    db: AsyncSession, remote: str, *, cwd: str | None, at: datetime
+) -> None:
+    """Note one event from a repository that belongs to no project, so the
+    panel can list it as unassigned (the caller commits).
+
+    One upsert statement: Postgres increments the count under the row's lock,
+    so events arriving at once are all counted. ``at`` is Beacon's clock; the
+    cwd kept is the one of the newest event.
+    """
+    new = insert(SeenRemote).values(
+        remote_url_normalized=remote,
+        first_seen_at=at,
+        last_seen_at=at,
+        event_count=1,
+        example_cwd=cwd,
+    )
+    excluded = new.excluded  # Postgres's name for the row we tried to insert
+    await db.execute(
+        new.on_conflict_do_update(
+            index_elements=[SeenRemote.remote_url_normalized],
+            set_={
+                "event_count": SeenRemote.event_count + 1,
+                "last_seen_at": func.greatest(SeenRemote.last_seen_at, excluded.last_seen_at),
+                # An event received out of order counts, but does not take
+                # over the "latest" cwd.
+                "example_cwd": case(
+                    (
+                        SeenRemote.last_seen_at <= excluded.last_seen_at,
+                        func.coalesce(excluded.example_cwd, SeenRemote.example_cwd),
+                    ),
+                    else_=SeenRemote.example_cwd,
+                ),
+            },
+        )
     )
 
 

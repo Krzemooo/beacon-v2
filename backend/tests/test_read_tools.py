@@ -33,8 +33,9 @@ def test_list_sessions_is_fenced_and_has_no_tmux(settings: Settings) -> None:
 
 
 def test_done_sessions_are_left_out_unless_asked(settings: Settings) -> None:
-    add_session(settings, "live")
-    add_session(settings, "ended", status=SessionStatus.DONE)
+    add_project(settings, "p1", "demo")
+    add_session(settings, "live", project_id="p1")
+    add_session(settings, "ended", project_id="p1", status=SessionStatus.DONE)
     ids = [i["session_id"] for i in _inner(run_tool(settings, "list_sessions"))["items"]]  # type: ignore[attr-defined]
     assert ids == ["live"]
     every = _inner(run_tool(settings, "list_sessions", '{"include_done": true}'))["items"]
@@ -42,8 +43,9 @@ def test_done_sessions_are_left_out_unless_asked(settings: Settings) -> None:
 
 
 def test_list_sessions_pages_at_the_size_cap(settings: Settings) -> None:
+    add_project(settings, "p1", "demo")
     for n in range(80):
-        add_session(settings, f"session-{n:03}-" + "x" * 150)
+        add_session(settings, f"session-{n:03}-" + "x" * 150, project_id="p1")
         add_event(settings, f"session-{n:03}-" + "x" * 150, "m" * 400)
     first = run_tool(settings, "list_sessions")
     assert len(first.content) <= fence.MAX_TOOL_CHARS
