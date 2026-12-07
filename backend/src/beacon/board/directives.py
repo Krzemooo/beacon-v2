@@ -200,9 +200,10 @@ async def next_for(db: AsyncSession, session_id: str, hook: str, now: datetime) 
     )
 
 
-async def claim(db: AsyncSession, directive_id: str, event_id: str, now: datetime) -> bool:
-    """Mark one directive delivered by this event. False if someone else
-    took it (or cancelled it) first: the conditional UPDATE decides."""
+async def claim(db: AsyncSession, directive_id: str, event_id: str | None, now: datetime) -> bool:
+    """Mark one directive delivered by this event (``None``: by a tool call,
+    not a hook). False if someone else took it (or cancelled it) first: the
+    conditional UPDATE decides."""
     claimed = await db.scalar(
         update(Directive)
         .where(
