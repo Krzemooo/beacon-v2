@@ -892,7 +892,8 @@ a version tag `vX.Y.Z` publishes that tag. Skip `docker compose build`, set
 `BEACON_IMAGE=ghcr.io/krzemooo/beacon-v2:latest` in `.env`, and update by hand with
 `docker compose pull app worker && docker compose up -d --no-build`. Nothing pulls on its own.
 `latest` moves with `main` and the app migrates the database when it starts, so back up first
-or pin a `sha-…` tag when the data matters.
+(`docker/backup.sh`) or pin a `sha-…` tag when the data matters. Backups, the restore test, log
+rotation and the automated acceptance checks: [`docs/operations.md`](docs/operations.md).
 
 **Connect a machine.** Open **Machines → Add machine** in the panel and run the command it shows
 on that machine (it needs `curl` and `python3`). If the machine cannot resolve or trust Beacon's name

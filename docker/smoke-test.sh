@@ -541,6 +541,18 @@ expect_code 401 "${WS_UPGRADE[@]}" "$URL/api/agent/ws"
 expect_code 403 "${WS_UPGRADE[@]}" -H "Authorization: Bearer $MACHINE_TOKEN" "$URL/api/agent/ws"
 curl -fsS -b "$JAR" "$URL/api/machines" | grep -q '"agent":{"enabled":false,"available":false'
 
+step "the automated acceptance items (scripts/acceptance.sh) pass against this stack"
+BEACON_URL="$URL" BEACON_PASSWORD="$PASSWORD" scripts/acceptance.sh
+
+step "a backup restores into a throwaway database (docker/backup.sh, docker/restore-test.sh)"
+BACKUPS=$(mktemp -d)
+# The scripts run plain `docker compose`: these variables point it at this smoke project.
+export COMPOSE_PROJECT_NAME=beacon-smoke COMPOSE_ENV_FILES="$ENV_FILE"
+BEACON_BACKUP_DIR="$BACKUPS" docker/backup.sh
+BEACON_BACKUP_DIR="$BACKUPS" docker/restore-test.sh
+rm -rf "$BACKUPS"
+unset COMPOSE_PROJECT_NAME COMPOSE_ENV_FILES
+
 step "a stopped worker does not make the app unhealthy"
 compose stop worker
 expect_code 200 "$URL/api/health"

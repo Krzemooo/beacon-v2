@@ -165,6 +165,9 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 - `docker/smoke-test.sh` starts the built image with Compose and checks it, in CI and locally.
 - `.github/workflows/image.yml` publishes the image for amd64 and arm64 to the GitHub container
   registry after CI is green on `main`, and for version tags, so Compose can pull instead of build.
+- `docker/backup.sh` and `docker/restore-test.sh` dump the database and prove the dump restores,
+  `scripts/acceptance.sh` runs the automated acceptance items, and Compose rotates the logs
+  ([`docs/operations.md`](docs/operations.md)). The smoke test runs all three.
 
 ## Next: merged but not yet connected
 
@@ -205,10 +208,9 @@ system can support.
 
 ### Deployment and the release
 
-- Operator documentation, backup and restore scripts, log rotation in Compose.
-- An upgrade path between versions, a changelog and a release workflow.
-- An acceptance checklist run once on the whole system, against the running image, with a real
-  model endpoint, a real knowledge base and real agent sessions.
+- A changelog and a release workflow, on top of the upgrade notes in [`docs/operations.md`](docs/operations.md).
+- The manual part of the acceptance checklist, run once on the whole system against the running
+  image, with a real model endpoint, a real knowledge base and real agent sessions.
 - The version number: the backend still says `0.1.0`.
 
 ## Non-goals
