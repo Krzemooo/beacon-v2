@@ -45,6 +45,11 @@ is made, and a file that is not valid JSON, or already has a `beacon` server thi
 write, makes the install stop before it changes anything. Start a new omp session afterwards.
 Everything about omp is in [`docs/omp.md`](../docs/omp.md).
 
+If the machine cannot resolve or trust the name Beacon is configured with (`BEACON_PUBLIC_URL`), type
+the address it should use in the address field of **Machines → Add machine**, an IP for example.
+The command then starts the installer with `BEACON_INSTALL_URL=<address>`, and the machine downloads
+the reporter from, and reports to, that address.
+
 ### Updating a machine's reporter
 
 The reporter is a file in `~/.beacon`, so a machine keeps the version it was installed with until
