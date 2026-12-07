@@ -52,10 +52,19 @@ x-beacon-env: &beacon-env
   # Addresses of reverse proxies whose X-Forwarded-For uvicorn trusts.
   FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
 
+# Docker keeps a container's log forever by default and fills the disk of a long-lived host. Keep
+# the last 30 MB per service (3 files of 10 MB); `docker compose logs` shows only these.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   db:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-beacon}
       POSTGRES_DB: ${POSTGRES_DB:-beacon}
@@ -74,6 +83,7 @@ services:
     # The published image (see .env.example) or, by default, the one `docker compose build` makes.
     image: ${BEACON_IMAGE:-beacon:local}
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       db:
         condition: service_healthy
@@ -86,6 +96,7 @@ services:
   worker:
     image: ${BEACON_IMAGE:-beacon:local}
     restart: unless-stopped
+    logging: *default-logging
     command: ["beacon-worker"]
     depends_on:
       app:
@@ -134,6 +145,7 @@ services:
     # Pinned: a tracing store should not change under the data in it.
     image: arizephoenix/phoenix:22.1.0
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       db:
         condition: service_healthy
