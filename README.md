@@ -783,7 +783,7 @@ released or deployed.
 | omp (oh-my-pi) sessions | ✅ Merged, opt-in | `install --omp` sets up an extension that reports through the same reporter, and Beacon's MCP server. Notes, digests, (opt-in) task briefs and replies reach omp sessions; no permission grants or answers to omp's approval prompts. [`docs/omp.md`](docs/omp.md) |
 | Replies to a session from the panel | ✅ Merged, opt-in | A reply is delivered on the session's next hook. An idle omp or Claude Code session is woken with one constant message, so the reply arrives within seconds; it needs `BEACON_DIRECTIVES=1` or `BEACON_OMP_DIRECTIVES=1` on the machine. [`docs/board.md`](docs/board.md#replying-to-a-session) |
 | Adapters for further agent CLIs | 🔜 Planned | Claude Code and omp are wired. The ledger already takes entries from any agent. |
-| Packaging, upgrade path, operator docs, a release | 🔜 Planned | The backend's version is still `0.1.0`. |
+| Packaging, upgrade path, operator docs, a release | 🟡 Mostly merged | Version `2.0.0` is set, a version tag publishes the image and a GitHub release, and backups, the restore test and the acceptance script exist. The tag itself waits for the manual acceptance run. |
 | Panel redesign: dark shell, summary tiles, session detail page, Tasks lanes with leases, Chat, Review | ✅ Merged | Checked by tests, a build and a headless browser against a fake API; not yet against a live deployment. |
 
 The full list, with pull request numbers, non-goals and open questions: [`ROADMAP.md`](ROADMAP.md).

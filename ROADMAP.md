@@ -208,10 +208,11 @@ system can support.
 
 ### Deployment and the release
 
-- A changelog and a release workflow, on top of the upgrade notes in [`docs/operations.md`](docs/operations.md).
+- A changelog. A release workflow and the version number (`2.0.0`) are in; a version tag publishes
+  the image and a GitHub release ([`docs/operations.md`](docs/operations.md#cut-a-release)).
 - The manual part of the acceptance checklist, run once on the whole system against the running
-  image, with a real model endpoint, a real knowledge base and real agent sessions.
-- The version number: the backend still says `0.1.0`.
+  image, with a real model endpoint, a real knowledge base and real agent sessions. The release
+  tag waits for it.
 
 ## Non-goals
 

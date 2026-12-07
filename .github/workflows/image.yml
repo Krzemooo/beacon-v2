@@ -3,7 +3,9 @@ name: Publish image
 # Builds the Beacon image for amd64 and arm64 and pushes it to the GitHub container registry, so
 # `docker compose` can pull it instead of building (README, "Quick start"). It publishes
 #   - `latest` and `sha-<commit>` after CI went green on a push to main, and
-#   - `vX.Y.Z` (plus `sha-<commit>`) when a version tag is pushed.
+#   - `vX.Y.Z` (plus `sha-<commit>`) when a version tag is pushed, after the tag is checked against
+#     the version in backend/pyproject.toml and frontend/package.json, and then a GitHub release
+#     for that tag.
 # A pull request never publishes anything.
 on:
   workflow_run:
@@ -42,6 +44,18 @@ jobs:
           # After a workflow_run the default checkout is the tip of main, which can be newer than
           # the commit CI tested. Build the tested one.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      # A tag that disagrees with the version in the code would publish an image whose
+      # /api/health says another version than its tag. Refuse it before anything is pushed.
+      - name: The tag matches the version of the code
+        if: github.ref_type == 'tag'
+        run: |
+          code=$(python3 -c 'import tomllib; print(tomllib.load(open("backend/pyproject.toml", "rb"))["project"]["version"])')
+          panel=$(python3 -c 'import json; print(json.load(open("frontend/package.json"))["version"])')
+          if [ "${GITHUB_REF_NAME}" != "v${code}" ] || [ "${code}" != "${panel}" ]; then
+            echo "tag ${GITHUB_REF_NAME}, backend ${code}, panel ${panel}: they must read v<version>, <version>, <version>" >&2
+            exit 1
+          fi
 
       - name: Name the commit
         id: rev
@@ -82,3 +96,25 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # A version tag also becomes a GitHub release, once its image is in the registry. The notes are
+  # GitHub's own list of the merged pull requests since the previous tag.
+  release:
+    needs: publish
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}"
+          # A tag with a suffix (v2.1.0-rc.1) is a pre-release.
+          case "${TAG}" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" --verify-tag --generate-notes \
+            --title "Beacon ${TAG#v}" ${pre} \
+            --notes "Image (amd64 and arm64): \`${image}\`. Upgrade notes: docs/operations.md. Back up before you upgrade."

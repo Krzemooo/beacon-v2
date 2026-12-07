@@ -123,3 +123,25 @@ an unknown API path is a real 404 and that `/install.sh` is a script. With the p
 checks that the three actions which start or type into a session cannot be set to `auto`, and that
 the install command names the address you used. It changes nothing, and exits non-zero if
 anything failed. `docker/smoke-test.sh` runs it on every change.
+
+## Cut a release
+
+A release is a version tag; `.github/workflows/image.yml` does the rest. Check the running image first,
+with `scripts/acceptance.sh` (above) and the manual items of the checklist: a real model endpoint, a real
+knowledge base and real agent sessions.
+
+1. Set the same `X.Y.Z` in `backend/pyproject.toml` (and its entry in `backend/uv.lock`) and in
+   `frontend/package.json` and `package-lock.json`, and merge it to `main`. `/api/health` reports the
+   backend's version.
+2. Tag the merged commit and push the tag:
+
+   ```bash
+   git tag -a vX.Y.Z -m "Beacon X.Y.Z" && git push origin vX.Y.Z
+   ```
+
+3. The workflow refuses a tag that is not `v<version>` of both manifests, publishes the amd64 and arm64
+   image as `ghcr.io/<owner>/beacon-v2:vX.Y.Z`, then creates the GitHub release with generated notes.
+   A tag with a suffix (`v2.1.0-rc.1`) is marked a pre-release.
+
+To run a release on a host, pin it: `BEACON_IMAGE=ghcr.io/<owner>/beacon-v2:vX.Y.Z` in `.env`, then
+the upgrade steps above (back up first).
