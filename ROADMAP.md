@@ -1,7 +1,7 @@
 # Beacon roadmap
 
 Where Beacon v2 stands, what comes next, and what it will deliberately not become.
-State as of **2026-12-03**, on `main`. For what Beacon is, see the [README](README.md).
+State as of **2026-12-06**, on `main`. For what Beacon is, see the [README](README.md).
 
 **Contents:** [Principles](#principles) · [At a glance](#at-a-glance) ·
 [Done](#done-merged-on-main) · [Next](#next-merged-but-not-yet-connected) ·
@@ -53,11 +53,14 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
 | **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control, chat wiring or installer yet | #17 |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for further agent CLIs (omp is done, see below) | 📋 Planned | |
-| **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged: worker service, health, smoke test, published image) | #5, #8 |
+| **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged: worker service, health, smoke test, published image) | #5, #8, #48 |
 | **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
 | **LLM traces** | Phoenix as an optional compose profile, a script for its API keys, and a read-only Audit → LLM calls tab over the calls the model proxy traced ([`docs/observability.md`](docs/observability.md)) | ✅ Merged | |
 | **omp sessions** | omp (oh-my-pi) sessions report through an extension that runs the same reporter ([`docs/omp.md`](docs/omp.md)) | ✅ Merged, opt-in | #41 |
 | **Replies to a session** | Answer a session from its page or from the task that holds it; an idle omp or Claude Code session is woken so the reply arrives within seconds ([`docs/board.md`](docs/board.md#replying-to-a-session)) | ✅ Merged, opt-in | #43, #45, #46 |
+| **Shared KB pages** | Pages a project opts in reach delegates as a task knowledge pack and an on-demand search; the project's Knowledge tab shows what is kept ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #49, #50, #51 |
+| **Panel on a phone** | Tab bar, session cards and tables as cards up to 860 px wide | ✅ Merged | #52 |
+| **Project-only sessions** | Beacon stores only sessions whose repository belongs to a project; other repositories are offered as unassigned, not stored | ✅ Merged | #53 |
 
 ## Done (merged on `main`)
 
@@ -140,6 +143,20 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
   that holds it; the reply is delivered on the session's next hook. **#45, #46** An idle omp or
   Claude Code session is woken with one constant message, so the reply arrives within seconds
   ([`docs/board.md`](docs/board.md#replying-to-a-session)).
+
+### KB sharing, phone panel and project-only sessions (2026-12-04 to 2026-12-06)
+
+- **#49 Shared KB pages for delegates.** Pages a project opts in are imported, handed to a task as
+  a knowledge pack and searchable on demand, for hosted and local models alike
+  ([`docs/kb.md`](docs/kb.md)). **#50** The pack hands over whole chunks and matches a long brief by
+  any of its words. **#51** The project's **Knowledge** tab shows what Beacon keeps.
+- **#48** The image is published for amd64 and arm64 to the GitHub container registry.
+- **#52 The panel on a phone.** Up to 860 px wide: a tab bar, session cards, tables as cards.
+- **#53 Only sessions of a project are kept.** An event whose repository belongs to no project is
+  answered with 204 and not stored; the repository is remembered in `seen_remotes` and offered under
+  **Unassigned repos**. `GET /api/sessions` hides sessions without a project unless
+  `?include_unlinked=true`. The migration deletes the sessions stored earlier without a project.
+  The install command can carry another address than `BEACON_PUBLIC_URL` (an IP, say).
 
 ### Deployment groundwork already in
 
