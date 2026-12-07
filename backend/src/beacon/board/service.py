@@ -300,6 +300,58 @@ async def assign_task(
     settings: Settings,
     knowledge: str | None = None,
 ) -> Task:
+    """Lease a queued task to one session, on behalf of the operator or the
+    orchestrator (``_assign`` has the checks)."""
+    _check_actor(actor)
+    task, _ = await _assign(db, actor, task_id, session_id, settings=settings, knowledge=knowledge)
+    return task
+
+
+async def claim_task(
+    db: AsyncSession,
+    session: Principal,
+    task_id: str,
+    *,
+    settings: Settings,
+    knowledge: str | None = None,
+) -> tuple[Task, Directive]:
+    """A session takes a queued task for itself (MCP ``task_claim``).
+
+    The session may take only a task pinned to its own machine, and only one
+    without tool grants: handing out tools is the operator's decision alone
+    (``_check_tools_actor``). Everything else ``assign_task`` checks applies
+    too. The brief is delivered at once, as the returned directive, because
+    the session asked for it. Needs the board switched on: without briefs
+    there would be nothing to hand over.
+    """
+    if session.kind != "session" or session.session_id is None:
+        raise Forbidden("only a session can claim a task")
+    if not settings.directives_enabled:
+        raise Conflict("the board is switched off on this server")
+    task, directive = await _assign(
+        db,
+        session,
+        task_id,
+        session.session_id,
+        settings=settings,
+        knowledge=knowledge,
+        claimed_by_session=True,
+    )
+    if directive is None:  # not reachable with directives on; keeps the type honest
+        raise Conflict("the brief could not be queued")
+    return task, directive
+
+
+async def _assign(
+    db: AsyncSession,
+    actor: Principal,
+    task_id: str,
+    session_id: str,
+    *,
+    settings: Settings,
+    knowledge: str | None = None,
+    claimed_by_session: bool = False,
+) -> tuple[Task, Directive | None]:
     """Lease a queued task to one session.
 
     ``knowledge`` is text the caller chose to go with the brief (the pack of
@@ -313,8 +365,13 @@ async def assign_task(
     'queued'``) that must return one row, backed by two partial unique
     indexes, so of two concurrent assigns exactly one wins.
     """
-    _check_actor(actor)
     task = await lock_task(db, task_id)
+    if claimed_by_session and (task.machine is None or task.machine != actor.machine_name):
+        # Not "wrong machine": work pinned elsewhere, or to nobody, is simply
+        # not visible to this session, so nothing can be learned about it.
+        raise NotFound(f"no task {task_id!r} for this machine")
+    if claimed_by_session and task.permitted_tools:
+        raise Forbidden("this task carries tool grants: the operator assigns it")
     if task.status is not TaskStatus.QUEUED:
         raise Conflict(f"only a queued task can be assigned (this one is {task.status.value})")
 
@@ -372,16 +429,37 @@ async def assign_task(
             )
             db.add(assignment)
             await db.flush()
-            await _on_assigned(
+            directive = await _on_assigned(
                 db, actor, task, assignment, settings=settings, now=now, knowledge=knowledge
             )
     except IntegrityError:
         raise Conflict("the task or the session was assigned at the same moment") from None
 
     await db.refresh(task)
-    audit.record(db, actor, "task.assign", target=task_id, payload={"session_id": session_id})
+    if claimed_by_session and directive is not None:
+        await _deliver_now(db, task, assignment, directive, now)
+    audit.record(
+        db,
+        actor,
+        "task.claim" if claimed_by_session else "task.assign",
+        target=task_id,
+        payload={"session_id": session_id},
+    )
     await announce(db, task)
-    return task
+    return task, directive
+
+
+async def _deliver_now(
+    db: AsyncSession, task: Task, assignment: Assignment, directive: Directive, now: datetime
+) -> None:
+    """Count the brief as delivered: a claiming session gets it in its own
+    tool result, so no hook has to carry it, and a hook that did would hand
+    the same brief over twice."""
+    await directives.claim(db, directive.directive_id, None, now)
+    assignment.delivered_at = now
+    task.status = TaskStatus.IN_PROGRESS
+    task.updated_at = now
+    await db.flush()
 
 
 async def _on_assigned(
@@ -393,9 +471,10 @@ async def _on_assigned(
     settings: Settings,
     now: datetime,
     knowledge: str | None,
-) -> None:
+) -> Directive | None:
     """What else an assignment creates: the brief to deliver (when
-    directives are on) and the tool grants (when the task has an allowlist)."""
+    directives are on; it is returned) and the tool grants (when the task has
+    an allowlist)."""
     # A withdrawal still waiting from an earlier attempt of this task on this
     # session would now contradict the new brief.
     await directives.cancel(
@@ -405,7 +484,7 @@ async def _on_assigned(
         session_id=assignment.session_id,
         kinds=[DirectiveKind.WITHDRAW_TASK],
     )
-    await directives.queue(
+    directive = await directives.queue(
         db,
         actor,
         DirectiveKind.ASSIGN_TASK,
@@ -437,6 +516,7 @@ async def _on_assigned(
                 )
             )
         await db.flush()
+    return directive
 
 
 async def end_attempt(

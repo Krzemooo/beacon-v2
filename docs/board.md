@@ -211,23 +211,42 @@ an omp session keeps its own approval modes, and Beacon never answers its permis
 `answer_permission` cannot answer the prompt already on screen: that hook returned within seconds.
 It lets the session's next requests for that tool through.
 
-## Why workers get one MCP tool
+## What workers may do through MCP
 
 Beacon v1 kept worker sessions blind to the board: a session that could list tasks could also see
-everyone else's work. v2 adds exactly one tool, `task_report`, and keeps that property:
+everyone else's work. v2 gives a session three tools and keeps that property:
 
-- it needs the session principal (an enrolled machine's token plus one of that machine's own
+- **`task_list`** lists the queued tasks the operator **pinned to the caller's machine**, best
+  first (title, priority, project, dependency, attempts, and whether the session may claim it). It
+  never shows the brief, and never a task pinned to another machine or to none.
+- **`task_claim`** takes one of those tasks for the calling session (it needs the session
+  principal) and returns the brief, fenced as data like the one a hook delivers. The task goes
+  straight to `in_progress`, so no hook delivers the brief a second time. All the checks of an
+  assignment apply (the session is live, in the task's project, holds no other task, the task's
+  dependency is done and attempts remain). A task pinned to another machine, or to none, answers
+  "no task", exactly like an id that does not exist. A task with permitted tools cannot be
+  claimed: handing out tools stays with the operator.
+- **`task_report`** reports on the caller's own task.
+
+`task_list` and `task_claim` are offered only when briefs are on (`BEACON_DIRECTIVES_ENABLED`),
+because a claim hands a brief over. Work not pinned to a machine is handed out by you or by the
+orchestrator, never taken by a session.
+
+`task_report`:
+
+- needs the session principal (an enrolled machine's token plus one of that machine's own
   sessions), derived by the server;
-- it takes no task id: it acts on the caller's own live lease and nothing else;
+- takes no task id: it acts on the caller's own live lease and nothing else;
 - `done` always lands in `review`, so a human judges the result against the task's acceptance
   criteria;
-- the result is untrusted text: the panel shows it as plain text, never as markup;
-- every call is audited.
+- the result is untrusted text: the panel shows it as plain text, never as markup.
+
+Every call is audited as `mcp.<tool>`; a claim also writes `task.claim`.
 
 ## Audit
 
 Every write is one `audit` row stamped with its principal: `task.create`, `task.update`,
-`task.assign`, `task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.report`
-(the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
+`task.assign`, `task.claim` (the session), `task.release`, `task.status`, `task.grant`,
+`task.grant_revoke`, `task.report` (the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
 `session.message_cancel` (you), `session.message_deliver` (`system`), each naming the session and
 the message, never the text.

@@ -164,7 +164,8 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Permitted tools** are exact tool names, allow-only, tied to one live lease and short-lived.
   Only a human can set them.
 - **`done` lands in review.** A session reports with the MCP tool `task_report`; it takes no task
-  id and acts only on the caller's own lease. A human closes the work.
+  id and acts only on the caller's own lease. It may also list and claim the queued tasks pinned to
+  its own machine (`task_list`, `task_claim`), never other work. A human closes the work.
 - **Where the panel differs from the picture:** on a review card "a session" is plain text, not a
   link, because the server releases the lease when a task moves to review and the session is no
   longer known. The lease bar spans the server's own rule (the later of the claim and the
@@ -1002,8 +1003,9 @@ both off by default, each matched by a switch on the machine (`~/.beacon/env`), 
 | `BEACON_DIRECTIVES_ENABLED=true` | `BEACON_DIRECTIVES=1` | Assigning a task sends its brief to the session at its next `SessionStart` or `Stop`; taking a delivered task back tells the session at its next prompt. A reply you send to a session reaches it at its next `SessionStart`, `Stop` or prompt. |
 | `BEACON_PERMISSIONS_ENABLED=true` | `BEACON_PERMISSIONS=1` | While a session holds a task, its permission prompts for the task's *permitted tools* (exact names) are allowed for a short time: 30 min from the assignment (`BEACON_TOOL_GRANT_TTL_SECONDS`), or up to 10 min when you click **Allow** (`BEACON_PERMISSION_ANSWER_TTL_SECONDS`). |
 
-A session reports back with the MCP tool `task_report` (`done` lands in **review** for you to
-judge). The worker takes a task back from a session that ended or stayed quiet for its project's
+A session lists the queued tasks pinned to its machine with the MCP tool `task_list` and takes one
+with `task_claim` (the brief comes back in the answer); it reports back with `task_report` (`done`
+lands in **review** for you to judge). The worker takes a task back from a session that ended or stayed quiet for its project's
 staleness threshold (checked every `BEACON_LEASE_SWEEP_INTERVAL_SECONDS`), and a brief nobody
 picked up within `BEACON_DIRECTIVE_TTL_SECONDS` is refunded. Beacon cannot answer the permission
 prompt that is already on screen; a grant lets the session's next requests for that tool
