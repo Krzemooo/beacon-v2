@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import type { TaskSummary } from "../api/client";
 import { AssignDialog } from "../components/AssignDialog";
 import { ChevronDownIcon, PlusIcon } from "../components/icons";
@@ -12,7 +12,9 @@ import {
   CLOSED_VISIBLE,
   LANES,
   closedSummary,
+  filterByProject,
   groupByLane,
+  NO_PROJECT,
   useNow,
   useTasks,
   waitingOn,
@@ -23,13 +25,32 @@ export function TasksView() {
   const query = useTasks();
   const tasks = query.data ?? [];
   const sessions = new Map(useSessions().data?.map((s) => [s.session_id, s]));
-  const slugs = new Map(useProjects().data?.map((p) => [p.project_id, p.slug]));
+  const projects = useProjects().data ?? [];
+  const slugs = new Map(projects.map((p) => [p.project_id, p.slug]));
   const now = useNow();
   const [creating, setCreating] = useState(false);
   const [assigning, setAssigning] = useState<TaskSummary | null>(null);
   const [showOlder, setShowOlder] = useState(false);
+  const [params, setParams] = useSearchParams();
 
-  const lanes = groupByLane(tasks);
+  // The filter lives in the URL (?project=<slug> or ?project=_none), so a
+  // filtered board can be linked to or reloaded. It offers only projects that
+  // have tasks, so choosing one never shows an empty board; an unknown value
+  // in the URL is ignored.
+  const withTasks = new Set(tasks.map((t) => t.project_id));
+  const choices = projects.filter((p) => withTasks.has(p.project_id));
+  const hasUnassigned = withTasks.has(null);
+  const wanted = params.get("project");
+  const chosen = choices.find((p) => p.slug === wanted);
+  const filter =
+    chosen !== undefined
+      ? chosen.project_id
+      : wanted === NO_PROJECT && hasUnassigned && choices.length > 0
+        ? null
+        : undefined;
+  const shown = filterByProject(tasks, filter);
+
+  const lanes = groupByLane(shown);
   const byId = new Map(tasks.map((t) => [t.task_id, t]));
   const blocked = lanes["in progress"].filter((t) => t.status === "blocked").length;
   // The server lists closed work newest first: the first few stay in view and
@@ -59,6 +80,25 @@ export function TasksView() {
       {query.isPending && <p className="empty">Loading tasks…</p>}
       {query.data && tasks.length === 0 && !creating && (
         <p className="empty">No tasks yet. Create one and assign it to a running session.</p>
+      )}
+      {choices.length > 0 && (
+        <div className="board-toolbar">
+          <label className="inline-field">
+            Project
+            <select
+              value={filter === undefined ? "" : filter === null ? NO_PROJECT : (chosen?.slug ?? "")}
+              onChange={(e) => setParams(e.target.value === "" ? {} : { project: e.target.value })}
+            >
+              <option value="">All projects</option>
+              {choices.map((p) => (
+                <option key={p.project_id} value={p.slug}>
+                  {p.name}
+                </option>
+              ))}
+              {hasUnassigned && <option value={NO_PROJECT}>No project</option>}
+            </select>
+          </label>
+        </div>
       )}
       {tasks.length > 0 && (
         <div className="lanes">

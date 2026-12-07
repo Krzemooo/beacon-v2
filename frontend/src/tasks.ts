@@ -102,6 +102,20 @@ export function groupByLane(tasks: TaskSummary[]): Record<Column, TaskSummary[]>
   return lanes;
 }
 
+/** The URL value of the "tasks without a project" filter; no slug can look like it. */
+export const NO_PROJECT = "_none";
+
+/**
+ * The tasks of one project (`projectId`), of none (`null`), or all of them
+ * (`undefined`). Order is kept.
+ */
+export function filterByProject(
+  tasks: TaskSummary[],
+  projectId: string | null | undefined,
+): TaskSummary[] {
+  return projectId === undefined ? tasks : tasks.filter((t) => t.project_id === projectId);
+}
+
 /** Closed tasks shown before "Show N older". */
 export const CLOSED_VISIBLE = 3;
 

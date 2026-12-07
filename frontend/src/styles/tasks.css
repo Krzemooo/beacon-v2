@@ -22,6 +22,16 @@
   border-radius: var(--radius);
   overflow: hidden;
 }
+/* The project filter above the board takes a fixed height off the lanes. */
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  height: 2rem;
+  margin-bottom: 0.5rem;
+}
+.board-toolbar + .lanes {
+  height: calc(100vh - var(--topbar-height) - 5.75rem);
+}
 .lane {
   display: flex;
   flex-direction: column;
@@ -184,6 +194,9 @@
 @media (max-width: 1280px) {
   .lanes {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: auto;
+  }
+  .board-toolbar + .lanes {
     height: auto;
   }
   .lane-body {

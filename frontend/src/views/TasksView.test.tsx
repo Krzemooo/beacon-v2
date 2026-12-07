@@ -399,3 +399,63 @@ test("a dialog with no matching session says what to do", async () => {
   await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
+
+test("the project filter narrows every lane, offers only projects with tasks, and lives in the URL", async () => {
+  routeFetch({
+    "GET /api/tasks": () =>
+      json(200, [
+        task({ task_id: "a", title: "In demo", project_id: "p1" }),
+        task({ task_id: "b", title: "In other", project_id: "p2", status: "review" }),
+        task({ task_id: "c", title: "Loose", project_id: null }),
+      ]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () =>
+      json(200, [
+        project({ project_id: "p1", slug: "demo", name: "Demo" }),
+        project({ project_id: "p2", slug: "other", name: "Other" }),
+        project({ project_id: "p3", slug: "empty", name: "Empty" }),
+      ]),
+  });
+  const { router } = renderWithProviders("/tasks");
+
+  const filter = await screen.findByRole("combobox", { name: "Project" });
+  expect(within(filter).getAllByRole("option").map((o) => o.textContent)).toEqual([
+    "All projects",
+    "Demo",
+    "Other",
+    "No project",
+  ]);
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+
+  await userEvent.selectOptions(filter, "demo");
+  expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["In demo"]);
+  expect(screen.getByRole("region", { name: "Review" })).toHaveTextContent("0 tasks");
+  expect(router.state.location.search).toBe("?project=demo");
+
+  await userEvent.selectOptions(filter, "No project");
+  expect(screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"))).toEqual(["Loose"]);
+
+  await userEvent.selectOptions(filter, "All projects");
+  expect(screen.getAllByRole("article")).toHaveLength(3);
+  expect(router.state.location.search).toBe("");
+});
+
+test("a project in the URL is applied on load, and an unknown one is ignored", async () => {
+  routeFetch({
+    "GET /api/tasks": () =>
+      json(200, [
+        task({ task_id: "a", title: "In demo", project_id: "p1" }),
+        task({ task_id: "c", title: "Loose", project_id: null }),
+      ]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, [project({ project_id: "p1", slug: "demo", name: "Demo" })]),
+  });
+  const { unmount } = renderWithProviders("/tasks?project=demo");
+  expect(await screen.findByRole("article", { name: "In demo" })).toBeInTheDocument();
+  expect(screen.queryByRole("article", { name: "Loose" })).not.toBeInTheDocument();
+  unmount();
+
+  renderWithProviders("/tasks?project=gone");
+  expect(await screen.findByRole("article", { name: "Loose" })).toBeInTheDocument();
+  expect(screen.getByRole("article", { name: "In demo" })).toBeInTheDocument();
+});
