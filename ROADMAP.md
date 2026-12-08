@@ -61,6 +61,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Shared KB pages** | Pages a project opts in reach delegates as a task knowledge pack and an on-demand search; the project's Knowledge tab shows what is kept ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #49, #50, #51 |
 | **Panel on a phone** | Tab bar, session cards and tables as cards up to 860 px wide | ✅ Merged | #52 |
 | **Project-only sessions** | Beacon stores only sessions whose repository belongs to a project; other repositories are offered as unassigned, not stored | ✅ Merged | #53 |
+| **Project memory view** | The Knowledge tab shows everything Beacon keeps for a project: counts, the memory chunks the chat searches (with why one is skipped) and a search like the chat's; stored chunks are redacted again with the events ([`docs/ai.md`](docs/ai.md#seeing-the-memory-of-a-project)) | 🔜 In review | #57 |
 
 ## Done (merged on `main`)
 
