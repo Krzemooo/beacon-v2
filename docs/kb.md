@@ -203,7 +203,9 @@ session reads its own project's; the panel names it as `GET
 (three passages, 2,000 characters); without an embedding model the route answers 409, and an
 embedder that fails or is slow answers an empty list.
 
-**Checking what is kept.** The project's **Knowledge** tab shows what Beacon holds in its database:
+**Checking what is kept.** The project's **Knowledge** tab opens with what Beacon keeps for the
+project as a whole (described in [`docs/ai.md`](ai.md#seeing-the-memory-of-a-project)), then shows
+what it holds of the shared pages:
 each shared page with its size, how many of its chunks are embedded yet, and when its text last
 changed; opening a page shows the kept text and the chunks cut from it (`GET
 /api/projects/{slug}/knowledge`, `…/knowledge/page?path=`; panel login only, and a page that is not

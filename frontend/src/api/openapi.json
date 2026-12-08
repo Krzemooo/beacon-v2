@@ -990,6 +990,111 @@
         "title": "AuthState",
         "type": "object"
       },
+      "ChunkDetail": {
+        "properties": {
+          "chunk_no": {
+            "title": "Chunk No",
+            "type": "integer"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "boolean"
+          },
+          "excluded": {
+            "items": {
+              "enum": [
+                "retracted",
+                "quarantined",
+                "audience",
+                "not_shared"
+              ],
+              "type": "string"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "transcript_window",
+              "task_result",
+              "chat_summary",
+              "ledger_entry",
+              "kb_page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_at": {
+            "format": "date-time",
+            "title": "Source At",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source_id",
+          "chunk_no",
+          "session_id",
+          "visibility",
+          "source_at",
+          "embedded",
+          "excluded",
+          "content",
+          "truncated",
+          "source"
+        ],
+        "title": "ChunkDetail",
+        "type": "object"
+      },
       "ChunkOut": {
         "properties": {
           "embedded": {
@@ -1006,6 +1111,95 @@
           "embedded"
         ],
         "title": "ChunkOut",
+        "type": "object"
+      },
+      "ChunkSummary": {
+        "properties": {
+          "chunk_no": {
+            "title": "Chunk No",
+            "type": "integer"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "boolean"
+          },
+          "excluded": {
+            "items": {
+              "enum": [
+                "retracted",
+                "quarantined",
+                "audience",
+                "not_shared"
+              ],
+              "type": "string"
+            },
+            "title": "Excluded",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "transcript_window",
+              "task_result",
+              "chat_summary",
+              "ledger_entry",
+              "kb_page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "source_at": {
+            "format": "date-time",
+            "title": "Source At",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "visibility": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visibility"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source_id",
+          "chunk_no",
+          "session_id",
+          "visibility",
+          "source_at",
+          "embedded",
+          "preview",
+          "excluded"
+        ],
+        "title": "ChunkSummary",
         "type": "object"
       },
       "ConversationDetail": {
@@ -2291,6 +2485,48 @@
         "title": "IngestEvent",
         "type": "object"
       },
+      "Inventory": {
+        "properties": {
+          "embedding_enabled": {
+            "title": "Embedding Enabled",
+            "type": "boolean"
+          },
+          "kb_pages": {
+            "$ref": "#/components/schemas/KbPagesOut"
+          },
+          "ledger": {
+            "$ref": "#/components/schemas/LedgerOut"
+          },
+          "memory": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryCountOut"
+            },
+            "title": "Memory",
+            "type": "array"
+          },
+          "memory_without_project": {
+            "title": "Memory Without Project",
+            "type": "integer"
+          },
+          "sessions": {
+            "$ref": "#/components/schemas/SessionsOut"
+          },
+          "tasks": {
+            "$ref": "#/components/schemas/TasksOut"
+          }
+        },
+        "required": [
+          "embedding_enabled",
+          "sessions",
+          "tasks",
+          "ledger",
+          "kb_pages",
+          "memory",
+          "memory_without_project"
+        ],
+        "title": "Inventory",
+        "type": "object"
+      },
       "KbPageOut": {
         "properties": {
           "adr_number": {
@@ -2338,6 +2574,24 @@
           "status"
         ],
         "title": "KbPageOut",
+        "type": "object"
+      },
+      "KbPagesOut": {
+        "properties": {
+          "not_shared": {
+            "title": "Not Shared",
+            "type": "integer"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "shared",
+          "not_shared"
+        ],
+        "title": "KbPagesOut",
         "type": "object"
       },
       "KbStatus": {
@@ -2587,6 +2841,27 @@
           "default_partition_rows"
         ],
         "title": "LedgerHealth",
+        "type": "object"
+      },
+      "LedgerOut": {
+        "properties": {
+          "by_visibility": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Visibility",
+            "type": "object"
+          },
+          "retracted": {
+            "title": "Retracted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by_visibility",
+          "retracted"
+        ],
+        "title": "LedgerOut",
         "type": "object"
       },
       "LlmCall": {
@@ -3157,6 +3432,217 @@
           "agent"
         ],
         "title": "MachineSummary",
+        "type": "object"
+      },
+      "MemoryCountOut": {
+        "properties": {
+          "embedded": {
+            "title": "Embedded",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "transcript_window",
+              "task_result",
+              "chat_summary",
+              "ledger_entry",
+              "kb_page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "newest_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest At"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "total",
+          "embedded",
+          "pending",
+          "newest_at"
+        ],
+        "title": "MemoryCountOut",
+        "type": "object"
+      },
+      "MemoryHitOut": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "transcript_window",
+              "task_result",
+              "chat_summary",
+              "ledger_entry",
+              "kb_page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "source_at": {
+            "format": "date-time",
+            "title": "Source At",
+            "type": "string"
+          },
+          "source_id": {
+            "title": "Source Id",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "source_id",
+          "session_id",
+          "source_at",
+          "score",
+          "content",
+          "truncated"
+        ],
+        "title": "MemoryHitOut",
+        "type": "object"
+      },
+      "MemoryPage": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkSummary"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "next_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Before"
+          }
+        },
+        "required": [
+          "chunks",
+          "next_before"
+        ],
+        "title": "MemoryPage",
+        "type": "object"
+      },
+      "MemorySearchIn": {
+        "additionalProperties": false,
+        "properties": {
+          "kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "transcript_window",
+                    "task_result",
+                    "chat_summary",
+                    "ledger_entry",
+                    "kb_page"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kinds"
+          },
+          "q": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Q",
+            "type": "string"
+          }
+        },
+        "required": [
+          "q"
+        ],
+        "title": "MemorySearchIn",
+        "type": "object"
+      },
+      "MemorySearchOut": {
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryHitOut"
+            },
+            "title": "Hits",
+            "type": "array"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "mode",
+          "note",
+          "hits"
+        ],
+        "title": "MemorySearchOut",
         "type": "object"
       },
       "MessageIn": {
@@ -4645,6 +5131,32 @@
         "title": "SessionSummary",
         "type": "object"
       },
+      "SessionsOut": {
+        "properties": {
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "last_seen_at"
+        ],
+        "title": "SessionsOut",
+        "type": "object"
+      },
       "SharedPageOut": {
         "properties": {
           "chars": {
@@ -4713,6 +5225,30 @@
           "embedded"
         ],
         "title": "SharedPageOut",
+        "type": "object"
+      },
+      "SourceOut": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "session",
+              "task",
+              "ledger",
+              "kb_page"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "ref"
+        ],
+        "title": "SourceOut",
         "type": "object"
       },
       "StatusChange": {
@@ -5261,6 +5797,22 @@
           "assignment"
         ],
         "title": "TaskSummary",
+        "type": "object"
+      },
+      "TasksOut": {
+        "properties": {
+          "by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status",
+            "type": "object"
+          }
+        },
+        "required": [
+          "by_status"
+        ],
+        "title": "TasksOut",
         "type": "object"
       },
       "TextPart": {
@@ -7803,6 +8355,237 @@
           }
         },
         "summary": "Overview",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge/inventory": {
+      "get": {
+        "operationId": "inventory_api_projects__slug__knowledge_inventory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Inventory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inventory",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge/memory": {
+      "get": {
+        "operationId": "memory_api_projects__slug__knowledge_memory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "transcript_window",
+                    "task_result",
+                    "chat_summary",
+                    "ledger_entry",
+                    "kb_page"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge/memory/search": {
+      "post": {
+        "description": "A read: the query is embedded like the chat's, and nothing is stored.",
+        "operationId": "memory_search_api_projects__slug__knowledge_memory_search_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemorySearchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySearchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Search",
+        "tags": [
+          "knowledge"
+        ]
+      }
+    },
+    "/api/projects/{slug}/knowledge/memory/{chunk_id}": {
+      "get": {
+        "operationId": "memory_chunk_api_projects__slug__knowledge_memory__chunk_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "chunk_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Chunk Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Chunk",
         "tags": [
           "knowledge"
         ]

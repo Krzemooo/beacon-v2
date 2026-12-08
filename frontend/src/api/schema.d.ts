@@ -773,6 +773,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/projects/{slug}/knowledge/inventory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory */
+        get: operations["inventory_api_projects__slug__knowledge_inventory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/knowledge/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memory */
+        get: operations["memory_api_projects__slug__knowledge_memory_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/knowledge/memory/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Memory Search
+         * @description A read: the query is embedded like the chat's, and nothing is stored.
+         */
+        post: operations["memory_search_api_projects__slug__knowledge_memory_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/projects/{slug}/knowledge/memory/{chunk_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Memory Chunk */
+        get: operations["memory_chunk_api_projects__slug__knowledge_memory__chunk_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/projects/{slug}/knowledge/page": {
         parameters: {
             query?: never;
@@ -1757,12 +1828,73 @@ export interface components {
             /** Configured */
             configured: boolean;
         };
+        /** ChunkDetail */
+        ChunkDetail: {
+            /** Chunk No */
+            chunk_no: number;
+            /** Content */
+            content: string;
+            /** Embedded */
+            embedded: boolean;
+            /** Excluded */
+            excluded: ("retracted" | "quarantined" | "audience" | "not_shared")[];
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page";
+            /** Session Id */
+            session_id: string | null;
+            source: components["schemas"]["SourceOut"] | null;
+            /**
+             * Source At
+             * Format: date-time
+             */
+            source_at: string;
+            /** Source Id */
+            source_id: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Visibility */
+            visibility: string | null;
+        };
         /** ChunkOut */
         ChunkOut: {
             /** Embedded */
             embedded: boolean;
             /** Text */
             text: string;
+        };
+        /** ChunkSummary */
+        ChunkSummary: {
+            /** Chunk No */
+            chunk_no: number;
+            /** Embedded */
+            embedded: boolean;
+            /** Excluded */
+            excluded: ("retracted" | "quarantined" | "audience" | "not_shared")[];
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page";
+            /** Preview */
+            preview: string;
+            /** Session Id */
+            session_id: string | null;
+            /**
+             * Source At
+             * Format: date-time
+             */
+            source_at: string;
+            /** Source Id */
+            source_id: string;
+            /** Visibility */
+            visibility: string | null;
         };
         /** ConversationDetail */
         ConversationDetail: {
@@ -2155,6 +2287,19 @@ export interface components {
             /** Transcript */
             transcript?: components["schemas"]["TranscriptTurn"][] | null;
         };
+        /** Inventory */
+        Inventory: {
+            /** Embedding Enabled */
+            embedding_enabled: boolean;
+            kb_pages: components["schemas"]["KbPagesOut"];
+            ledger: components["schemas"]["LedgerOut"];
+            /** Memory */
+            memory: components["schemas"]["MemoryCountOut"][];
+            /** Memory Without Project */
+            memory_without_project: number;
+            sessions: components["schemas"]["SessionsOut"];
+            tasks: components["schemas"]["TasksOut"];
+        };
         /** KbPageOut */
         KbPageOut: {
             /** Adr Number */
@@ -2165,6 +2310,13 @@ export interface components {
             status: string | null;
             /** Title */
             title: string | null;
+        };
+        /** KbPagesOut */
+        KbPagesOut: {
+            /** Not Shared */
+            not_shared: number;
+            /** Shared */
+            shared: number;
         };
         /** KbStatus */
         KbStatus: {
@@ -2237,6 +2389,15 @@ export interface components {
             default_partition_rows: number;
             /** Pending Reviews */
             pending_reviews: number;
+        };
+        /** LedgerOut */
+        LedgerOut: {
+            /** By Visibility */
+            by_visibility: {
+                [key: string]: number;
+            };
+            /** Retracted */
+            retracted: number;
         };
         /** LlmCall */
         LlmCall: {
@@ -2392,6 +2553,70 @@ export interface components {
             name: string;
             /** Revoked At */
             revoked_at: string | null;
+        };
+        /** MemoryCountOut */
+        MemoryCountOut: {
+            /** Embedded */
+            embedded: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page";
+            /** Newest At */
+            newest_at: string | null;
+            /** Pending */
+            pending: number;
+            /** Total */
+            total: number;
+        };
+        /** MemoryHitOut */
+        MemoryHitOut: {
+            /** Content */
+            content: string;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page";
+            /** Score */
+            score: number;
+            /** Session Id */
+            session_id: string | null;
+            /**
+             * Source At
+             * Format: date-time
+             */
+            source_at: string;
+            /** Source Id */
+            source_id: string;
+            /** Truncated */
+            truncated: boolean;
+        };
+        /** MemoryPage */
+        MemoryPage: {
+            /** Chunks */
+            chunks: components["schemas"]["ChunkSummary"][];
+            /** Next Before */
+            next_before: number | null;
+        };
+        /** MemorySearchIn */
+        MemorySearchIn: {
+            /** Kinds */
+            kinds?: ("transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page")[] | null;
+            /** Q */
+            q: string;
+        };
+        /** MemorySearchOut */
+        MemorySearchOut: {
+            /** Hits */
+            hits: components["schemas"]["MemoryHitOut"][];
+            /** Mode */
+            mode: string;
+            /** Note */
+            note: string | null;
         };
         /** MessageIn */
         MessageIn: {
@@ -2848,6 +3073,13 @@ export interface components {
             /** Tool */
             tool: string;
         };
+        /** SessionsOut */
+        SessionsOut: {
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Total */
+            total: number;
+        };
         /** SharedPageOut */
         SharedPageOut: {
             /** Chars */
@@ -2866,6 +3098,16 @@ export interface components {
             status: string | null;
             /** Title */
             title: string | null;
+        };
+        /** SourceOut */
+        SourceOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "session" | "task" | "ledger" | "kb_page";
+            /** Ref */
+            ref: string;
         };
         /** StatusChange */
         StatusChange: {
@@ -3018,6 +3260,13 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** TasksOut */
+        TasksOut: {
+            /** By Status */
+            by_status: {
+                [key: string]: number;
+            };
         };
         /** TextPart */
         TextPart: {
@@ -4529,6 +4778,138 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inventory_api_projects__slug__knowledge_inventory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Inventory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_api_projects__slug__knowledge_memory_get: {
+        parameters: {
+            query?: {
+                kind?: ("transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page") | null;
+                before?: number | null;
+            };
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_search_api_projects__slug__knowledge_memory_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemorySearchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemorySearchOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_chunk_api_projects__slug__knowledge_memory__chunk_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                chunk_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkDetail"];
                 };
             };
             /** @description Validation Error */

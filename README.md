@@ -976,9 +976,10 @@ redacted by a job you run by hand, as often as you like:
 docker compose exec worker beacon-worker enqueue redact_stored_events
 ```
 
-It works through sessions and events in batches of 200 rows (append `'{"batch_size": 500}'` to
-change that, at most 1000), rewrites only rows whose text changes, and writes one audit row per
-batch with its counts.
+It works through sessions, events and the memory chunks `search_history` searches, in batches of
+200 rows (append `'{"batch_size": 500}'` to change that, at most 1000), rewrites only rows whose
+text changes, and writes one audit row per batch with its counts. A chunk whose text changes is
+embedded again; one that becomes a copy of another chunk of the same kind is deleted.
 
 **MCP.** Coding agents can call Beacon's MCP tools at `/mcp` (Streamable HTTP, JSON responses).
 It is on by default and every call needs an enrolled machine's token, optionally narrowed to one

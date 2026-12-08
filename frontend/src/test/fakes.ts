@@ -14,6 +14,7 @@ import type {
   TaskDetail,
 } from "../api/client";
 import type { LedgerEntry } from "../api/ledger";
+import type { KnowledgeInventory, MemoryChunk } from "../api/kb";
 import type { LlmCall, LlmCallDetail, LlmStatus } from "../api/llm";
 import { panelRoutes } from "../routes";
 
@@ -286,6 +287,38 @@ export function sessionMessage(overrides: Partial<SessionMessage> = {}): Session
     delivered_at: null,
     expires_at: "2026-11-21T13:00:00Z",
     created_by: "owner",
+    ...overrides,
+  };
+}
+
+/** A project with nothing kept yet (every count zero, embeddings on). */
+export function knowledgeInventory(
+  overrides: Partial<KnowledgeInventory> = {},
+): KnowledgeInventory {
+  return {
+    embedding_enabled: true,
+    sessions: { total: 0, last_seen_at: null },
+    tasks: { by_status: {} },
+    ledger: { by_visibility: {}, retracted: 0 },
+    kb_pages: { shared: 0, not_shared: 0 },
+    memory: [],
+    memory_without_project: 0,
+    ...overrides,
+  };
+}
+
+export function memoryChunk(overrides: Partial<MemoryChunk> = {}): MemoryChunk {
+  return {
+    id: 30,
+    kind: "transcript_window",
+    source_id: "ev-1",
+    chunk_no: 0,
+    session_id: "s1",
+    visibility: null,
+    source_at: "2026-11-28T11:00:00Z",
+    embedded: true,
+    preview: "ran the migrations",
+    excluded: [],
     ...overrides,
   };
 }
