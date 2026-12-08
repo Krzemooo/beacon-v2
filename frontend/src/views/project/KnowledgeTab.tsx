@@ -3,6 +3,9 @@ import { useState } from "react";
 import { kbApi, type SharedPage } from "../../api/kb";
 import { useKnowledgePage, useProjectKnowledge } from "../../kb";
 import { ago } from "../../sessions";
+import { InventoryCard } from "./knowledge/InventoryCard";
+import { MemoryCard } from "./knowledge/MemoryCard";
+import { MemorySearchCard } from "./knowledge/MemorySearchCard";
 
 // The server's bounds for a task (backend/src/beacon/board/service.py).
 const MAX_TITLE = 200;
@@ -29,13 +32,18 @@ const EXAMPLES = [
 ] as const;
 
 /**
- * What Beacon keeps of the project's shared KB pages (the text a hosted model
- * may be given), and the prompt a delegate would get for a task, built by the
- * same code that builds the real one.
+ * What Beacon keeps for the project: counts of everything, the retrieval
+ * memory the chat searches (with a search to try), the shared KB pages (the
+ * text a hosted model may be given), and the prompt a delegate would get for
+ * a task, built by the same code that builds the real one.
  */
 export function KnowledgeTab({ slug }: { slug: string }) {
   return (
     <div className="overview">
+      <InventoryCard slug={slug} />
+      <MemorySearchCard slug={slug} />
+      {/* Full width: its rows carry a preview that is unreadable in half a row. */}
+      <MemoryCard slug={slug} />
       <StoredPages slug={slug} />
       <PromptPreview slug={slug} />
     </div>

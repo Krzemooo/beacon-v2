@@ -14,6 +14,16 @@ export type SharedPage = components["schemas"]["SharedPageOut"];
 export type SharedPageText = components["schemas"]["PageOut"];
 export type PromptPreview = components["schemas"]["PreviewOut"];
 export type ResolveAction = components["schemas"]["ResolveIn"]["action"];
+export type KnowledgeInventory = components["schemas"]["Inventory"];
+export type MemoryCount = components["schemas"]["MemoryCountOut"];
+export type MemoryKind = MemoryCount["kind"];
+export type MemoryPage = components["schemas"]["MemoryPage"];
+export type MemoryChunk = components["schemas"]["ChunkSummary"];
+export type MemoryExclusion = MemoryChunk["excluded"][number];
+export type MemoryChunkDetail = components["schemas"]["ChunkDetail"];
+export type MemorySource = components["schemas"]["SourceOut"];
+export type MemorySearch = components["schemas"]["MemorySearchOut"];
+export type MemoryHit = components["schemas"]["MemoryHitOut"];
 
 export const kbApi = {
   status: () => request<KbStatus>("/api/kb/status"),
@@ -35,6 +45,26 @@ export const kbApi = {
     request<PromptPreview>(`/api/projects/${encodeURIComponent(slug)}/knowledge/preview`, {
       method: "POST",
       body: JSON.stringify({ title, brief }),
+    }),
+  inventory: (slug: string) =>
+    request<KnowledgeInventory>(`/api/projects/${encodeURIComponent(slug)}/knowledge/inventory`),
+  // Newest first; `before` is the previous page's `next_before`. No kind: every kind.
+  memory: (slug: string, kind: MemoryKind | null, before?: number) => {
+    const query = new URLSearchParams();
+    if (kind) query.set("kind", kind);
+    if (before !== undefined) query.set("before", String(before));
+    const search = query.toString();
+    return request<MemoryPage>(
+      `/api/projects/${encodeURIComponent(slug)}/knowledge/memory${search ? `?${search}` : ""}`,
+    );
+  },
+  memoryChunk: (slug: string, id: number) =>
+    request<MemoryChunkDetail>(`/api/projects/${encodeURIComponent(slug)}/knowledge/memory/${id}`),
+  // A read, sent as POST like the preview. No kinds: every kind.
+  searchMemory: (slug: string, q: string, kinds: MemoryKind[] | null) =>
+    request<MemorySearch>(`/api/projects/${encodeURIComponent(slug)}/knowledge/memory/search`, {
+      method: "POST",
+      body: JSON.stringify(kinds ? { q, kinds } : { q }),
     }),
   adrPreview: (slug: string, seq: number) =>
     request<AdrPreview>(`/api/projects/${encodeURIComponent(slug)}/decisions/${seq}/adr-preview`),

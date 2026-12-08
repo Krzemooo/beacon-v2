@@ -107,6 +107,28 @@ queues them; the same text is stored once. `embed_backlog` (every minute) embeds
 find paraphrases, full text finds exact names. With the embedder down it answers from full text and
 says so.
 
+### Seeing the memory of a project
+
+The project's **Knowledge** tab shows what Beacon keeps for the project (panel login only; another
+project's chunk answers 404):
+
+* **What Beacon keeps** (`GET /api/projects/{slug}/knowledge/inventory`): sessions and their last
+  activity, tasks by status, ledger entries by visibility, shared and other KB pages, and the
+  memory chunks of each kind with how many are embedded and how many wait. Events are not counted;
+  chat summaries belong to no project and appear only as a total.
+* **Memory** (`…/knowledge/memory?kind=&before=`, `…/knowledge/memory/{id}`): the chunks, newest
+  first, 50 at a time, each with its source (session, task, ledger entry or KB page). A chunk that
+  `search_history` would skip says why: its ledger entry was retracted, its session or machine is
+  quarantined, its visibility is outside the chat's audience, or its KB page is no longer shared.
+  The view and the search build those conditions from the same SQL, so they always agree. Chunk
+  text is session text and is shown as plain text.
+* **Search like the chat** (`POST …/knowledge/memory/search`): runs `search_history`'s search in
+  the project, with the chat's ledger audience, and shows the hits with their scores and whether
+  the search was hybrid or full text only.
+
+`redact_stored_events` (README, "Hook text") redacts these chunks too: a chunk whose text changes is
+embedded again, and one that becomes a copy of another chunk of the same kind is deleted.
+
 ### 1024 dimensions
 
 The `embeddings.embedding` column is `vector(1024)`, and Beacon refuses vectors of any other size

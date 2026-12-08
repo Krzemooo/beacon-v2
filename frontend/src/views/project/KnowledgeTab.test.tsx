@@ -2,7 +2,14 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { KnowledgeOverview, PromptPreview, SharedPage } from "../../api/kb";
-import { FakeEventSource, json, project, renderWithProviders, routeFetch } from "../../test/fakes";
+import {
+  FakeEventSource,
+  json,
+  knowledgeInventory,
+  project,
+  renderWithProviders,
+  routeFetch,
+} from "../../test/fakes";
 
 beforeEach(() => {
   FakeEventSource.instances = [];
@@ -11,9 +18,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const PATH = "projects/demo/00-Canonical/test-conventions";
+// The memory cards above the shared pages (their own tests: knowledge/KnowledgeMemory.test.tsx).
 const base = {
   "GET /api/projects/demo": () => json(200, project()),
   "GET /api/sessions?project=demo": () => json(200, []),
+  "GET /api/projects/demo/knowledge/inventory": () => json(200, knowledgeInventory()),
+  "GET /api/projects/demo/knowledge/memory": () => json(200, { chunks: [], next_before: null }),
 };
 
 function sharedPage(overrides: Partial<SharedPage> = {}): SharedPage {
