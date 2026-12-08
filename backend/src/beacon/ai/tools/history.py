@@ -31,7 +31,6 @@ from beacon.retrieval.search import Hit
 MAX_PASSAGE = 900
 
 
-
 class SearchHistoryArgs(Args):
     query: str = Field(
         min_length=1,
