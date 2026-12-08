@@ -1,5 +1,6 @@
 """The ``redact_stored_events`` job: rows stored before the ingest redacted
-hook text are rewritten in batches, once, with an audit row per batch."""
+hook text, and memory chunks cut from them, are rewritten in batches, once,
+with an audit row per batch."""
 
 import asyncio
 from typing import Any
@@ -12,7 +13,8 @@ from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.status import SessionStatus
 from beacon.ingest import redact_job
-from beacon.models import AgentSession, Event
+from beacon.models import EMBED_DIMENSIONS, AgentSession, Embedding, Event
+from beacon.retrieval import chunk
 from beacon.secret_scan import WITHHELD
 from beacon.worker import jobs
 from beacon.worker.main import Worker
@@ -137,12 +139,14 @@ def test_the_job_redacts_stored_rows_in_batches(settings: Settings) -> None:
     # Rows the scanner leaves alone are never written.
     after = _versions(settings)
     assert {key for key in before if before[key] != after[key]} == {"s1", "e1", "e2"}
-    # Two batches per table, each its own job and its own audit row.
+    # Two batches per table, each its own job and its own audit row; the
+    # memory has no chunks here, so its one batch is empty.
     assert _audit(settings) == [
         ("system", redact_job.AUDIT_ACTION, "sessions: scanned 2, changed 1"),
         ("system", redact_job.AUDIT_ACTION, "sessions: scanned 1, changed 0"),
         ("system", redact_job.AUDIT_ACTION, "events: scanned 2, changed 2"),
         ("system", redact_job.AUDIT_ACTION, "events: scanned 1, changed 0"),
+        ("system", redact_job.AUDIT_ACTION, "embeddings: scanned 0, changed 0, deleted 0"),
     ]
     jobs_left = fetch(
         settings,
@@ -160,21 +164,23 @@ def test_a_second_run_writes_nothing(settings: Settings) -> None:
     _run(settings, {"batch_size": 2})
 
     assert _versions(settings) == before
-    assert _audit(settings)[4:] == [
+    assert _audit(settings)[5:] == [
         ("system", redact_job.AUDIT_ACTION, "sessions: scanned 2, changed 0"),
         ("system", redact_job.AUDIT_ACTION, "sessions: scanned 1, changed 0"),
         ("system", redact_job.AUDIT_ACTION, "events: scanned 2, changed 0"),
         ("system", redact_job.AUDIT_ACTION, "events: scanned 1, changed 0"),
+        ("system", redact_job.AUDIT_ACTION, "embeddings: scanned 0, changed 0, deleted 0"),
     ]
 
 
 def test_the_audit_never_holds_the_text(settings: Settings) -> None:
     _seed(settings)
+    _seed_chunks(settings)
 
     _run(settings, {})
 
     rows = fetch(settings, "SELECT * FROM audit")
-    assert len(rows) == 2  # one batch per table at the default size
+    assert len(rows) == 3  # one batch per table at the default size
     assert all(row.payload_digest for row in rows)
     stored = " ".join(str(value) for row in rows for value in row)
     assert GITHUB_TOKEN not in stored
@@ -217,7 +223,7 @@ def test_the_job_redacts_a_stored_tmux_capture(settings: Settings) -> None:
     ]
     after = _versions(settings)
     assert after["e5"] == before["e5"]
-    assert _audit(settings)[-1] == (
+    assert _audit(settings)[-2] == (
         "system",
         redact_job.AUDIT_ACTION,
         "events: scanned 5, changed 3",
@@ -226,8 +232,14 @@ def test_the_job_redacts_a_stored_tmux_capture(settings: Settings) -> None:
 
 @pytest.mark.parametrize(
     "payload",
-    [{"table": "audit"}, {"batch_size": 0}, {"batch_size": 1001}, {"surprise": 1}],
-    ids=["unknown-table", "empty-batch", "oversize-batch", "unknown-field"],
+    [
+        {"table": "audit"},
+        {"batch_size": 0},
+        {"batch_size": 1001},
+        {"surprise": 1},
+        {"table": "embeddings", "after": "t1"},
+    ],
+    ids=["unknown-table", "empty-batch", "oversize-batch", "unknown-field", "non-numeric-id"],
 )
 def test_a_malformed_payload_fails_without_writing(
     settings: Settings, payload: dict[str, Any]
@@ -280,3 +292,119 @@ def test_the_job_redacts_the_last_turn_message_and_leaves_the_rest_of_the_turn(
     _run(settings, {})
     [again] = fetch(settings, "SELECT xmin::text AS v FROM sessions")
     assert again.v == rewritten.v != before.v
+
+
+# (source_kind, source_id, content) for chunks of the retrieval memory, cut and
+# embedded before a scanner rule caught what they hold. Stored in this order.
+CHUNKS = [
+    ("task_result", "t1", f"beacon > task: deploy\nResult: used {GITHUB_TOKEN}"),
+    ("task_result", "t2", "beacon > task: tests\nResult: 12 passed"),
+    # t4 redacts to exactly t3's text: the unique (kind, sha) allows only one of them.
+    ("task_result", "t3", f"beacon > task: login\nResult: used {WITHHELD}"),
+    ("task_result", "t4", f"beacon > task: login\nResult: used {GITHUB_TOKEN}"),
+    # The same text as t4 but another kind: uniqueness is per kind, so it is rewritten.
+    ("ledger_entry", "l1", f"beacon > task: login\nResult: used {GITHUB_TOKEN}"),
+]
+EMBED_MODEL = "embedder"
+
+
+def _seed_chunks(settings: Settings) -> None:
+    """The chunks, all already embedded."""
+
+    async def go(db: AsyncSession) -> None:
+        at = now()
+        for kind, source_id, content in CHUNKS:
+            db.add(
+                Embedding(
+                    source_kind=kind,
+                    source_id=source_id,
+                    chunk_no=0,
+                    content=content,
+                    content_sha256=chunk.sha256(content),
+                    embedding=[0.5] * EMBED_DIMENSIONS,
+                    embed_model=EMBED_MODEL,
+                    source_at=at,
+                    created_at=at,
+                    embedded_at=at,
+                )
+            )
+            # One flush per chunk: ids follow the order of CHUNKS.
+            await db.flush()
+
+    run_db(settings, go)
+
+
+def _chunks(settings: Settings) -> dict[str, Any]:
+    rows = fetch(
+        settings,
+        "SELECT source_id, content, content_sha256, embedding IS NULL AS queued, embed_model, "
+        "embedded_at IS NULL AS never_embedded FROM embeddings",
+    )
+    return {row.source_id: row for row in rows}
+
+
+def _chunk_versions(settings: Settings) -> dict[str, str]:
+    rows = fetch(settings, "SELECT source_id AS id, xmin::text AS v FROM embeddings")
+    return {row.id: row.v for row in rows}
+
+
+def test_the_job_redacts_memory_chunks_and_queues_them_for_embedding(
+    settings: Settings,
+) -> None:
+    _seed_chunks(settings)
+    before = _chunk_versions(settings)
+
+    _run(settings, {"batch_size": 2})
+
+    chunks = _chunks(settings)
+    clean = f"beacon > task: deploy\nResult: used {WITHHELD}"
+    redacted = chunks["t1"]
+    assert redacted.content == clean
+    assert redacted.content_sha256 == chunk.sha256(clean)
+    # The vector was made from the old text: cleared, so the backlog embeds the new one.
+    assert (redacted.queued, redacted.embed_model, redacted.never_embedded) == (True, None, True)
+    # A chunk the scanner leaves alone keeps its embedding and is never written.
+    untouched = chunks["t2"]
+    assert (untouched.content, untouched.queued, untouched.embed_model) == (
+        CHUNKS[1][2],
+        False,
+        EMBED_MODEL,
+    )
+    assert _chunk_versions(settings)["t2"] == before["t2"]
+    # Two chunks per batch, one audit row per batch with the chunk counts.
+    assert _audit(settings)[-3:] == [
+        ("system", redact_job.AUDIT_ACTION, "embeddings: scanned 2, changed 1, deleted 0"),
+        ("system", redact_job.AUDIT_ACTION, "embeddings: scanned 2, changed 0, deleted 1"),
+        ("system", redact_job.AUDIT_ACTION, "embeddings: scanned 1, changed 1, deleted 0"),
+    ]
+
+
+def test_a_chunk_redacted_to_the_text_of_another_is_deleted(settings: Settings) -> None:
+    _seed_chunks(settings)
+    before = _chunk_versions(settings)
+
+    _run(settings, {})
+
+    chunks = _chunks(settings)
+    assert "t4" not in chunks
+    # The chunk that already held the clean text is kept as it was, embedding and all.
+    assert _chunk_versions(settings)["t3"] == before["t3"]
+    assert (chunks["t3"].queued, chunks["t3"].embed_model) == (False, EMBED_MODEL)
+    # The same text of another kind is not a duplicate: it is rewritten.
+    assert chunks["l1"].content == CHUNKS[2][2]
+    assert chunks["l1"].queued is True
+
+
+def test_a_second_run_leaves_memory_chunks_alone(settings: Settings) -> None:
+    _seed_chunks(settings)
+    _run(settings, {"batch_size": 2})
+    before = _chunk_versions(settings)
+
+    _run(settings, {"batch_size": 2})
+
+    assert _chunk_versions(settings) == before
+    assert [target for _, _, target in _audit(settings)[-3:]] == [
+        "embeddings: scanned 2, changed 0, deleted 0",
+        "embeddings: scanned 2, changed 0, deleted 0",
+        "embeddings: scanned 0, changed 0, deleted 0",
+    ]
