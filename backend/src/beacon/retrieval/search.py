@@ -30,6 +30,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.ai.client import AiClient, AiFailed, AiUnavailable
 from beacon.config import Settings
 from beacon.ledger.queries import visibilities
+from beacon.retrieval.exclusions import (
+    KB_PAGE_SHARED,
+    LEDGER_OF_CHUNK,
+    LEDGER_QUARANTINED,
+    LEDGER_RETRACTED,
+    LEDGER_VISIBLE,
+)
 
 RRF_K = 60
 CANDIDATES = 50
@@ -61,27 +68,20 @@ def _vector_literal(vector: list[float]) -> str:
     return "[" + ",".join(f"{v:.7g}" for v in vector) + "]"
 
 
-# The filters every candidate list applies. A ledger entry is re-checked
-# against the ledger itself: it may have been retracted or quarantined, or
-# be of a visibility the chat's audience may not read, since it was queued.
-_FILTERS = """
+# The filters every candidate list applies: the caller's scope, then the
+# reasons a chunk is skipped (``retrieval/exclusions.py``, shared with the
+# panel's memory view).
+_FILTERS = f"""
     (CAST(:pid AS text) IS NULL OR e.project_id = :pid)
     AND (CAST(:since AS timestamptz) IS NULL OR e.source_at >= :since)
     AND (CAST(:kinds AS text[]) IS NULL OR e.source_kind = ANY(:kinds))
     AND (e.source_kind <> 'ledger_entry' OR EXISTS (
         SELECT 1 FROM ledger l
-        WHERE l.project_id = e.project_id AND l.id = e.source_id
-          AND l.visibility = ANY(:vis)
-          AND NOT EXISTS (SELECT 1 FROM ledger_retracted r
-                          WHERE r.project_id = l.project_id AND r.entry_id = l.id)
-          AND NOT EXISTS (SELECT 1 FROM ledger_quarantine q
-                          WHERE q.lifted_at IS NULL
-                            AND (q.project_id IS NULL OR q.project_id = l.project_id)
-                            AND ((q.source_kind = 'machine' AND q.source_id = l.machine_id)
-                              OR (q.source_kind = 'session' AND q.source_id = l.session_id)))))
-    AND (e.source_kind <> 'kb_page' OR EXISTS (
-        SELECT 1 FROM kb_pages k
-        WHERE k.path = e.source_id AND k.deleted_at IS NULL AND k.shared_body IS NOT NULL))
+        WHERE {LEDGER_OF_CHUNK}
+          AND {LEDGER_VISIBLE}
+          AND NOT {LEDGER_RETRACTED}
+          AND NOT {LEDGER_QUARANTINED}))
+    AND (e.source_kind <> 'kb_page' OR {KB_PAGE_SHARED})
 """
 
 _VECTOR = f"""

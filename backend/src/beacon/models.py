@@ -1191,6 +1191,8 @@ class Embedding(Base):
         Index("ix_embeddings_tsv", "content_tsv", postgresql_using="gin"),
         Index("ix_embeddings_backlog", "id", postgresql_where=text("embedding IS NULL")),
         Index("ix_embeddings_source", "source_kind", "source_id"),
+        # The panel's per-project counts and chunk list (migration 0023).
+        Index("ix_embeddings_project_kind", "project_id", "source_kind"),
     )
 
 
