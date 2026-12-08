@@ -438,6 +438,8 @@ class Task(Base):
     __table_args__ = (
         # The board's order: best work first, then FIFO.
         Index("ix_tasks_board", "status", text("priority DESC"), "created_at"),
+        # A project's tasks: the project page and its Knowledge tab's counts.
+        Index("ix_tasks_project_id", "project_id"),
         CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
         CheckConstraint("attempts >= 0", name="attempts_not_negative"),
         CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),

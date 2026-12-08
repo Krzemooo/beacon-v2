@@ -7,7 +7,6 @@ chat summaries: written by agents and sessions, so **untrusted** and fenced.
 """
 
 from datetime import UTC, date, datetime, time
-from typing import Literal
 
 from pydantic import Field
 
@@ -25,12 +24,12 @@ from beacon.ai.tools.read import (
 from beacon.config import Settings
 from beacon.errors import DomainError
 from beacon.retrieval import search
+from beacon.retrieval.memory_view import MemoryKind
 from beacon.retrieval.search import Hit
 
 # Each passage clipped, so ten of them fit in one tool result.
 MAX_PASSAGE = 900
 
-Kind = Literal["transcript_window", "task_result", "chat_summary", "ledger_entry", "kb_page"]
 
 
 class SearchHistoryArgs(Args):
@@ -41,7 +40,7 @@ class SearchHistoryArgs(Args):
     )
     project: str | None = Field(default=None, max_length=100, description="Only this project.")
     since: date | None = Field(default=None, description="Only work from this day on (YYYY-MM-DD).")
-    kind: Kind | None = Field(default=None, description="Only one kind of source.")
+    kind: MemoryKind | None = Field(default=None, description="Only one kind of source.")
     limit: int = Field(default=8, ge=1, le=search.MAX_RESULTS)
 
 
