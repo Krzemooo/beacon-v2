@@ -12,7 +12,9 @@ agent's *context*, so the rules live in this one file:
 * **Text framed as Beacon's data.** ``render`` labels a brief as written on
   the Beacon board (and an operator's reply as that person's message, no
   more) and fences it with a delimiter that contains the directive's random
-  id, so text inside the brief cannot close the fence.
+  id, so text inside the brief cannot close the fence. What Beacon says in
+  its own words outside the fence carries only names from a closed alphabet:
+  the task's branch (``_branch``) is re-checked here before it is stored.
 * **Exactly once per carrying event.** The claim is a conditional UPDATE
   that records which event carried it (``delivered_event_id``, unique). It
   runs inside the event's own transaction, so the claim and the stored hook
@@ -34,6 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth.principals import Principal
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
+from beacon.domain.remotes import normalize_remote
+from beacon.domain.reviews import valid_branch
 from beacon.errors import Invalid
 from beacon.models import Directive
 
@@ -75,6 +79,36 @@ def _text(payload: dict[str, Any], key: str, *, required: bool = True) -> str | 
     return value
 
 
+_BRANCH_KEYS = ("repo", "base_branch", "work_branch")
+
+
+def _branch(payload: dict[str, Any]) -> dict[str, str] | None:
+    """The task's branch (``board/branches.py``) with its three names and
+    nothing else, or None for a task without a repository.
+
+    ``render`` prints these names outside the fence, inside git commands the
+    session is told to run. So each is checked again here, whoever the caller
+    is: the repository must be a normalised remote (lowercase host and path,
+    no credentials) and both branches must pass ``valid_branch``.
+    """
+    branch = payload.get("branch")
+    if branch is None:
+        return None
+    if not isinstance(branch, dict):
+        raise DirectiveRejected("directive field 'branch' must be an object")
+    names: dict[str, str] = {}
+    for key in _BRANCH_KEYS:
+        name = branch.get(key)
+        if not isinstance(name, str):
+            raise DirectiveRejected(f"directive field 'branch' needs {key!r} as text")
+        names[key] = name
+    if normalize_remote(names["repo"]) != names["repo"]:
+        raise DirectiveRejected("directive field 'branch' needs a normalised repository")
+    if not (valid_branch(names["base_branch"]) and valid_branch(names["work_branch"])):
+        raise DirectiveRejected("directive field 'branch' needs two valid branch names")
+    return names
+
+
 def validate(kind: DirectiveKind, payload: dict[str, Any]) -> dict[str, Any]:
     """The payload with only the fields ``kind`` defines, or ``DirectiveRejected``.
 
@@ -88,6 +122,7 @@ def validate(kind: DirectiveKind, payload: dict[str, Any]) -> dict[str, Any]:
             "brief": _text(payload, "brief"),
             "acceptance": _text(payload, "acceptance", required=False),
             "knowledge": _text(payload, "knowledge", required=False),
+            "branch": _branch(payload),
         }
     if kind is DirectiveKind.WITHDRAW_TASK:
         reason = _text(payload, "reason")
@@ -253,6 +288,22 @@ def _fit(build: Callable[[str], str], body: str, budget: int, marker: str) -> st
     return text[:budget]
 
 
+def _branch_instructions(branch: dict[str, str]) -> str:
+    """Where the task's work goes, in Beacon's own words. Outside the fence on
+    purpose: the fenced brief is the operator's text, this is Beacon's. The
+    names passed ``validate`` when the directive was stored, so they are safe
+    to print as they are."""
+    repo, base, work = (branch[key] for key in _BRANCH_KEYS)
+    return (
+        f"Beacon keeps this task's work on its own branch. In your checkout of `{repo}`, run "
+        f"`git fetch origin`, then `git switch -c {work} origin/{base}` (or `git switch {work}` "
+        "if the branch already exists). Commit the work there, push it with "
+        f"`git push -u origin {work}`, then open a pull request with "
+        f"`gh pr create --base {base} --head {work}`. If you cannot open one, pushing the "
+        "branch is enough: Beacon opens the pull request itself."
+    )
+
+
 def render(directive: Directive, budget: int) -> str:
     """The text a session sees, within ``budget`` characters."""
     if directive.kind == DirectiveKind.OPERATOR_MESSAGE:
@@ -271,6 +322,8 @@ def render(directive: Directive, budget: int) -> str:
 
     tag = f"BEACON-BRIEF-{directive.directive_id}"
     knowledge = payload.get("knowledge")
+    # .get: a brief stored before tasks had branches has no such key.
+    branch = payload.get("branch")
 
     def build(brief: str, *, with_knowledge: bool = False) -> str:
         parts = [
@@ -287,6 +340,10 @@ def render(directive: Directive, budget: int) -> str:
         if with_knowledge and knowledge:
             parts.append(KNOWLEDGE_INTRO)
             parts.append(_fenced(f"{tag}-KNOWLEDGE", knowledge))
+        if branch:
+            # Part of the framing, like the line after it: _fit cuts the
+            # brief to make room, never this.
+            parts.append(_branch_instructions(branch))
         parts.append(
             "When finished, call the `task_report` tool on the `beacon` MCP server "
             "(outcome `done`, `blocked` or `failed`, with a short result)."

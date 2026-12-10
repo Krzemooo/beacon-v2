@@ -10,6 +10,7 @@ import { ReviewQueue } from "./views/project/ReviewQueue";
 import { ActionPoliciesView } from "./views/ActionPoliciesPanel";
 import { SessionDetailView } from "./views/SessionDetailView";
 import { SettingsView } from "./views/SettingsView";
+import { ReviewView } from "./views/ReviewView";
 import { TaskDetailView } from "./views/TaskDetailView";
 import { TasksView } from "./views/TasksView";
 import { AuditLogTab } from "./views/audit/AuditLogTab";
@@ -29,6 +30,7 @@ export function panelRoutes(onLoggedOut: () => void): RouteObject[] {
         { path: "/sessions/:sessionId", element: <SessionDetailView /> },
         { path: "/tasks", element: <TasksView /> },
         { path: "/tasks/:taskId", element: <TaskDetailView /> },
+        { path: "/tasks/:taskId/review", element: <ReviewView /> },
         { path: "/machines", element: <MachinesView /> },
         { path: "/projects", element: <ProjectsView /> },
         { path: "/projects/:slug", element: <ProjectDetailView /> },

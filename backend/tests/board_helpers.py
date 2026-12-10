@@ -2,7 +2,7 @@
 database, and create the sessions and projects tasks are assigned to."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -14,7 +14,7 @@ from beacon.board import service
 from beacon.config import Settings
 from beacon.db import create_engine, create_session_factory
 from beacon.domain.status import SessionStatus
-from beacon.models import AgentSession, Project
+from beacon.models import AgentSession, Project, ProjectRepo
 
 
 async def in_db[T](settings: Settings, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
@@ -72,7 +72,10 @@ def add_project(
     slug: str = "demo",
     *,
     stale_after_seconds: int | None = None,
+    repos: Sequence[str] = (),
 ) -> None:
+    """A project, owning ``repos`` (normalised remotes, ``host/owner/name``)."""
+
     async def go(db: AsyncSession) -> None:
         db.add(
             Project(
@@ -83,6 +86,10 @@ def add_project(
                 stale_after_seconds=stale_after_seconds,
             )
         )
+        # flush: the project row first, the repos reference it.
+        await db.flush()
+        for remote in repos:
+            db.add(ProjectRepo(remote_url_normalized=remote, project_id=project_id, added_at=now()))
 
     run_db(settings, go)
 

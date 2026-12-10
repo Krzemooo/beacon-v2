@@ -1508,6 +1508,139 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{task_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review
+         * @description The pull request's files, read live from GitHub, with Beacon's drafts,
+         *     submitted reviews and model runs. 409 when GitHub is off or the task has
+         *     no pull request yet; 502 when GitHub fails.
+         */
+        get: operations["get_review_api_tasks__task_id__review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/review/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Draft
+         * @description A draft on the pull request's current head commit. 422 when GitHub
+         *     would refuse the line (not in the file's diff, or not on that side).
+         */
+        post: operations["add_draft_api_tasks__task_id__review_comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/review/comments/{comment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard Draft
+         * @description Discard a draft; 409 for a submitted or discarded comment.
+         */
+        delete: operations["discard_draft_api_tasks__task_id__review_comments__comment_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Edit Draft
+         * @description Change a draft's text; 409 for a submitted or discarded comment.
+         */
+        patch: operations["edit_draft_api_tasks__task_id__review_comments__comment_id__patch"];
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/review/consult": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Session
+         * @description Ask the session that last held the task about a file (and a line):
+         *     an operator reply, delivered with the session's next hook. 409 when no
+         *     session ever held the task or replies are switched off.
+         */
+        post: operations["ask_session_api_tasks__task_id__review_consult_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/review/model-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Model Run
+         * @description Queue a model review of the pull request: the review model drafts
+         *     comments, the operator decides what to submit. 409 when the review model
+         *     or GitHub is off, there is no pull request, or a run is already open.
+         */
+        post: operations["start_model_run_api_tasks__task_id__review_model_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/{task_id}/review/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Review
+         * @description Post the drafts of the current head commit as one GitHub review.
+         *     A refusal is stored (state failed, the drafts stay) and answered 502
+         *     with GitHub's reason; 409 while another submit of the task is in flight.
+         */
+        post: operations["submit_review_api_tasks__task_id__review_submit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tasks/{task_id}/status": {
         parameters: {
             query?: never;
@@ -1896,6 +2029,89 @@ export interface components {
             /** Visibility */
             visibility: string | null;
         };
+        /**
+         * CommentAuthor
+         * @enum {string}
+         */
+        CommentAuthor: "human" | "reviewer_model";
+        /** CommentOut */
+        CommentOut: {
+            author_kind: components["schemas"]["CommentAuthor"];
+            /** Body */
+            body: string;
+            /** Comment Id */
+            comment_id: string;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Line */
+            line: number;
+            /** Outdated */
+            outdated: boolean;
+            /** Path */
+            path: string;
+            /** Pr Number */
+            pr_number: number;
+            /** Review Id */
+            review_id: string | null;
+            /** Run Id */
+            run_id: string | null;
+            side: components["schemas"]["CommentSide"];
+            state: components["schemas"]["CommentState"];
+            /** Submitted At */
+            submitted_at: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * CommentSide
+         * @description Which side of the diff a comment's line is on (GitHub's names):
+         *     LEFT is the base (a deleted or unchanged line's old number), RIGHT the
+         *     head (an added or unchanged line's new number).
+         * @enum {string}
+         */
+        CommentSide: "LEFT" | "RIGHT";
+        /**
+         * CommentState
+         * @enum {string}
+         */
+        CommentState: "draft" | "submitted" | "discarded";
+        /**
+         * CommentableLines
+         * @description The line numbers GitHub accepts a comment on, per side of the diff.
+         */
+        CommentableLines: {
+            /** Left */
+            LEFT: number[];
+            /** Right */
+            RIGHT: number[];
+        };
+        /**
+         * ConsultIn
+         * @description A question about a file (and a line of it) for the session that did the work.
+         */
+        ConsultIn: {
+            /** Line */
+            line?: number | null;
+            /** Path */
+            path: string;
+            /** Question */
+            question: string;
+        };
+        /** ConsultOut */
+        ConsultOut: {
+            /** Message Id */
+            message_id: string;
+            /** Session Id */
+            session_id: string;
+        };
         /** ConversationDetail */
         ConversationDetail: {
             /** Archived At */
@@ -1974,6 +2190,24 @@ export interface components {
              * @enum {string}
              */
             kind: "data";
+        };
+        /** DraftEdit */
+        DraftEdit: {
+            /** Body */
+            body: string;
+        };
+        /**
+         * DraftIn
+         * @description A new draft: a comment on one line of one side of a file's diff.
+         */
+        DraftIn: {
+            /** Body */
+            body: string;
+            /** Line */
+            line: number;
+            /** Path */
+            path: string;
+            side: components["schemas"]["CommentSide"];
         };
         /** EnrollRequest */
         EnrollRequest: {
@@ -2141,6 +2375,22 @@ export interface components {
              */
             received_at: string;
             status: components["schemas"]["SessionStatus"];
+        };
+        /** FileOut */
+        FileOut: {
+            /** Additions */
+            additions: number;
+            commentable: components["schemas"]["CommentableLines"];
+            /** Deletions */
+            deletions: number;
+            /** Patch */
+            patch: string | null;
+            /** Path */
+            path: string;
+            /** Previous Path */
+            previous_path: string | null;
+            /** Status */
+            status: string;
         };
         /**
          * FilePart
@@ -2707,6 +2957,11 @@ export interface components {
         PolicyIn: {
             policy: components["schemas"]["Policy"];
         };
+        /**
+         * PrState
+         * @enum {string}
+         */
+        PrState: "open" | "closed" | "merged";
         /** PreviewIn */
         PreviewIn: {
             /** Brief */
@@ -2770,6 +3025,8 @@ export interface components {
             project_id: string;
             /** Repos */
             repos: string[];
+            /** Review Guidelines */
+            review_guidelines: string | null;
             /** Session Count */
             session_count: number;
             /** Slug */
@@ -2781,13 +3038,16 @@ export interface components {
          * ProjectPatch
          * @description Only the fields present in the body change. ``"kb_path": null``
          *     clears the path; leaving ``kb_path`` out keeps it. The same goes for
-         *     ``stale_after_seconds``: ``null`` goes back to the server default.
+         *     ``stale_after_seconds`` (``null`` goes back to the server default) and
+         *     for ``review_guidelines`` (``null`` goes back to Beacon's built-in ones).
          */
         ProjectPatch: {
             /** Kb Path */
             kb_path?: string | null;
             /** Name */
             name?: string | null;
+            /** Review Guidelines */
+            review_guidelines?: string | null;
             /** Stale After Seconds */
             stale_after_seconds?: number | null;
         };
@@ -2866,6 +3126,16 @@ export interface components {
             /** Trust */
             trust: string;
         };
+        /** PullOut */
+        PullOut: {
+            /** Head Sha */
+            head_sha: string;
+            /** Number */
+            number: number;
+            state: components["schemas"]["PrState"];
+            /** Url */
+            url: string;
+        };
         /** QuarantineIn */
         QuarantineIn: {
             /** Project */
@@ -2921,6 +3191,12 @@ export interface components {
              */
             action: "overwrite" | "detach" | "resume";
         };
+        /**
+         * ReviewEvent
+         * @description What a submitted review says (GitHub's own names).
+         * @enum {string}
+         */
+        ReviewEvent: "COMMENT" | "REQUEST_CHANGES" | "APPROVE";
         /** ReviewItemOut */
         ReviewItemOut: {
             accepted: components["schemas"]["EntryOut"] | null;
@@ -2930,6 +3206,94 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /** ReviewOut */
+        ReviewOut: {
+            /** Body */
+            body: string | null;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            event: components["schemas"]["ReviewEvent"];
+            /** Github Review Id */
+            github_review_id: number | null;
+            /** Github Url */
+            github_url: string | null;
+            /** Pr Number */
+            pr_number: number;
+            /** Review Id */
+            review_id: string;
+            state: components["schemas"]["ReviewState"];
+            /** Submitted At */
+            submitted_at: string | null;
+        };
+        /** ReviewPageOut */
+        ReviewPageOut: {
+            /** Base Branch */
+            base_branch: string | null;
+            /** Comments */
+            comments: components["schemas"]["CommentOut"][];
+            /** Consult Session Id */
+            consult_session_id: string | null;
+            /** Files */
+            files: components["schemas"]["FileOut"][];
+            /** Files Cut */
+            files_cut: boolean;
+            pr: components["schemas"]["PullOut"];
+            /** Repo */
+            repo: string | null;
+            /** Reviews */
+            reviews: components["schemas"]["ReviewOut"][];
+            /** Runs */
+            runs: components["schemas"]["RunOut"][];
+            /** Task Id */
+            task_id: string;
+            /** Work Branch */
+            work_branch: string | null;
+        };
+        /**
+         * ReviewState
+         * @enum {string}
+         */
+        ReviewState: "pending" | "submitted" | "failed";
+        /** RunOut */
+        RunOut: {
+            /** Comment Count */
+            comment_count: number;
+            /** Commit Sha */
+            commit_sha: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Model */
+            model: string;
+            /** Pr Number */
+            pr_number: number;
+            /** Run Id */
+            run_id: string;
+            /** Started At */
+            started_at: string | null;
+            status: components["schemas"]["RunStatus"];
+            /** Summary */
+            summary: string | null;
+        };
+        /**
+         * RunStatus
+         * @description A review model's run over one pull request.
+         * @enum {string}
+         */
+        RunStatus: "queued" | "running" | "done" | "failed";
         /** SessionDetail */
         SessionDetail: {
             /** Acked At */
@@ -3117,6 +3481,12 @@ export interface components {
             result?: string | null;
             status: components["schemas"]["TaskStatus"];
         };
+        /** SubmitIn */
+        SubmitIn: {
+            /** Body */
+            body?: string | null;
+            event: components["schemas"]["ReviewEvent"];
+        };
         /** TaskDetail */
         TaskDetail: {
             /** Acceptance */
@@ -3124,6 +3494,8 @@ export interface components {
             assignment: components["schemas"]["AssignmentOut"] | null;
             /** Attempts */
             attempts: number;
+            /** Base Branch */
+            base_branch: string | null;
             /** Brief */
             brief: string;
             /**
@@ -3145,10 +3517,19 @@ export interface components {
             max_attempts: number;
             /** Permitted Tools */
             permitted_tools: string[] | null;
+            /** Pr Head Sha */
+            pr_head_sha: string | null;
+            /** Pr Number */
+            pr_number: number | null;
+            pr_state: components["schemas"]["PrState"] | null;
+            /** Pr Url */
+            pr_url: string | null;
             /** Priority */
             priority: number;
             /** Project Id */
             project_id: string | null;
+            /** Repo */
+            repo: string | null;
             /** Result */
             result: string | null;
             status: components["schemas"]["TaskStatus"];
@@ -3161,10 +3542,13 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Work Branch */
+            work_branch: string | null;
         };
         /**
          * TaskPatch
-         * @description Only the fields present change; ``null`` clears an optional field.
+         * @description Only the fields present change; ``null`` clears an optional field
+         *     (for ``repo`` and ``base_branch``: back to the default).
          *
          *     There is no ``status`` here on purpose: a transition has rules and side
          *     effects that a title edit must never trigger by accident. Unknown fields
@@ -3174,6 +3558,8 @@ export interface components {
         TaskPatch: {
             /** Acceptance */
             acceptance?: string | null;
+            /** Base Branch */
+            base_branch?: string | null;
             /** Brief */
             brief?: string | null;
             /** Depends On */
@@ -3188,6 +3574,8 @@ export interface components {
             priority?: number | null;
             /** Project Id */
             project_id?: string | null;
+            /** Repo */
+            repo?: string | null;
             /** Title */
             title?: string | null;
         };
@@ -3198,6 +3586,8 @@ export interface components {
         TaskSpec: {
             /** Acceptance */
             acceptance?: string | null;
+            /** Base Branch */
+            base_branch?: string | null;
             /** Brief */
             brief: string;
             /** Depends On */
@@ -3218,6 +3608,8 @@ export interface components {
             priority: number;
             /** Project Id */
             project_id?: string | null;
+            /** Repo */
+            repo?: string | null;
             /** Title */
             title: string;
         };
@@ -3231,6 +3623,8 @@ export interface components {
             assignment: components["schemas"]["AssignmentOut"] | null;
             /** Attempts */
             attempts: number;
+            /** Base Branch */
+            base_branch: string | null;
             /**
              * Created At
              * Format: date-time
@@ -3248,10 +3642,19 @@ export interface components {
             max_attempts: number;
             /** Permitted Tools */
             permitted_tools: string[] | null;
+            /** Pr Head Sha */
+            pr_head_sha: string | null;
+            /** Pr Number */
+            pr_number: number | null;
+            pr_state: components["schemas"]["PrState"] | null;
+            /** Pr Url */
+            pr_url: string | null;
             /** Priority */
             priority: number;
             /** Project Id */
             project_id: string | null;
+            /** Repo */
+            repo: string | null;
             status: components["schemas"]["TaskStatus"];
             /** Task Id */
             task_id: string;
@@ -3262,6 +3665,8 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+            /** Work Branch */
+            work_branch: string | null;
         };
         /** TasksOut */
         TasksOut: {
@@ -6207,6 +6612,239 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_review_api_tasks__task_id__review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_draft_api_tasks__task_id__review_comments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_api_tasks__task_id__review_comments__comment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_draft_api_tasks__task_id__review_comments__comment_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_session_api_tasks__task_id__review_consult_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsultIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConsultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_model_run_api_tasks__task_id__review_model_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_review_api_tasks__task_id__review_submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubmitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewOut"];
                 };
             };
             /** @description Validation Error */

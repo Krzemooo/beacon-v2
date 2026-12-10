@@ -23,6 +23,7 @@ from beacon.board import grants, service
 from beacon.board.service import TaskPatch, TaskSpec
 from beacon.clock import utcnow
 from beacon.domain.directives import DirectiveKind
+from beacon.domain.reviews import PrState
 from beacon.domain.status import effective_stale_after
 from beacon.domain.tasks import TaskStatus
 from beacon.errors import Conflict, NotFound
@@ -66,6 +67,17 @@ class TaskSummary(BaseModel):
     created_by_id: str
     # The live lease, if a session holds the task.
     assignment: AssignmentOut | None
+    # Where the work lands (board/branches.py): the repository, the branch it
+    # starts from and the task's own branch. All None for a task without a
+    # repository.
+    repo: str | None
+    base_branch: str | None
+    work_branch: str | None
+    # The pull request of work_branch, as the GitHub App last saw it.
+    pr_number: int | None
+    pr_url: str | None
+    pr_state: PrState | None
+    pr_head_sha: str | None
 
 
 class GrantOut(BaseModel):
@@ -180,6 +192,13 @@ def _summary_fields(task: Task, assignment: AssignmentOut | None) -> dict[str, o
         "created_by_kind": task.created_by_kind,
         "created_by_id": task.created_by_id,
         "assignment": assignment,
+        "repo": task.repo,
+        "base_branch": task.base_branch,
+        "work_branch": task.work_branch,
+        "pr_number": task.pr_number,
+        "pr_url": task.pr_url,
+        "pr_state": task.pr_state,
+        "pr_head_sha": task.pr_head_sha,
     }
 
 

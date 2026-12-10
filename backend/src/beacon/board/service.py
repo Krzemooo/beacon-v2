@@ -18,6 +18,7 @@ lease sweep never waits at all (``SKIP LOCKED``).
 """
 
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -28,10 +29,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon import audit, projects
 from beacon.auth.principals import SYSTEM, Principal
-from beacon.board import directives, grants, messages
+from beacon.board import branches, directives, grants, messages
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
+from beacon.domain.remotes import MAX_LENGTH as MAX_REMOTE
 from beacon.domain.status import SessionStatus, is_stale
 from beacon.domain.tasks import (
     HELD_TASK_STATUSES,
@@ -45,6 +47,7 @@ from beacon.errors import Conflict, Forbidden, Invalid, NotFound
 from beacon.ids import new_id
 from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
 from beacon.realtime.bus import notify
+from beacon.worker import jobs
 
 MAX_TITLE = 200
 # A framed brief must fit Claude Code's 10,000-character context budget.
@@ -85,6 +88,10 @@ Priority = Annotated[int, Field(ge=-1000, le=1000)]
 MaxAttempts = Annotated[int, Field(ge=1, le=20)]
 Tools = Annotated[list[Annotated[str, Field(max_length=200)]], Field(max_length=grants.MAX_TOOLS)]
 Ident = Annotated[str, Field(min_length=1, max_length=200)]
+# A repository in any spelling ``normalize_remote`` understands, and a branch
+# name. These only bound the input; the rules are in ``branches.settle``.
+Repo = Annotated[str, Field(min_length=1, max_length=MAX_REMOTE)]
+Branch = Annotated[str, Field(min_length=1, max_length=branches.MAX_BRANCH)]
 
 
 class TaskSpec(BaseModel):
@@ -100,10 +107,16 @@ class TaskSpec(BaseModel):
     max_attempts: MaxAttempts = 3
     # Exact tool names the session may be granted while it holds the task.
     permitted_tools: Tools | None = None
+    # For a task of a project that owns repositories: which one (needed
+    # only when there are several) and the branch the work starts from
+    # (default ``main``). See ``branches.py``.
+    repo: Repo | None = None
+    base_branch: Branch | None = None
 
 
 class TaskPatch(BaseModel):
-    """Only the fields present change; ``null`` clears an optional field.
+    """Only the fields present change; ``null`` clears an optional field
+    (for ``repo`` and ``base_branch``: back to the default).
 
     There is no ``status`` here on purpose: a transition has rules and side
     effects that a title edit must never trigger by accident. Unknown fields
@@ -122,10 +135,17 @@ class TaskPatch(BaseModel):
     acceptance: Acceptance | None = None
     max_attempts: MaxAttempts | None = None
     permitted_tools: Tools | None = None
+    # Only while the task is queued: once a session has the brief, the
+    # branch it was told to work on must stay the task's branch.
+    repo: Repo | None = None
+    base_branch: Branch | None = None
 
 
 # Fields that may not be cleared with null.
 _REQUIRED = frozenset({"title", "brief", "priority", "max_attempts"})
+# Fields that are not set as they come: together with the project they
+# decide the task's branch (_branch_changes).
+_BRANCH_FIELDS = frozenset({"repo", "base_branch"})
 
 ReportOutcome = Literal["done", "blocked", "failed"]
 # done goes to review, always: a human (or a confirmed action) judges the
@@ -224,9 +244,17 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
     if spec.depends_on is not None:
         await _check_dependency(db, None, spec.depends_on)
 
+    task_id = new_id()
+    branch = await branches.settle(
+        db,
+        task_id=task_id,
+        project_id=spec.project_id,
+        repo=spec.repo,
+        base_branch=spec.base_branch,
+    )
     now = utcnow()
     task = Task(
-        task_id=new_id(),
+        task_id=task_id,
         title=spec.title,
         brief=spec.brief,
         project_id=spec.project_id,
@@ -242,6 +270,7 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
         updated_at=now,
         created_by_kind=actor.kind,
         created_by_id=actor.id,
+        **branches.columns(branch),
     )
     db.add(task)
     await db.flush()
@@ -250,9 +279,49 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
     return task
 
 
+async def _branch_changes(db: AsyncSession, task: Task, patch: TaskPatch) -> dict[str, Any]:
+    """What an edit does to the task's branch, as column changes.
+
+    The branch is settled again, by the rules of a new task, whenever the
+    edit names a repo or base branch or moves the task to another project.
+
+    Raises:
+        Conflict: the branch would change and the task is no longer queued.
+    """
+    sent = patch.model_fields_set
+    project_id = patch.project_id if "project_id" in sent else task.project_id
+    moved = project_id != task.project_id
+    if not moved and not sent & _BRANCH_FIELDS:
+        return {}
+    # A field left out keeps its value, but only within the same project:
+    # another project has other repositories and other branches.
+    kept = None if moved else branches.of(task)
+    repo = kept.repo if kept else None
+    base_branch = kept.base_branch if kept else None
+    if "repo" in sent:
+        repo = patch.repo
+    if "base_branch" in sent:
+        base_branch = patch.base_branch
+    settled = await branches.settle(
+        db, task_id=task.task_id, project_id=project_id, repo=repo, base_branch=base_branch
+    )
+    changes = {
+        name: value
+        for name, value in branches.columns(settled).items()
+        if getattr(task, name) != value
+    }
+    if changes and task.status is not TaskStatus.QUEUED:
+        raise Conflict(
+            "the repository and base branch can change only while the task is queued "
+            f"(this one is {task.status.value})"
+        )
+    return changes
+
+
 async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: TaskPatch) -> Task:
     """Edit a task. Editing a held task changes the next attempt only: the
-    brief a session already received was a snapshot."""
+    brief a session already received was a snapshot. Its branch is the
+    exception: it can change only while the task is queued."""
     _check_actor(actor)
     sent = patch.model_fields_set
     for name in sent & _REQUIRED:
@@ -263,7 +332,7 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
 
     task = await lock_task(db, task_id)
     changes: dict[str, Any] = {}
-    for name in sorted(sent):
+    for name in sorted(sent - _BRANCH_FIELDS):
         value = getattr(patch, name)
         if name == "permitted_tools":
             value = grants.normalise_tools(value)
@@ -273,6 +342,7 @@ async def update_task(db: AsyncSession, actor: Principal, task_id: str, patch: T
             await _check_dependency(db, task_id, value)
         if getattr(task, name) != value:
             changes[name] = value
+    changes.update(await _branch_changes(db, task, patch))
     if not changes:
         return task  # an empty or no-op PATCH changes nothing and audits nothing
 
@@ -484,6 +554,7 @@ async def _on_assigned(
         session_id=assignment.session_id,
         kinds=[DirectiveKind.WITHDRAW_TASK],
     )
+    branch = branches.of(task)
     directive = await directives.queue(
         db,
         actor,
@@ -494,6 +565,7 @@ async def _on_assigned(
             "brief": task.brief,
             "acceptance": task.acceptance,
             "knowledge": knowledge,
+            "branch": asdict(branch) if branch is not None else None,
         },
         session_id=assignment.session_id,
         task_id=task.task_id,
@@ -732,6 +804,10 @@ async def report_result(
 
     previous = task.status
     await _move(db, session, task, target, result, tell_session=False, settings=settings)
+    if outcome == "done" and task.work_branch is not None and settings.github_enabled:
+        # The work is pushed (or should be): find the branch's pull request,
+        # or open it. In this transaction, so no report is left without it.
+        await jobs.enqueue(db, branches.PR_LINK_JOB, {"task_id": task.task_id})
     await db.flush()
     audit.record(
         db,

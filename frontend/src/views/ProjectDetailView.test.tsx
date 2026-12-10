@@ -67,7 +67,7 @@ test("edits the name, and Clear KB path saves null at once", async () => {
     "/api/projects/demo",
     expect.objectContaining({
       method: "PATCH",
-      body: JSON.stringify({ name: "Demo 2", kb_path: null }),
+      body: JSON.stringify({ name: "Demo 2", kb_path: null, review_guidelines: null }),
     }),
   );
 });
@@ -196,4 +196,37 @@ test("an archived project is marked as such", async () => {
   renderWithProviders("/projects/demo");
   expect(await screen.findByText("archived")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Unarchive" })).toBeInTheDocument();
+});
+
+test("saves the review guidelines through the project update", async () => {
+  let current = project({ review_guidelines: "Check the tests." });
+  const fetchMock = routeFetch({
+    "GET /api/projects/demo": () => json(200, current),
+    "GET /api/sessions?project=demo": () => json(200, []),
+    "PATCH /api/projects/demo": (init) => {
+      current = { ...current, ...JSON.parse(String(init?.body)) };
+      return json(200, current);
+    },
+  });
+  renderWithProviders("/projects/demo");
+  const box = await screen.findByLabelText("Review guidelines");
+  expect(box).toHaveValue("Check the tests.");
+  expect(box).toHaveAttribute("maxlength", "20000");
+
+  await userEvent.clear(box);
+  await userEvent.type(box, "Flag missing migrations.");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await vi.waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/projects/demo",
+      expect.objectContaining({
+        method: "PATCH",
+        body: JSON.stringify({
+          name: "Demo",
+          kb_path: null,
+          review_guidelines: "Flag missing migrations.",
+        }),
+      }),
+    ),
+  );
 });

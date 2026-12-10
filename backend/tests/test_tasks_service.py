@@ -511,3 +511,232 @@ def test_assign_judges_staleness_by_the_projects_threshold(settings: Settings) -
     assign(settings, slow, "s-slow")
 
     assert task_row(settings, slow).status is TaskStatus.ASSIGNED
+
+
+# --- the repository and the branches ----------------------------------------------
+
+REPO = "github.com/example/demo"
+OTHER_REPO = "github.com/example/tools"
+
+
+def _branch(settings: Settings, task_id: str) -> tuple[str | None, str | None, str | None]:
+    task = task_row(settings, task_id)
+    return task.repo, task.base_branch, task.work_branch
+
+
+def test_a_task_of_a_one_repo_project_gets_its_own_branch_off_main(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+
+    task_id = create(settings, project_id="p1")
+
+    assert _branch(settings, task_id) == (REPO, "main", f"beacon/{task_id}")
+
+
+def test_the_base_branch_given_for_a_new_task_is_kept(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+
+    task_id = create(settings, project_id="p1", repo=REPO, base_branch="release/1.2")
+
+    assert _branch(settings, task_id) == (REPO, "release/1.2", f"beacon/{task_id}")
+
+
+def test_a_project_with_several_repos_needs_the_repo_named(settings: Settings) -> None:
+    add_project(settings, repos=[REPO, OTHER_REPO])
+
+    with pytest.raises(Invalid, match="several repositories"):
+        create(settings, project_id="p1")
+    task_id = create(settings, project_id="p1", repo=OTHER_REPO)
+
+    assert _branch(settings, task_id) == (OTHER_REPO, "main", f"beacon/{task_id}")
+
+
+def test_a_repo_of_another_project_is_refused(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+    add_project(settings, "p2", "tools", repos=[OTHER_REPO])
+
+    with pytest.raises(Invalid, match="not a repository of the task's project"):
+        create(settings, project_id="p1", repo=OTHER_REPO)
+
+    assert fetch(settings, "SELECT 1 FROM tasks") == []
+
+
+def test_the_repo_may_be_spelled_as_a_remote_url(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+
+    task_id = create(settings, project_id="p1", repo="git@github.com:Example/Demo.git")
+
+    assert task_row(settings, task_id).repo == REPO
+
+
+@pytest.mark.parametrize(
+    "branch",
+    ["-main", "a..b", "two words", "main/", "main.lock", "$(reboot)", "main\nmain", "ma`in"],
+    ids=["flag", "dots", "space", "trailing-slash", "lock", "subshell", "newline", "backtick"],
+)
+def test_an_invalid_base_branch_is_refused(settings: Settings, branch: str) -> None:
+    add_project(settings, repos=[REPO])
+
+    with pytest.raises(Invalid, match="base_branch"):
+        create(settings, project_id="p1", base_branch=branch)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"base_branch": "main"},
+        {"repo": REPO},
+        {"project_id": "p1", "base_branch": "main"},
+        {"project_id": "p1", "repo": REPO},
+    ],
+    ids=["no-project-branch", "no-project-repo", "bare-project-branch", "bare-project-repo"],
+)
+def test_a_task_without_a_repository_takes_no_repo_or_base_branch(
+    settings: Settings, spec: dict[str, str]
+) -> None:
+    add_project(settings)  # a project that owns no repository
+
+    with pytest.raises(Invalid, match="no repository"):
+        create(settings, **spec)
+
+
+def test_a_task_without_a_repository_has_no_branch(settings: Settings) -> None:
+    add_project(settings)
+
+    assert _branch(settings, create(settings)) == (None, None, None)
+    assert _branch(settings, create(settings, project_id="p1")) == (None, None, None)
+
+
+def test_the_repo_and_base_branch_can_change_while_the_task_is_queued(settings: Settings) -> None:
+    add_project(settings, repos=[REPO, OTHER_REPO])
+    task_id = create(settings, project_id="p1", repo=REPO)
+
+    _patch(settings, task_id, repo=OTHER_REPO, base_branch="develop")
+
+    assert _branch(settings, task_id) == (OTHER_REPO, "develop", f"beacon/{task_id}")
+    assert len(fetch(settings, "SELECT 1 FROM audit WHERE action = 'task.update'")) == 1
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"base_branch": "develop"}, {"repo": OTHER_REPO}, {"project_id": None}],
+    ids=["base-branch", "repo", "project"],
+)
+def test_the_branch_cannot_change_once_the_task_left_the_queue(
+    settings: Settings, fields: dict[str, Any]
+) -> None:
+    add_project(settings, repos=[REPO, OTHER_REPO])
+    add_session(settings, project_id="p1")
+    task_id = create(settings, project_id="p1", repo=REPO)
+    assign(settings, task_id)
+
+    with pytest.raises(Conflict, match="only while the task is queued"):
+        _patch(settings, task_id, **fields)
+
+    assert _branch(settings, task_id) == (REPO, "main", f"beacon/{task_id}")
+    assert task_row(settings, task_id).project_id == "p1"
+
+
+def test_a_held_task_still_takes_edits_that_leave_its_branch_alone(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+    add_session(settings, project_id="p1")
+    task_id = create(settings, project_id="p1")
+    assign(settings, task_id)
+
+    _patch(settings, task_id, title="Renamed", base_branch="main")  # the branch it has
+
+    assert task_row(settings, task_id).title == "Renamed"
+
+
+def test_an_edit_checks_the_branch_like_a_new_task(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+    add_project(settings, "p2", "tools", repos=[OTHER_REPO])
+    task_id = create(settings, project_id="p1")
+    bare = create(settings)
+
+    with pytest.raises(Invalid, match="base_branch"):
+        _patch(settings, task_id, base_branch="a..b")
+    with pytest.raises(Invalid, match="not a repository of the task's project"):
+        _patch(settings, task_id, repo=OTHER_REPO)
+    with pytest.raises(Invalid, match="no repository"):
+        _patch(settings, bare, base_branch="main")
+
+
+def test_clearing_the_base_branch_goes_back_to_main(settings: Settings) -> None:
+    add_project(settings, repos=[REPO])
+    task_id = create(settings, project_id="p1", base_branch="develop")
+
+    _patch(settings, task_id, base_branch=None)
+
+    assert _branch(settings, task_id) == (REPO, "main", f"beacon/{task_id}")
+
+
+def test_moving_a_queued_task_to_another_project_settles_its_branch_again(
+    settings: Settings,
+) -> None:
+    add_project(settings, repos=[REPO])
+    add_project(settings, "p2", "tools", repos=[OTHER_REPO])
+    task_id = create(settings, project_id="p1", base_branch="develop")
+
+    _patch(settings, task_id, project_id="p2")
+    moved = _branch(settings, task_id)
+    _patch(settings, task_id, project_id=None)
+
+    # The other project's repository, and its default base: `develop` was a
+    # branch of the first one.
+    assert moved == (OTHER_REPO, "main", f"beacon/{task_id}")
+    assert _branch(settings, task_id) == (None, None, None)
+
+
+def _pr_link_jobs(settings: Settings) -> list[Any]:
+    rows = fetch(settings, "SELECT payload FROM jobs WHERE kind = 'github_pr_link'")
+    return [row.payload for row in rows]
+
+
+def _held_task_with_a_branch(settings: Settings) -> str:
+    add_project(settings, repos=[REPO])
+    add_session(settings, project_id="p1")
+    task_id = create(settings, project_id="p1")
+    assign(settings, task_id)
+    return task_id
+
+
+def _github_on(settings: Settings) -> Settings:
+    # model_copy skips validation, so the App's id and key are not needed here.
+    return settings.model_copy(update={"github_enabled": True})
+
+
+def test_a_done_report_queues_the_pull_request_link_when_github_is_on(settings: Settings) -> None:
+    github_on = _github_on(settings)
+    task_id = _held_task_with_a_branch(github_on)
+
+    _report(github_on, "done", "pushed the branch")
+
+    assert _pr_link_jobs(settings) == [{"task_id": task_id}]
+
+
+def test_a_done_report_queues_nothing_while_github_is_off(settings: Settings) -> None:
+    _held_task_with_a_branch(settings)
+
+    _report(settings, "done", "pushed the branch")
+
+    assert _pr_link_jobs(settings) == []
+
+
+def test_a_done_report_queues_nothing_for_a_task_without_a_branch(settings: Settings) -> None:
+    github_on = _github_on(settings)
+    add_session(github_on)
+    assign(github_on, create(github_on))
+
+    _report(github_on, "done", "nothing to push")
+
+    assert _pr_link_jobs(settings) == []
+
+
+@pytest.mark.parametrize("outcome", ["blocked", "failed"])
+def test_only_a_done_report_queues_the_pull_request_link(settings: Settings, outcome: str) -> None:
+    github_on = _github_on(settings)
+    _held_task_with_a_branch(github_on)
+
+    _report(github_on, outcome, "could not finish")
+
+    assert _pr_link_jobs(settings) == []

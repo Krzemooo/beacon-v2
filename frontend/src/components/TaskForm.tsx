@@ -26,7 +26,15 @@ export function TaskForm({
   const [machine, setMachine] = useState(task?.machine ?? "");
   const [priority, setPriority] = useState(String(task?.priority ?? 0));
   const [maxAttempts, setMaxAttempts] = useState(String(task?.max_attempts ?? 3));
+  const [repo, setRepo] = useState(task?.repo ?? "");
+  const [baseBranch, setBaseBranch] = useState(task?.base_branch ?? "main");
   const [tools, setTools] = useState<string[]>(task?.permitted_tools ?? []);
+
+  // The branch fields belong to a project that has repositories, and (as on
+  // the server) can be set only while the task is queued.
+  const repos = projects.find((p) => p.project_id === projectId)?.repos ?? [];
+  const branchFields = repos.length > 0 && (task === undefined || task.status === "queued");
+  const chosenRepo = repos.includes(repo) ? repo : repos[0];
 
   const save = useMutation({
     mutationFn: () => {
@@ -41,6 +49,11 @@ export function TaskForm({
         max_attempts: Number(maxAttempts),
         permitted_tools: tools.length > 0 ? tools : null,
       };
+      if (branchFields) {
+        // A single repository is picked by the server; several need a choice.
+        body.repo = repos.length > 1 ? chosenRepo : null;
+        body.base_branch = baseBranch.trim() || null;
+      }
       return task ? api.updateTask(task.task_id, body) : api.createTask(body);
     },
     onSuccess: async (saved) => {
@@ -123,6 +136,31 @@ export function TaskForm({
           />
         </label>
       </div>
+      {branchFields && (
+        <div className="row-form">
+          {repos.length > 1 && (
+            <label>
+              Repository
+              <select value={chosenRepo} onChange={(e) => setRepo(e.target.value)}>
+                {repos.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Base branch
+            <input
+              value={baseBranch}
+              onChange={(e) => setBaseBranch(e.target.value)}
+              maxLength={200}
+              placeholder="main"
+            />
+          </label>
+        </div>
+      )}
       <ToolChips tools={tools} onChange={setTools} />
       <div className="actions">
         <button type="submit" className="btn-primary" disabled={save.isPending}>

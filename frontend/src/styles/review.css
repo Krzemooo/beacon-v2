@@ -156,3 +156,136 @@
   margin-top: 0.15rem;
   color: var(--muted);
 }
+
+/* --- Code review of a task's pull request (views/ReviewView) ---------------- */
+
+.code-review .cr-layout {
+  display: grid;
+  grid-template-columns: 17rem minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+@media (max-width: 52rem) {
+  .code-review .cr-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cr-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.cr-file {
+  display: grid;
+  gap: 0.1rem;
+  width: 100%;
+  text-align: left;
+}
+.cr-file.active {
+  background: var(--surface-2);
+  border-color: var(--accent);
+}
+.cr-path {
+  overflow-wrap: anywhere;
+}
+/* Counts carry a sign as well as a colour. */
+.cr-plus {
+  color: var(--ok);
+}
+.cr-minus {
+  color: var(--bad);
+}
+
+.cr-file-pane {
+  min-width: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.cr-diff-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.25rem;
+}
+.cr-diff {
+  border-collapse: collapse;
+  width: 100%;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+.cr-diff td {
+  padding: 0 0.4rem;
+  vertical-align: top;
+  border: 0;
+}
+.cr-no {
+  color: var(--faint);
+  text-align: right;
+  user-select: none;
+  width: 3rem;
+}
+.cr-act {
+  white-space: nowrap;
+  width: 4rem;
+}
+.cr-code code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+tr.cr-add {
+  background: rgb(114 213 185 / 0.1);
+}
+tr.cr-del {
+  background: rgb(242 114 136 / 0.1);
+}
+tr.cr-hunk {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+tr.cr-note {
+  color: var(--faint);
+}
+.cr-inline td {
+  font-family: var(--sans);
+  background: var(--surface);
+  padding: 0.5rem 0.75rem;
+}
+.cr-box {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+.cr-comment {
+  border-left: 3px solid var(--line-strong);
+  padding-left: 0.6rem;
+  margin: 0.4rem 0;
+}
+.cr-labels {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.cr-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
+}
+.cr-drafts,
+.cr-runs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+.cr-events {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}

@@ -939,6 +939,7 @@ you configure it, and each has its own design and safety notes:
 | Knowledge-base link | `BEACON_KB_URL` (and `BEACON_KB_WRITE_URL` to write) | [`docs/kb.md`](docs/kb.md) |
 | AI chat and history search | `BEACON_AI_BASE_URL`, `BEACON_AI_MODEL` | [`docs/ai.md`](docs/ai.md) |
 | Machine agent | `BEACON_AGENT_ENABLED`, plus a switch per machine and the agent's own config | [`docs/agent.md`](docs/agent.md) |
+| Task pull requests and review | `BEACON_GITHUB_ENABLED` with a GitHub App; `BEACON_REVIEW_AI_BASE_URL` for the review model | [`docs/github.md`](docs/github.md) |
 | LLM traces (Audit → LLM calls) | `BEACON_PHOENIX_URL`; Phoenix itself is the compose profile `tracing` | [`docs/observability.md`](docs/observability.md) |
 
 <details>

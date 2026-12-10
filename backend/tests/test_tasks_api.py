@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from beacon.config import Settings
-from tests.board_helpers import add_project, add_session, assign, create
+from tests.board_helpers import add_project, add_session, assign, create, fetch
 from tests.conftest import enroll_machine, post_event
 from tests.test_bus import Bench, run
 
@@ -180,3 +180,108 @@ def test_the_lease_runs_out_on_the_projects_threshold(
     claimed = datetime.fromisoformat(lease["claimed_at"])
     expires = datetime.fromisoformat(lease["lease_expires_at"])
     assert expires - claimed == timedelta(seconds=60)
+
+
+# --- the repository and the branches ----------------------------------------------
+
+REPO = "github.com/example/demo"
+
+
+def test_a_task_shows_its_branch_and_no_pull_request_yet(
+    user_client: TestClient, settings: Settings
+) -> None:
+    add_project(settings, repos=[REPO])
+
+    created = _create(user_client, project_id="p1", base_branch="develop")
+
+    branch = {
+        "repo": REPO,
+        "base_branch": "develop",
+        "work_branch": f"beacon/{created['task_id']}",
+        "pr_number": None,
+        "pr_url": None,
+        "pr_state": None,
+        "pr_head_sha": None,
+    }
+    assert {name: created[name] for name in branch} == branch
+    [listed] = user_client.get("/api/tasks").json()
+    assert {name: listed[name] for name in branch} == branch
+
+
+def test_a_task_shows_the_pull_request_the_sync_stored(
+    user_client: TestClient, settings: Settings
+) -> None:
+    add_project(settings, repos=[REPO])
+    task_id = create(settings, project_id="p1")
+    url = f"https://{REPO}/pull/7"
+    fetch(
+        settings,
+        "UPDATE tasks SET pr_number = 7, pr_url = :url, pr_state = 'open', "
+        "pr_head_sha = 'abc123' WHERE task_id = :t RETURNING task_id",
+        url=url,
+        t=task_id,
+    )
+
+    task = user_client.get(f"/api/tasks/{task_id}").json()
+
+    assert (task["pr_number"], task["pr_url"], task["pr_state"], task["pr_head_sha"]) == (
+        7,
+        url,
+        "open",
+        "abc123",
+    )
+
+
+def test_a_task_without_a_repository_shows_no_branch(user_client: TestClient) -> None:
+    created = _create(user_client)
+
+    assert (created["repo"], created["base_branch"], created["work_branch"]) == (None, None, None)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected", "detail"),
+    [
+        ({"base_branch": "a..b"}, 400, "base_branch"),
+        ({"repo": "github.com/example/other"}, 400, "not a repository"),
+        ({"base_branch": "b" * 201}, 422, None),
+        ({"base_branch": ""}, 422, None),
+        ({"repo": "r" * 501}, 422, None),
+    ],
+    ids=["bad-branch", "foreign-repo", "long-branch", "empty-branch", "long-repo"],
+)
+def test_a_bad_repo_or_base_branch_is_refused(
+    user_client: TestClient,
+    settings: Settings,
+    fields: dict[str, str],
+    expected: int,
+    detail: str | None,
+) -> None:
+    add_project(settings, repos=[REPO])
+
+    response = user_client.post("/api/tasks", json={**BRIEF, "project_id": "p1", **fields})
+
+    assert response.status_code == expected
+    if detail is not None:
+        assert detail in response.json()["detail"]
+    assert user_client.get("/api/tasks").json() == []
+
+
+def test_the_base_branch_is_editable_only_while_the_task_is_queued(
+    user_client: TestClient, settings: Settings
+) -> None:
+    add_project(settings, repos=[REPO])
+    add_session(settings, project_id="p1")
+    task = _create(user_client, project_id="p1")
+    path = f"/api/tasks/{task['task_id']}"
+
+    queued = user_client.patch(path, json={"base_branch": "develop"})
+    assign(settings, task["task_id"])
+    held = user_client.patch(path, json={"base_branch": "main"})
+
+    assert (queued.status_code, queued.json()["base_branch"]) == (200, "develop")
+    assert held.status_code == 409
+    assert "only while the task is queued" in held.json()["detail"]
+    assert user_client.get(path).json()["base_branch"] == "develop"
+    rows = user_client.get("/api/audit").json()
+    updates = [r["actor_kind"] for r in rows if r["action"] == "task.update"]
+    assert updates == ["human"]

@@ -1,4 +1,6 @@
 .env
+# Local key files (the GitHub App's private key, docs/github.md)
+secrets/
 .venv/
 __pycache__/
 *.pyc

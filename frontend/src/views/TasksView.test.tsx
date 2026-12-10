@@ -459,3 +459,64 @@ test("a project in the URL is applied on load, and an unknown one is ignored", a
   expect(await screen.findByRole("article", { name: "Loose" })).toBeInTheDocument();
   expect(screen.getByRole("article", { name: "In demo" })).toBeInTheDocument();
 });
+
+async function openNewTaskForm(projects: unknown[]) {
+  const fetchMock = routeFetch({
+    "GET /api/tasks": () => json(200, []),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, projects),
+    "POST /api/tasks": () => json(201, task({ task_id: "new" })),
+    "GET /api/tasks/new": () => json(200, task({ task_id: "new" })),
+    "GET /api/tasks/new/assignments": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+  await userEvent.click(await screen.findByRole("button", { name: "New task" }));
+  await userEvent.type(screen.getByLabelText("Title"), "Build it");
+  await userEvent.type(screen.getByLabelText("Brief"), "Run make.");
+  return fetchMock;
+}
+
+function createBody(fetchMock: ReturnType<typeof routeFetch>) {
+  const call = fetchMock.mock.calls.find(([u, i]) => u === "/api/tasks" && i?.method === "POST")!;
+  return JSON.parse(String(call[1]?.body));
+}
+
+test("a project with several repositories asks which one, and sends the base branch", async () => {
+  const fetchMock = await openNewTaskForm([
+    project({ repos: ["github.com/example/api", "github.com/example/web"] }),
+  ]);
+  expect(screen.queryByLabelText("Base branch")).not.toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("Project"), "demo");
+
+  expect(screen.getByLabelText("Base branch")).toHaveValue("main");
+  await userEvent.selectOptions(screen.getByLabelText("Repository"), "github.com/example/web");
+  await userEvent.clear(screen.getByLabelText("Base branch"));
+  await userEvent.type(screen.getByLabelText("Base branch"), "develop");
+  await userEvent.click(screen.getByRole("button", { name: "Create task" }));
+
+  await vi.waitFor(() =>
+    expect(createBody(fetchMock)).toMatchObject({
+      project_id: "p1",
+      repo: "github.com/example/web",
+      base_branch: "develop",
+    }),
+  );
+});
+
+test("a project with one repository has no repository select but a base branch", async () => {
+  const fetchMock = await openNewTaskForm([project({ repos: ["github.com/example/api"] })]);
+  await userEvent.selectOptions(screen.getByLabelText("Project"), "demo");
+  expect(screen.queryByLabelText("Repository")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Create task" }));
+  await vi.waitFor(() =>
+    expect(createBody(fetchMock)).toMatchObject({ repo: null, base_branch: "main" }),
+  );
+});
+
+test("a task without a project, or with a repo-less one, sends no branch fields", async () => {
+  const fetchMock = await openNewTaskForm([project()]);
+  await userEvent.selectOptions(screen.getByLabelText("Project"), "demo");
+  expect(screen.queryByLabelText("Base branch")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Create task" }));
+  await vi.waitFor(() => expect(createBody(fetchMock).base_branch).toBeUndefined());
+});

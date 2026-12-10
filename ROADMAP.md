@@ -62,6 +62,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Panel on a phone** | Tab bar, session cards and tables as cards up to 860 px wide | ✅ Merged | #52 |
 | **Project-only sessions** | Beacon stores only sessions whose repository belongs to a project; other repositories are offered as unassigned, not stored | ✅ Merged | #53 |
 | **Project memory view** | The Knowledge tab shows everything Beacon keeps for a project: counts, the memory chunks the chat searches (with why one is skipped) and a search like the chat's; stored chunks are redacted again with the events ([`docs/ai.md`](docs/ai.md#seeing-the-memory-of-a-project)) | 🔜 In review | #57 |
+| **Task branches and code review** | Each task works on `beacon/<task_id>` from a base branch set at creation; a GitHub App links (or opens) its pull request; the task's review page shows the diff, drafts line comments, asks the session, runs a separate review model, and submits one GitHub review ([`docs/github.md`](docs/github.md)) | 🔜 In review, off by default | |
 
 ## Done (merged on `main`)
 

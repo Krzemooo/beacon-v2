@@ -364,3 +364,69 @@ test("a refused grant shows its reason", async () => {
   await userEvent.click(await screen.findByRole("button", { name: "Allow for a while" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("permissions are not enabled");
 });
+
+test("a task with a branch shows its pull request and a Review link", async () => {
+  routeFetch({
+    "GET /api/tasks/t1": () =>
+      json(
+        200,
+        task({
+          status: "review",
+          repo: "github.com/example/demo",
+          base_branch: "main",
+          work_branch: "beacon/t1",
+          pr_number: 7,
+          pr_url: "https://github.com/example/demo/pull/7",
+          pr_state: "open",
+        }),
+      ),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+  });
+  renderWithProviders("/tasks/t1");
+  const pr = await screen.findByRole("link", { name: "PR #7" });
+  expect(pr).toHaveAttribute("href", "https://github.com/example/demo/pull/7");
+  expect(pr).toHaveAttribute("target", "_blank");
+  expect(pr).toHaveAttribute("rel", "noopener noreferrer");
+  expect(screen.getByText("github.com/example/demo")).toBeInTheDocument();
+  expect(screen.getByText("main → beacon/t1")).toBeInTheDocument();
+  expect(screen.getByText("open")).toBeInTheDocument();
+  // The sidebar has a Review link too (the ledger queue): look in the page.
+  expect(within(screen.getByRole("main")).getByRole("link", { name: "Review" })).toHaveAttribute(
+    "href",
+    "/tasks/t1/review",
+  );
+});
+
+test("a pull request link that is not http(s) is shown as text", async () => {
+  routeFetch({
+    "GET /api/tasks/t1": () =>
+      json(
+        200,
+        task({
+          repo: "github.com/example/demo",
+          base_branch: "main",
+          work_branch: "beacon/t1",
+          pr_number: 7,
+          pr_url: "javascript:alert(1)",
+          pr_state: "open",
+        }),
+      ),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+  });
+  renderWithProviders("/tasks/t1");
+  expect(await screen.findByText("PR #7")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "PR #7" })).not.toBeInTheDocument();
+});
+
+test("a task without a branch has no pull request card or Review link", async () => {
+  routeFetch({
+    "GET /api/tasks/t1": () => json(200, task()),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+  });
+  renderWithProviders("/tasks/t1");
+  await screen.findByRole("heading", { name: "Fix the flaky test" });
+  expect(screen.queryByText("Branch and pull request")).not.toBeInTheDocument();
+  expect(
+    within(screen.getByRole("main")).queryByRole("link", { name: "Review" }),
+  ).not.toBeInTheDocument();
+});

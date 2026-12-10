@@ -103,6 +103,51 @@ def test_create_task_with_an_unknown_project_fails(settings: Settings) -> None:
     assert fetch(settings, "SELECT 1 FROM tasks") == []
 
 
+def test_create_task_names_the_repo_and_base_branch(settings: Settings) -> None:
+    add_project(settings, "p1", "demo", repos=["github.com/example/demo", "github.com/example/api"])
+
+    out = run_action(
+        settings,
+        ActionName.CREATE_TASK,
+        {
+            "title": "Fix CI",
+            "brief": "Make the build green.",
+            "project": "demo",
+            "repo": "github.com/example/api",
+            "base_branch": "develop",
+        },
+    )
+
+    assert out.status == "executed", out.error
+    [task] = fetch(settings, "SELECT task_id, repo, base_branch, work_branch FROM tasks")
+    assert (task.repo, task.base_branch, task.work_branch) == (
+        "github.com/example/api",
+        "develop",
+        f"beacon/{task.task_id}",
+    )
+
+
+def test_create_task_with_a_repo_outside_the_project_fails(settings: Settings) -> None:
+    add_project(settings, "p1", "demo", repos=["github.com/example/demo"])
+
+    out = run_action(
+        settings,
+        ActionName.CREATE_TASK,
+        {"title": "T", "brief": "B", "project": "demo", "repo": "github.com/example/other"},
+    )
+
+    assert out.status == "failed"
+    assert out.error is not None and "not a repository of the task's project" in out.error
+    assert fetch(settings, "SELECT 1 FROM tasks") == []
+
+
+def test_create_task_bounds_the_base_branch() -> None:
+    with pytest.raises(ValueError):
+        actions.parse(
+            ActionName.CREATE_TASK, {"title": "T", "brief": "B", "base_branch": "b" * 201}
+        )
+
+
 def test_assign_task(settings: Settings) -> None:
     add_session(settings, "s1")
     task_id = create(settings)

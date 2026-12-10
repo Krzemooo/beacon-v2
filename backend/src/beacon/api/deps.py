@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from beacon.auth import cookies
 from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
+from beacon.github.client import GitHubClient
 from beacon.hub import Hub
 
 
@@ -27,6 +28,13 @@ def get_settings(request: Request) -> Settings:
 def get_hub(request: Request) -> Hub:
     hub: Hub = request.app.state.hub
     return hub
+
+
+def get_github(request: Request) -> GitHubClient:
+    """The GitHub App's client (tests override this dependency with one
+    that talks to the fake GitHub)."""
+    github: GitHubClient = request.app.state.github
+    return github
 
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
@@ -72,6 +80,7 @@ def require_user(request: Request) -> None:
 Db = Annotated[AsyncSession, Depends(get_db)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 HubDep = Annotated[Hub, Depends(get_hub)]
+GitHubDep = Annotated[GitHubClient, Depends(get_github)]
 # For routes that need the check but no value: `dependencies=[Depends(require_user)]`.
 CurrentUser = Depends(require_user)
 # For routes that record who did something: `actor: HumanPrincipal`.
