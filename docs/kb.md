@@ -204,12 +204,12 @@ session reads its own project's; the panel names it as `GET
 embedder that fails or is slow answers an empty list.
 
 **Checking what is kept.** The project's **Knowledge** tab opens with what Beacon keeps for the
-project as a whole (described in [`docs/ai.md`](ai.md#seeing-the-memory-of-a-project)), then shows
-what it holds of the shared pages:
-each shared page with its size, how many of its chunks are embedded yet, and when its text last
-changed; opening a page shows the kept text and the chunks cut from it (`GET
-/api/projects/{slug}/knowledge`, `…/knowledge/page?path=`; panel login only, and a page that is not
-shared, or belongs to another project, answers 404). Below it, **Example prompt** takes a title and a
+project as a whole (described in [`docs/ai.md`](ai.md#seeing-the-memory-of-a-project)); **Shared
+pages** in its explorer lists the shared pages by folder, each with its size, how many of its chunks
+are embedded yet, and when its text last changed; picking a page shows the kept text and the chunks
+cut from it (`GET /api/projects/{slug}/knowledge`, `…/knowledge/page?path=`; panel login only, and a
+page that is not shared, or belongs to another project, answers 404). **Prompt preview**, beside the
+counts, opens a side panel that takes a title and a
 brief and shows the passages Beacon would find and the prompt a session would receive for such a
 task: the same pack and the same rendering an assignment uses, cut to omp's budget (`POST
 /api/projects/{slug}/knowledge/preview`). It stores and assigns nothing, but it does embed the title

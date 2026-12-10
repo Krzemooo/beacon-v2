@@ -11,13 +11,14 @@ activity says more, at a fraction of the cost.
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.config import Settings
+from beacon.ledger.queries import visibilities
 from beacon.models import AgentSession, Embedding, KbPage, LedgerEntry, LedgerRetracted, Task
 from beacon.retrieval.enqueue import embed_on
-from beacon.retrieval.memory_view import MEMORY_KINDS
+from beacon.retrieval.memory_view import CHUNK_FROM, CHUNK_SKIPPED, MEMORY_KINDS
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +52,8 @@ class MemoryCount:
     embedded: int
     # Chunks waiting for the worker to embed them.
     pending: int
+    # Chunks ``search_history`` skips (the memory list's ``skipped`` filter).
+    skipped: int
     newest_at: datetime | None
 
 
@@ -74,7 +77,7 @@ async def inventory(db: AsyncSession, settings: Settings, project_id: str) -> In
         tasks=await _tasks(db, project_id),
         ledger=await _ledger(db, project_id),
         kb_pages=await _kb_pages(db, project_id),
-        memory=await _memory(db, project_id),
+        memory=await _memory(db, settings, project_id),
         memory_without_project=await db.scalar(
             select(func.count()).select_from(Embedding).where(Embedding.project_id.is_(None))
         )
@@ -129,26 +132,31 @@ async def _kb_pages(db: AsyncSession, project_id: str) -> KbPageCount:
     return KbPageCount(shared=shared, not_shared=not_shared)
 
 
-async def _memory(db: AsyncSession, project_id: str) -> list[MemoryCount]:
-    # count(col) skips NULLs: the chunks that have their embedding.
+async def _memory(db: AsyncSession, settings: Settings, project_id: str) -> list[MemoryCount]:
+    # count(col) skips NULLs: the chunks that have their embedding. Skipped is
+    # the memory view's own predicate, so the count and the list agree.
+    sql = f"""
+        SELECT e.source_kind AS kind,
+               count(*) AS total,
+               count(e.embedding) AS embedded,
+               count(*) FILTER (WHERE {CHUNK_SKIPPED}) AS skipped,
+               max(e.source_at) AS newest_at
+        {CHUNK_FROM}
+        WHERE e.project_id = :pid
+        GROUP BY e.source_kind
+    """
     rows = await db.execute(
-        select(
-            Embedding.source_kind,
-            func.count(),
-            func.count(Embedding.embedding),
-            func.max(Embedding.source_at),
-        )
-        .where(Embedding.project_id == project_id)
-        .group_by(Embedding.source_kind)
+        text(sql), {"pid": project_id, "vis": visibilities(settings.ai_ledger_audience)}
     )
     counts = [
         MemoryCount(
-            kind=kind,
-            total=total,
-            embedded=embedded,
-            pending=total - embedded,
-            newest_at=newest_at,
+            kind=row.kind,
+            total=row.total,
+            embedded=row.embedded,
+            pending=row.total - row.embedded,
+            skipped=row.skipped,
+            newest_at=row.newest_at,
         )
-        for kind, total, embedded, newest_at in rows
+        for row in rows
     ]
     return sorted(counts, key=lambda count: MEMORY_KINDS.index(count.kind))

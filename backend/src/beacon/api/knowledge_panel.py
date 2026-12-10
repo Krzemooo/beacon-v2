@@ -12,8 +12,9 @@ The retrieval memory (every kind of chunk ``search_history`` reads):
 
 * ``GET /projects/{slug}/knowledge/inventory``: counts of sessions, tasks,
   ledger entries, KB pages and chunks.
-* ``GET /projects/{slug}/knowledge/memory?kind=&before=``: the chunks, newest
-  first, each with the reasons search would skip it.
+* ``GET /projects/{slug}/knowledge/memory?kind=&before=&skipped=&embedded=&since=``:
+  the chunks, newest first, each with the reasons search would skip it;
+  ``kind`` repeats, the filters combine with AND.
 * ``GET /projects/{slug}/knowledge/memory/{chunk_id}``: one chunk's text.
 * ``POST /projects/{slug}/knowledge/memory/search``: what ``search_history``
   finds for a query in the project.
@@ -26,7 +27,7 @@ from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from beacon import projects
 from beacon.ai.client import AiClient
@@ -174,6 +175,8 @@ class MemoryCountOut(_FromService):
     embedded: int
     # Waiting for the worker to embed them.
     pending: int
+    # That search_history skips (the memory list's ``skipped=true``).
+    skipped: int
     newest_at: datetime | None
 
 
@@ -272,11 +275,29 @@ async def memory(
     slug: str,
     db: Db,
     settings: SettingsDep,
-    kind: MemoryKind | None = None,
+    # Repeatable (``?kind=a&kind=b``); absent: every kind.
+    kind: Annotated[
+        list[MemoryKind] | None, Query(max_length=len(memory_view.MEMORY_KINDS))
+    ] = None,
     before: Annotated[int | None, Query(ge=1, le=MAX_CHUNK_ID)] = None,
+    # true: only the chunks search_history skips; false: only those it finds.
+    skipped: bool | None = None,
+    # true: only embedded chunks; false: only those waiting for the worker.
+    embedded: bool | None = None,
+    # Only chunks whose source is at least this recent.
+    since: AwareDatetime | None = None,
 ) -> MemoryPage:
     project = await projects.get_by_slug(db, slug)
-    found = await memory_view.chunks(db, settings, project.project_id, kind=kind, before=before)
+    found = await memory_view.chunks(
+        db,
+        settings,
+        project.project_id,
+        kinds=kind,
+        before=before,
+        skipped=skipped,
+        embedded=embedded,
+        since=since,
+    )
     return MemoryPage.model_validate(found)
 
 

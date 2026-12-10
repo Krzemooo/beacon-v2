@@ -3467,6 +3467,10 @@
             "title": "Pending",
             "type": "integer"
           },
+          "skipped": {
+            "title": "Skipped",
+            "type": "integer"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -3477,6 +3481,7 @@
           "total",
           "embedded",
           "pending",
+          "skipped",
           "newest_at"
         ],
         "title": "MemoryCountOut",
@@ -8422,14 +8427,18 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "transcript_window",
-                    "task_result",
-                    "chat_summary",
-                    "ledger_entry",
-                    "kb_page"
-                  ],
-                  "type": "string"
+                  "items": {
+                    "enum": [
+                      "transcript_window",
+                      "task_result",
+                      "chat_summary",
+                      "ledger_entry",
+                      "kb_page"
+                    ],
+                    "type": "string"
+                  },
+                  "maxItems": 5,
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -8454,6 +8463,55 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skipped",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Skipped"
+            }
+          },
+          {
+            "in": "query",
+            "name": "embedded",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Embedded"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
             }
           }
         ],

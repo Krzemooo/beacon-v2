@@ -203,11 +203,15 @@ def test_the_inventory_counts_what_beacon_keeps_for_the_project(panel: TestClien
     assert data["kb_pages"] == {"shared": 1, "not_shared": 1}
     by_kind = {row["kind"]: row for row in data["memory"]}
     # The other project's chunk and the chat summary (no project) are not here.
-    assert {k: (r["total"], r["embedded"], r["pending"]) for k, r in by_kind.items()} == {
-        "transcript_window": (1, 1, 0),
-        "task_result": (1, 0, 1),
-        "ledger_entry": (4, 0, 4),
-        "kb_page": (2, 0, 2),
+    assert {
+        k: (r["total"], r["embedded"], r["pending"], r["skipped"]) for k, r in by_kind.items()
+    } == {
+        "transcript_window": (1, 1, 0, 0),
+        "task_result": (1, 0, 1, 0),
+        # Retracted, quarantined and outside the cloud audience.
+        "ledger_entry": (4, 0, 4, 3),
+        # The page that is no longer shared.
+        "kb_page": (2, 0, 2, 1),
     }
     assert datetime.fromisoformat(by_kind["kb_page"]["newest_at"]) == NOW
     assert data["memory_without_project"] == 1
@@ -266,10 +270,75 @@ def test_the_memory_can_be_filtered_by_kind(panel: TestClient, seed: Seed) -> No
     assert {c["visibility"] for c in chunks} == {"shared", "lan-only"}
 
 
+def test_the_memory_can_be_filtered_by_several_kinds(panel: TestClient, seed: Seed) -> None:
+    chunks = all_chunks(panel, kind=["task_result", "kb_page"])
+    assert {c["id"] for c in chunks} == {
+        seed.ids["task"],
+        seed.ids["shared_page"],
+        seed.ids["private_page"],
+    }
+
+
 def test_an_unknown_kind_is_refused(panel: TestClient) -> None:
     assert panel.get(f"{BASE}/memory", params={"kind": "events"}).status_code == 422
     response = panel.post(f"{BASE}/memory/search", json={"q": WORD, "kinds": ["events"]})
     assert response.status_code == 422
+
+
+def test_at_most_five_kinds_can_be_asked_for(panel: TestClient) -> None:
+    response = panel.get(f"{BASE}/memory", params={"kind": ["task_result"] * 6})
+    assert response.status_code == 422
+
+
+def test_the_memory_can_be_filtered_by_what_search_skips(panel: TestClient, seed: Seed) -> None:
+    skipped = {seed.ids[n] for n in ("private_page", "retracted", "quarantined", "lan")}
+    assert {c["id"] for c in all_chunks(panel, skipped=True)} == skipped
+    found = {c["id"] for c in all_chunks(panel, skipped=False)}
+    assert found == {seed.ids[n] for n in ("transcript", "task", "shared_page", "plain")}
+    # The filter and the badge agree.
+    assert all(c["excluded"] for c in all_chunks(panel, skipped=True))
+    assert not any(c["excluded"] for c in all_chunks(panel, skipped=False))
+
+
+def test_the_memory_can_be_filtered_by_embedding(panel: TestClient, seed: Seed) -> None:
+    assert [c["id"] for c in all_chunks(panel, embedded=True)] == [seed.ids["transcript"]]
+    waiting = {c["id"] for c in all_chunks(panel, embedded=False)}
+    assert seed.ids["transcript"] not in waiting
+    assert len(waiting) == 7
+
+
+def test_the_memory_can_be_filtered_by_age(
+    panel: TestClient, seed: Seed, settings: Settings
+) -> None:
+    execute(
+        settings,
+        "UPDATE embeddings SET source_at = :at WHERE id = :id",
+        at=NOW - timedelta(days=30),
+        id=seed.ids["task"],
+    )
+    since = (NOW - timedelta(days=1)).isoformat()
+    recent = {c["id"] for c in all_chunks(panel, since=since)}
+    assert seed.ids["task"] not in recent
+    assert len(recent) == 7
+    old = (NOW - timedelta(days=31)).isoformat()
+    assert len(all_chunks(panel, since=old)) == 8
+    # A time without its zone is ambiguous: refused.
+    naive = (NOW - timedelta(days=1)).replace(tzinfo=None).isoformat()
+    assert panel.get(f"{BASE}/memory", params={"since": naive}).status_code == 422
+
+
+def test_the_filters_combine_with_paging(
+    panel: TestClient, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(memory_view, "PAGE_SIZE", 2)
+    params: dict[str, Any] = {"kind": ["ledger_entry", "kb_page"], "skipped": True}
+    first = memory(panel, **params)
+    assert len(first["chunks"]) == 2
+    second = memory(panel, **params, before=first["next_before"])
+    assert second["next_before"] is None
+    shown = [c["id"] for c in first["chunks"] + second["chunks"]]
+    assert shown == sorted(shown, reverse=True)
+    assert set(shown) == {seed.ids[n] for n in ("private_page", "retracted", "quarantined", "lan")}
 
 
 def test_each_chunk_says_why_search_would_skip_it(panel: TestClient, seed: Seed) -> None:

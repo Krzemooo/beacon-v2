@@ -25,6 +25,14 @@ export type MemorySource = components["schemas"]["SourceOut"];
 export type MemorySearch = components["schemas"]["MemorySearchOut"];
 export type MemoryHit = components["schemas"]["MemoryHitOut"];
 
+/** The memory list's filters as the query string carries them (`since`: an ISO time). */
+export interface MemoryQuery {
+  kinds: readonly MemoryKind[];
+  skipped: boolean | null;
+  embedded: boolean | null;
+  since: string | null;
+}
+
 export const kbApi = {
   status: () => request<KbStatus>("/api/kb/status"),
   // `slug`: the project being edited, so its own current path is no overlap.
@@ -48,10 +56,14 @@ export const kbApi = {
     }),
   inventory: (slug: string) =>
     request<KnowledgeInventory>(`/api/projects/${encodeURIComponent(slug)}/knowledge/inventory`),
-  // Newest first; `before` is the previous page's `next_before`. No kind: every kind.
-  memory: (slug: string, kind: MemoryKind | null, before?: number) => {
+  // Newest first; `before` is the previous page's `next_before`. Every filter is optional:
+  // no kinds means every kind, null means either way.
+  memory: (slug: string, filters: MemoryQuery, before?: number) => {
     const query = new URLSearchParams();
-    if (kind) query.set("kind", kind);
+    for (const kind of filters.kinds) query.append("kind", kind);
+    if (filters.skipped !== null) query.set("skipped", String(filters.skipped));
+    if (filters.embedded !== null) query.set("embedded", String(filters.embedded));
+    if (filters.since !== null) query.set("since", filters.since);
     if (before !== undefined) query.set("before", String(before));
     const search = query.toString();
     return request<MemoryPage>(
@@ -61,7 +73,7 @@ export const kbApi = {
   memoryChunk: (slug: string, id: number) =>
     request<MemoryChunkDetail>(`/api/projects/${encodeURIComponent(slug)}/knowledge/memory/${id}`),
   // A read, sent as POST like the preview. No kinds: every kind.
-  searchMemory: (slug: string, q: string, kinds: MemoryKind[] | null) =>
+  searchMemory: (slug: string, q: string, kinds: readonly MemoryKind[] | null) =>
     request<MemorySearch>(`/api/projects/${encodeURIComponent(slug)}/knowledge/memory/search`, {
       method: "POST",
       body: JSON.stringify(kinds ? { q, kinds } : { q }),
@@ -74,7 +86,9 @@ export const kbApi = {
       body: JSON.stringify({ action }),
     }),
   retry: (requestId: number) =>
-    request<AdrRequest>(`/api/kb/adr-requests/${requestId}/retry`, { method: "POST" }),
+    request<AdrRequest>(`/api/kb/adr-requests/${requestId}/retry`, {
+      method: "POST",
+    }),
 };
 
 /**

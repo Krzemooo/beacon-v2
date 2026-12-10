@@ -11,6 +11,7 @@ Chunk text is untrusted (written by agents and sessions): it is returned as a
 plain string for the panel to show as text, never to a model.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal, get_args
@@ -112,19 +113,30 @@ class MemorySearch:
 
 # --- the chunks ---------------------------------------------------------------------
 
-# The columns both the list and the detail show, with one flag per reason
-# search would skip the chunk. ``l`` is NULL for a chunk that is not a ledger
-# entry, so the ledger flags are false for it; a ledger chunk whose entry is
-# missing reads as "audience", which search skips too.
+# The reasons search would skip a chunk, as flags over ``CHUNK_FROM``: the
+# ledger's own two (``LEDGER_RETRACTED``, ``LEDGER_QUARANTINED``) and these.
+# ``l`` is NULL for a chunk that is not a ledger entry, so the ledger flags are
+# false for it; a ledger chunk whose entry is missing reads as "audience",
+# which search skips too. No flag is ever NULL, so ``NOT`` of them is exact.
+_AUDIENCE: Final = f"(e.source_kind = 'ledger_entry' AND NOT coalesce({LEDGER_VISIBLE}, false))"
+_NOT_SHARED: Final = f"(e.source_kind = 'kb_page' AND NOT {KB_PAGE_SHARED})"
+# Search skips the chunk for at least one reason: the list's ``skipped``
+# filter and the inventory's count, built from the same flags as the badges.
+CHUNK_SKIPPED: Final = (
+    f"({LEDGER_RETRACTED} OR {LEDGER_QUARANTINED} OR {_AUDIENCE} OR {_NOT_SHARED})"
+)
+
+# The columns both the list and the detail show, with the flags.
 _CHUNK_COLUMNS = f"""
     e.id, e.source_kind, e.source_id, e.chunk_no, e.session_id, e.visibility, e.source_at,
     e.embedding IS NOT NULL AS embedded,
     {LEDGER_RETRACTED} AS retracted,
     {LEDGER_QUARANTINED} AS quarantined,
-    (e.source_kind = 'ledger_entry' AND NOT coalesce({LEDGER_VISIBLE}, false)) AS audience,
-    (e.source_kind = 'kb_page' AND NOT {KB_PAGE_SHARED}) AS not_shared
+    {_AUDIENCE} AS audience,
+    {_NOT_SHARED} AS not_shared
 """
-_CHUNK_FROM = f"""
+# The flags read ``l`` and ``:vis`` (``visibilities`` of the chat's audience).
+CHUNK_FROM: Final = f"""
     FROM embeddings e
     LEFT JOIN ledger l ON e.source_kind = 'ledger_entry' AND {LEDGER_OF_CHUNK}
 """
@@ -145,11 +157,18 @@ async def chunks(
     settings: Settings,
     project_id: str,
     *,
-    kind: MemoryKind | None = None,
+    kinds: Sequence[MemoryKind] | None = None,
     before: int | None = None,
+    skipped: bool | None = None,
+    embedded: bool | None = None,
+    since: datetime | None = None,
 ) -> ChunkPage:
     """The project's chunks, newest (highest id) first, ``PAGE_SIZE`` at a time.
-    Keyset paging: ``before`` is the last id of the previous page."""
+    Keyset paging: ``before`` is the last id of the previous page. Each filter
+    left as None keeps every chunk; the others are combined with AND:
+    ``kinds`` (any of them), ``skipped`` (search would skip the chunk, or
+    would find it), ``embedded`` (has its embedding, or waits for the worker),
+    ``since`` (``source_at`` at or after it)."""
     # Only fixed SQL text is joined here; every value is a bound parameter.
     where = ["e.project_id = :pid"]
     params: dict[str, Any] = {
@@ -158,15 +177,22 @@ async def chunks(
         "preview": PREVIEW_CHARS,
         "limit": PAGE_SIZE + 1,
     }
-    if kind is not None:
-        where.append("e.source_kind = :kind")
-        params["kind"] = kind
+    if kinds is not None:
+        where.append("e.source_kind = ANY(:kinds)")
+        params["kinds"] = list(kinds)
     if before is not None:
         where.append("e.id < :before")
         params["before"] = before
+    if skipped is not None:
+        where.append(CHUNK_SKIPPED if skipped else f"NOT {CHUNK_SKIPPED}")
+    if embedded is not None:
+        where.append("e.embedding IS NOT NULL" if embedded else "e.embedding IS NULL")
+    if since is not None:
+        where.append("e.source_at >= :since")
+        params["since"] = since
     sql = f"""
         SELECT {_CHUNK_COLUMNS}, left(e.content, :preview) AS preview
-        {_CHUNK_FROM}
+        {CHUNK_FROM}
         WHERE {" AND ".join(where)}
         ORDER BY e.id DESC
         LIMIT :limit
@@ -201,7 +227,7 @@ async def chunk(
     sql = f"""
         SELECT {_CHUNK_COLUMNS},
                left(e.content, :max) AS content, length(e.content) > :max AS truncated
-        {_CHUNK_FROM}
+        {CHUNK_FROM}
         WHERE e.project_id = :pid AND e.id = :id
     """
     row = (

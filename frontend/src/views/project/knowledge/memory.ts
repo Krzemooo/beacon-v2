@@ -66,3 +66,52 @@ export function countsLine(counts: Record<string, number>): string {
     .map(([key, count]) => `${count} ${key}`)
     .join(" · ");
 }
+
+/**
+ * A chunk's text split at its first line. Beacon writes that line when it cuts
+ * the chunk ("<project> > session <id>", "<project> > task (done): <title>",
+ * retrieval/chunk.py): it says where the chunk came from, so the list shows it
+ * as the title, without the project, which the tab already names.
+ */
+export function splitChunk(text: string, slug: string): { title: string; body: string } {
+  const cut = text.indexOf("\n");
+  const head = cut === -1 ? text : text.slice(0, cut);
+  const body = cut === -1 ? "" : text.slice(cut + 1);
+  const prefix = `${slug} > `;
+  return {
+    title: head.startsWith(prefix) ? head.slice(prefix.length) : head,
+    body,
+  };
+}
+
+/**
+ * Pages grouped by the folder they sit in, in the order they come. A folder
+ * is named relative to the folder every page shares (that is the project's
+ * own KB folder), or by its last segment when all pages sit in one.
+ */
+export function pageGroups<T extends { path: string }>(
+  pages: readonly T[],
+): { folder: string; pages: T[] }[] {
+  // Each page's folder, as segments ("a/b/page" -> ["a", "b"]).
+  const parents = pages.map((page) =>
+    page.path.slice(0, Math.max(page.path.lastIndexOf("/"), 0)).split("/"),
+  );
+  // The longest run of leading segments every parent has.
+  let common = 0;
+  while (
+    parents.length > 0 &&
+    common < parents[0].length &&
+    parents.every((parts) => parts[common] === parents[0][common])
+  ) {
+    common += 1;
+  }
+  const groups = new Map<string, T[]>();
+  pages.forEach((page, index) => {
+    const parts = parents[index];
+    const folder = parts.slice(common).join("/") || parts.slice(0, common).at(-1) || "/";
+    const group = groups.get(folder);
+    if (group) group.push(page);
+    else groups.set(folder, [page]);
+  });
+  return [...groups].map(([folder, grouped]) => ({ folder, pages: grouped }));
+}
