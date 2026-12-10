@@ -23,7 +23,8 @@ committed first, then written to the socket. If the write fails, the row
 stays ``sent`` and goes out again on the agent's next connect.
 
 ``wait_result()`` lets a caller (the CLI) wait for the outcome by polling
-the row.
+the row. An action the chat queued (``proposal_id``) ends its proposal when
+it becomes final, in the same transaction (``executor.finish_agent_action``).
 """
 
 import asyncio
@@ -41,7 +42,8 @@ from beacon.agents import presence
 from beacon.agents import protocol as proto
 from beacon.agents.registry import Connection, Registry
 from beacon.agents.wake import wake_for_action
-from beacon.auth.principals import Principal
+from beacon.ai import executor
+from beacon.auth.principals import SYSTEM, Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.agents import OPEN_STATES, TERMINAL_STATES, AgentActionKind, AgentActionState
@@ -336,6 +338,7 @@ async def apply_result(
             outcome="ok" if message.ok else "error",
         )
         await _announce(db, row)
+        await executor.finish_agent_action(db, row, machine_principal(conn))
         await db.commit()
 
 
@@ -392,13 +395,14 @@ async def _expire(
     row.error_message = reason
     audit.record(
         db,
-        Principal(kind="system", id="system"),
+        SYSTEM,
         "agent.expired",
         target=row.action_id,
         payload={"machine_id": row.machine_id, "kind": row.kind},
         outcome="error",
     )
     await _announce(db, row)
+    await executor.finish_agent_action(db, row, SYSTEM)
 
 
 async def expire_due(db: AsyncSession, now: datetime) -> int:

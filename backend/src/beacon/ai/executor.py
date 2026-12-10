@@ -24,6 +24,11 @@ Executing calls the action's handler from a registry
 rolls back its own writes but the proposal's ``failed`` row and audit still
 commit. A refusal's message is kept verbatim: it is what the operator and
 the model need to read.
+
+**The machine agent's actions finish later.** Their handlers only queue an
+action for the machine's agent, so the proposal stays ``approved`` (the
+panel shows "approved, running") until the agent answers or the action
+expires; ``finish_agent_action`` then ends it and tells the conversation.
 """
 
 import logging
@@ -46,9 +51,10 @@ from beacon.auth.principals import ORCHESTRATOR, SYSTEM, Principal
 from beacon.clock import utcnow
 from beacon.config import Settings
 from beacon.domain.actions import ActionName, Policy, ProposalStatus
+from beacon.domain.agents import AgentActionState
 from beacon.errors import Conflict, DomainError, NotFound
 from beacon.ids import new_id
-from beacon.models import Proposal
+from beacon.models import AgentAction, Proposal
 from beacon.realtime.bus import notify
 
 log = logging.getLogger(__name__)
@@ -85,11 +91,14 @@ class ActionContext:
 # JSON-able result. It raises DomainError / ActionFailed to refuse.
 Handler = Callable[[ActionContext, Any], Awaitable[dict[str, Any]]]
 HANDLERS: dict[ActionName, Handler] = {}
-# Actions whose results can carry session text (from the machine agent):
-# their result is fenced before the model reads it.
-UNTRUSTED_RESULTS = frozenset(
+# The machine agent's actions: the handler queues them for the machine's
+# agent, and the proposal ends when the agent answers (finish_agent_action).
+AGENT_ACTIONS = frozenset(
     {ActionName.SEND_TO_SESSION, ActionName.START_SESSION, ActionName.STOP_SESSION}
 )
+# Actions whose results can carry session text: what the machine agent
+# reports. Their result is fenced before the model reads it.
+UNTRUSTED_RESULTS = AGENT_ACTIONS
 
 
 def handles(action: ActionName) -> Callable[[Handler], Handler]:
@@ -265,6 +274,11 @@ async def execute(
         failure = UNEXPECTED_FAILURE
     if failure is not None:
         await _mark_failed(db, row, actor, failure)
+    elif action in AGENT_ACTIONS:
+        # Queued for the machine's agent: it stays approved (running) until
+        # the agent answers. The result names the queued action meanwhile.
+        row.result = result
+        await db.flush()
     else:
         row.status = ProposalStatus.EXECUTED.value
         row.result = result
@@ -311,6 +325,62 @@ async def fail_stranded(db: AsyncSession, row: Proposal) -> None:
     )
 
 
+async def finish_agent_action(db: AsyncSession, action: AgentAction, actor: Principal) -> None:
+    """End the proposal that queued ``action``, now that the action is final
+    (the caller holds the action's row and commits).
+
+    ``actor`` is whoever ended the action: the machine, for its agent's
+    answer, or the system, for an expiry. The outcome goes to the
+    conversation as a notice. The agent's words (a result, a refusal) are
+    marked untrusted; an expiry's reason is Beacon's own, so it does not stop
+    later ``auto`` actions of the conversation.
+    """
+    if action.proposal_id is None:  # sent by hand (beacon-agent-dispatch)
+        return
+    row = await db.get_one(
+        Proposal, action.proposal_id, with_for_update=True, populate_existing=True
+    )
+    if row.status != ProposalStatus.APPROVED.value:
+        log.warning("proposal %s is %s, not approved: not finishing", row.proposal_id, row.status)
+        return
+    state = AgentActionState(action.state)
+    if state is AgentActionState.SUCCEEDED:
+        row.status = ProposalStatus.EXECUTED.value
+        row.result = action.result
+        row.executed_at = utcnow()
+        await db.flush()
+        audit.record(
+            db, actor, "proposal.executed", target=row.proposal_id, payload=_audit_payload(row)
+        )
+    else:
+        row.result = None
+        if state is AgentActionState.EXPIRED:
+            error = f"the machine's agent did not run it: {action.error_message}"
+        else:
+            verb = "refused" if state is AgentActionState.REJECTED else "failed"
+            error = f"the machine's agent {verb} it ({action.error_code}): {action.error_message}"
+        await _mark_failed(db, row, actor, error)
+    await announce(db, row)
+    await store.append_message(
+        db,
+        row.conversation_id,
+        "action_result",
+        f"[Beacon] The machine's agent finished proposal {row.proposal_id} ({row.action}). "
+        + outcome_text(row),
+        untrusted=state is not AgentActionState.EXPIRED,
+    )
+
+
+def _agent_result(row: Proposal) -> bool:
+    """Whether ``row.result`` is what a machine agent reported (session text),
+    rather than Beacon's own note of the action it queued."""
+    return (
+        ActionName(row.action) in UNTRUSTED_RESULTS
+        and row.status == ProposalStatus.EXECUTED.value
+        and row.result is not None
+    )
+
+
 def is_untrusted(row: Proposal) -> bool:
     """Whether the outcome message carries text the model must treat as data:
     a result that can hold session text, or a failure message that may quote
@@ -318,7 +388,7 @@ def is_untrusted(row: Proposal) -> bool:
     fixed failure sentences quote nothing, and flagging them would stop every
     later ``auto`` action in the conversation after one transient error."""
     quotes_data = row.error is not None and row.error not in FIXED_FAILURES
-    return quotes_data or (ActionName(row.action) in UNTRUSTED_RESULTS and row.result is not None)
+    return quotes_data or _agent_result(row)
 
 
 def outcome_text(row: Proposal) -> str:
@@ -334,10 +404,12 @@ def outcome_text(row: Proposal) -> str:
         data["note"] = "The operator's policy forbids this action. Do not retry or work around it."
     else:
         data["status"] = row.status
+        if row.status == ProposalStatus.APPROVED.value:
+            data["note"] = "Sent to the machine's agent; its outcome follows in a later notice."
         if row.error:
             data["error"] = fence.fence(row.error, "action-error")
         if row.result is not None:
-            if ActionName(row.action) in UNTRUSTED_RESULTS:
+            if _agent_result(row):
                 data["result"] = fence.fence(row.result, "action-result")
             else:
                 data["result"] = row.result
@@ -363,7 +435,10 @@ async def decide(
         row = await db.get_one(Proposal, proposal_id, populate_existing=True)
         if approve:
             row = await execute(db, row, actor, settings)
-            outcome = "was executed" if row.status == "executed" else "failed"
+            outcome = {
+                ProposalStatus.EXECUTED.value: "was executed",
+                ProposalStatus.APPROVED.value: "was sent to the machine's agent",
+            }.get(row.status, "failed")
             notice = (
                 f"[Beacon] The operator approved proposal {row.proposal_id} ({row.action}); "
                 f"it {outcome}. "

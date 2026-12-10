@@ -45,6 +45,7 @@ def add_session(
     status: SessionStatus = SessionStatus.WORKING,
     project_id: str | None = None,
     seen_ago: timedelta = timedelta(0),
+    cwd: str | None = None,
 ) -> None:
     async def go(db: AsyncSession) -> None:
         at = now() - seen_ago
@@ -58,6 +59,7 @@ def add_session(
                 last_event_at=at,
                 last_event_received_at=at,
                 project_id=project_id,
+                cwd=cwd,
             )
         )
 

@@ -51,7 +51,7 @@ Where each one shows up in the code: [README, Design principles](README.md#desig
 | **Agent ledger** | A per-project, append-only record of what agents found and decided, for agents of any vendor: REST, `beacon-log` CLI and MCP tools, budgeted digests at session start, human review of proposals ([`docs/ledger.md`](docs/ledger.md)) | ✅ Merged | #14 |
 | **KB link** | Connect a project to a knowledge base: read its ADRs and canonical pages, write a digest and daily logs, create an ADR page for an accepted decision ([`docs/kb.md`](docs/kb.md)) | ✅ Merged | #15 |
 | **AI chat, actions and retrieval** | Chat with streaming answers; the AI reads sessions, transcripts and tasks through typed tools; proposals with per-action policy (`auto` / `confirm` / `deny`) and confirmation cards; embeddings of history in pgvector ([`docs/ai.md`](docs/ai.md)) | ✅ Merged | #16 |
-| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control, chat wiring or installer yet | #17 |
+| **Machine agent** | `beacon-agent` on each machine (outbound WebSocket): list, start, stop and send input to sessions, from the operator's command or the chat's approved actions ([`docs/agent.md`](docs/agent.md)) | ✅ Merged, off by default; 🔜 no panel control or installer yet | #17 |
 | **Notifications and adapters** | Web Push, Telegram, webhook; adapters for further agent CLIs (omp is done, see below) | 📋 Planned | |
 | **Deployment** | Packaging, upgrade path and operator documentation for the release | 📋 Planned (some groundwork merged: worker service, health, smoke test, published image) | #5, #8, #48 |
 | **Panel redesign** | A dark panel: shell with system status, summary tiles, Needs you list, session detail page, Tasks lanes with leases, restyled Chat and Review, and the same look on every other page | ✅ Merged | |
@@ -176,7 +176,6 @@ These are the gaps between what exists on `main` and what the panel can do with 
 
 | Gap | Today | To do |
 |---|---|---|
-| **Chat to machine agent** | The chat's `start_session`, `send_to_session` and `stop_session` proposals end `failed` with "no machine agent connected". | Connect the chat's session actions to agent dispatch. They stay behind the policy gate, and start and send stay behind the hard floor. |
 | **Panel control for the agent** | A machine's agent switch is an API call (`PATCH /api/machines/{id}/agent`); actions are sent with `beacon-agent-dispatch` in the container. | A switch and an action list in the Machines page. |
 | **Agent installer** | The agent is installed and run as a service by hand ([`agent/README.md`](agent/README.md)). | An installer and service files. |
 | **Agent credential** | The agent logs in with the reporter's machine token. | A credential of its own. |

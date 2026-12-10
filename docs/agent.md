@@ -44,7 +44,8 @@ notice was missed.
 
 ## Who can send an action
 
-In this release: an operator with a shell in the Beacon container.
+In this release: an operator with a shell in the Beacon container, and the chat's session actions
+once the operator approves them.
 
 ```bash
 docker compose exec app beacon-agent-dispatch <machine> list_sessions
@@ -56,10 +57,27 @@ It is audited as `human` / `cli`, prints the action's row once it is final (or a
 seconds, 30 by default) and exits 0 when the action succeeded, 1 when it did not, 2 when Beacon
 refused to send it. `GET /api/machines/{machine_id}/agent/actions` lists a machine's latest actions.
 
-The chat's `start_session`, `send_to_session` and `stop_session` actions are **not** connected to
-the agent yet: they still end with "no machine agent connected". When they are, they go through
-the chat's policy like every other action, and `start_session`, `send_to_session` and
-`answer_permission` can never be `auto` (the hard floor in `domain/actions.py`).
+### From the chat
+
+The chat's `start_session`, `send_to_session` and `stop_session` proposals go through the chat's
+policy like every other action; `start_session` and `send_to_session` (and `answer_permission`) can
+never be `auto` (the hard floor in `domain/actions.py`). Once approved, the handler in
+`ai/handlers.py` queues one action for the machine's agent through the same dispatch the command
+uses, audited as the approving person (or `policy` for an `auto` stop), with the proposal's id:
+
+| Chat action | Agent action | Parameters Beacon fills in |
+|---|---|---|
+| `send_to_session` | `send_input` | the session id and text; the machine is the session's own |
+| `stop_session` | `stop_session` | the session id; `grace_s` 10 |
+| `start_session` | `start_session` | `cwd`: the folder of the project's most recent session on that machine that reported one (never a path the model chose); `mode`: `interactive` when the agent can (tmux), else `headless`, which needs a prompt |
+
+So `start_session` needs a project, and a session of that project must have run on that machine
+once. The proposal stays `approved` (the card says "approved, running") until the agent answers:
+then it becomes `executed` with the agent's result, or `failed` with its refusal or error, or
+`failed` when the action expired undelivered or without an answer. Either way a notice goes to the
+conversation; the agent's words in it are fenced as data. The stranded-proposal sweep leaves a
+proposal alone while its action is open. With `BEACON_AGENT_ENABLED` off, or no agent connected
+for the machine, the proposal fails with "no machine agent connected" and nothing is queued.
 
 ## The actions
 
@@ -187,8 +205,9 @@ the panel must show it as text, and a model must only ever read it fenced (`UNTR
 
 ## Known limits
 
-- No panel control yet for the per-machine switch or for sending actions; the chat's session
-  actions are not wired to the agent.
+- No panel control yet for the per-machine switch or for sending actions by hand.
+- The chat starts a session only in a folder a session of the project already reported from that
+  machine.
 - No installer or service files: the agent is installed and run as a service by hand
   ([`agent/README.md`](../agent/README.md)).
 - Interactive sessions need tmux and are not offered on Windows. Stopping a headless run on

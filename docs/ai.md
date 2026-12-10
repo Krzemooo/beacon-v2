@@ -54,7 +54,7 @@ The model never writes. It has seven write tools, each a typed payload that refu
 | `assign_task` | Gives a queued task to a live session; can name the `create_task` proposal of the same conversation instead of a task id. |
 | `answer_permission` | Lets a session use one tool from its task's allowlist, briefly (human only). |
 | `ack_session` | Acknowledges a session's alert as of when the model looked. |
-| `send_to_session`, `start_session`, `stop_session` | Need the machine agent (PLAN-009). Until it connects they fail with "no machine agent connected". |
+| `send_to_session`, `start_session`, `stop_session` | Queue an action for the machine's agent (PLAN-009); the proposal stays `approved` until the agent answers, then becomes `executed` or `failed` with a notice in the conversation. With no agent connected they fail with "no machine agent connected". Details: [`docs/agent.md`](agent.md#from-the-chat). |
 
 A write tool call becomes a **proposal** under the action's policy (Settings → Actions):
 

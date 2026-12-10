@@ -1,18 +1,26 @@
 """What each action does once approved: the board's own services, with the
 approving actor, and their refusals verbatim."""
 
+import asyncio
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from beacon.ai import actions, executor, handlers
+from beacon.agents import dispatch
+from beacon.agents import protocol as proto
+from beacon.agents.registry import Connection
+from beacon.ai import actions, executor, handlers, jobs
 from beacon.auth.principals import OWNER, Principal
 from beacon.config import Settings
+from beacon.db import create_engine, create_session_factory
 from beacon.domain.actions import ActionName, ProposalStatus
-from tests.ai_helpers import new_conversation
-from tests.board_helpers import add_project, add_session, assign, create, fetch, run_db
+from beacon.ids import new_id
+from beacon.models import AgentConnection, Machine
+from tests.ai_helpers import execute, new_conversation
+from tests.board_helpers import add_project, add_session, assign, create, fetch, now, run_db
 
 POLICY = executor.POLICY
 
@@ -224,38 +232,297 @@ def test_ack_session_silences_what_the_model_saw(settings: Settings) -> None:
         (ActionName.STOP_SESSION, {"session_id": "s1"}),
     ],
 )
-def test_machine_agent_actions_need_an_agent(
+def test_machine_agent_actions_need_agents_switched_on(
     settings: Settings, action: ActionName, arguments: dict[str, Any]
 ) -> None:
     out = run_action(settings, action, arguments)
-    assert out.status == "failed"
-    assert out.error is not None and out.error.startswith("no machine agent connected")
+    assert (out.status, out.error) == ("failed", handlers.NO_AGENT)
 
 
-def test_machine_agent_actions_use_the_registered_control(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+# --- the machine agent's actions, with agents on -----------------------------------
+
+SESSION = "3f0c2a8e-5b7d-4c1e-9a6f-0d1e2f3a4b5c"
+BOTH_MODES = {"headless": True, "interactive": True, "resume": True}
+HEADLESS_ONLY = {"headless": True, "interactive": False, "resume": True}
+
+
+@pytest.fixture
+def agent_on(settings: Settings) -> Settings:
+    return settings.model_copy(update={"agent_enabled": True})
+
+
+def add_agent(
+    settings: Settings,
+    name: str = "mac-mini",
+    *,
+    connected: bool = True,
+    capabilities: dict[str, Any] = BOTH_MODES,
+) -> str:
+    """An enrolled machine with its agent switched on (and connected)."""
+    machine_id = new_id()
+
+    async def go(db: AsyncSession) -> None:
+        at = now()
+        db.add(
+            Machine(
+                machine_id=machine_id,
+                name=name,
+                token_hash=f"test-{machine_id}",
+                enrolled_at=at,
+                agent_enabled=True,
+            )
+        )
+        await db.flush()
+        if connected:
+            db.add(
+                AgentConnection(
+                    machine_id=machine_id,
+                    conn_id="c-1",
+                    connected_at=at,
+                    last_heartbeat_at=at,
+                    agent_version="0.1.0",
+                    protocol_version=1,
+                    platform="linux",
+                    capabilities=capabilities,
+                )
+            )
+
+    run_db(settings, go)
+    return machine_id
+
+
+def sent_actions(settings: Settings) -> list[Any]:
+    return fetch(
+        settings,
+        "SELECT action_id, machine_id, kind, params, proposal_id, actor_kind, state "
+        "FROM agent_actions ORDER BY created_at",
+    )
+
+
+def agent_answers(
+    settings: Settings,
+    machine_id: str,
+    *,
+    result: dict[str, Any] | None = None,
+    error: dict[str, str] | None = None,
 ) -> None:
-    class Control:
-        async def send(self, session_id: str, text: str) -> dict[str, Any]:
-            return {"sent": session_id, "echo": text}
+    """The machine's agent reports the outcome of its (only) action."""
+    [action] = sent_actions(settings)
+    conn = Connection(
+        machine_id=machine_id,
+        machine_name="mac-mini",
+        conn_id="c-1",
+        websocket=None,  # type: ignore[arg-type]  # apply_result never writes to it
+        platform="linux",
+        capabilities={},
+    )
+    message = proto.ActionResult.model_validate(
+        {"action_id": action.action_id, "ok": error is None, "result": result, "error": error}
+    )
 
-        async def start(
-            self, machine: str, project: str | None, prompt: str | None
-        ) -> dict[str, Any]:
-            return {"started": machine}
+    async def go() -> None:
+        engine = create_engine(settings.database_url)
+        try:
+            await dispatch.apply_result(create_session_factory(engine), conn, message)
+        finally:
+            await engine.dispose()
 
-        async def stop(self, session_id: str) -> dict[str, Any]:
-            return {"stopped": session_id}
+    asyncio.run(go())
 
-    monkeypatch.setattr(handlers, "session_control", Control())
-    out = run_action(settings, ActionName.STOP_SESSION, {"session_id": "s1"})
-    assert (out.status, out.result) == ("executed", {"stopped": "s1"})
 
-    # Its result can carry session text, so the model reads it fenced.
-    async def text(db: AsyncSession) -> str:
-        from beacon.models import Proposal
+def proposal(settings: Settings, proposal_id: str) -> Any:
+    return fetch(
+        settings,
+        "SELECT status, result, error FROM proposals WHERE proposal_id = :p",
+        p=proposal_id,
+    )[0]
 
-        row = await db.get_one(Proposal, out.proposal_id)
-        return executor.outcome_text(row)
 
-    assert "UNTRUSTED:action-result" in run_db(settings, text)
+def notices(settings: Settings, conversation_id: str) -> list[Any]:
+    return fetch(
+        settings,
+        "SELECT content, untrusted FROM messages "
+        "WHERE conversation_id = :c AND role = 'action_result' ORDER BY seq",
+        c=conversation_id,
+    )
+
+
+@pytest.mark.parametrize(
+    ("action", "arguments"),
+    [
+        (ActionName.SEND_TO_SESSION, {"session_id": SESSION, "text": "hi"}),
+        (ActionName.START_SESSION, {"machine": "mac-mini", "project": "demo", "prompt": "hi"}),
+        (ActionName.STOP_SESSION, {"session_id": SESSION}),
+    ],
+)
+def test_machine_agent_actions_without_a_connected_agent(
+    agent_on: Settings, action: ActionName, arguments: dict[str, Any]
+) -> None:
+    add_agent(agent_on, connected=False)
+    add_project(agent_on)
+    add_session(agent_on, SESSION, project_id="p1", cwd="/home/me/src/app")
+    out = run_action(agent_on, action, arguments)
+    assert (out.status, out.error) == ("failed", handlers.NO_AGENT)
+    assert sent_actions(agent_on) == []
+
+
+def test_send_to_session_reaches_the_agent_and_records_its_outcome(agent_on: Settings) -> None:
+    machine_id = add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    cid = new_conversation(agent_on)
+    out = run_action(
+        agent_on,
+        ActionName.SEND_TO_SESSION,
+        {"session_id": SESSION, "text": "Run the tests"},
+        conversation_id=cid,
+    )
+    [action] = sent_actions(agent_on)
+    # Running until the agent answers: approved, naming the queued action.
+    assert (out.status, out.result, out.error) == (
+        "approved",
+        {"action_id": action.action_id, "machine": "mac-mini"},
+        None,
+    )
+    assert (action.machine_id, action.kind, action.proposal_id, action.actor_kind) == (
+        machine_id,
+        "send_input",
+        out.proposal_id,
+        "human",
+    )
+    assert action.params == {"session_id": SESSION, "text": "Run the tests", "submit": True}
+
+    agent_answers(agent_on, machine_id, result={"session_id": SESSION, "delivered": True})
+    row = proposal(agent_on, out.proposal_id)
+    assert (row.status, row.result, row.error) == (
+        "executed",
+        {"session_id": SESSION, "delivered": True},
+        None,
+    )
+    # The model hears of it in the conversation, fenced: it can carry session text.
+    [notice] = notices(agent_on, cid)
+    assert out.proposal_id in notice.content
+    assert "UNTRUSTED:action-result" in notice.content
+    assert notice.untrusted
+
+
+def test_an_agent_refusal_fails_the_proposal(agent_on: Settings) -> None:
+    machine_id = add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    cid = new_conversation(agent_on)
+    out = run_action(
+        agent_on, ActionName.STOP_SESSION, {"session_id": SESSION}, conversation_id=cid
+    )
+    [action] = sent_actions(agent_on)
+    assert (action.kind, action.params) == ("stop_session", {"session_id": SESSION, "grace_s": 10})
+
+    agent_answers(
+        agent_on, machine_id, error={"code": "not_managed", "message": "not started by me"}
+    )
+    row = proposal(agent_on, out.proposal_id)
+    assert row.status == "failed"
+    assert "not_managed" in row.error and "not started by me" in row.error
+    [notice] = notices(agent_on, cid)
+    assert notice.untrusted  # the agent's own words
+
+
+def test_an_action_the_agent_never_ran_fails_its_proposal(agent_on: Settings) -> None:
+    add_agent(agent_on)
+    add_session(agent_on, SESSION)
+    cid = new_conversation(agent_on)
+    out = run_action(
+        agent_on,
+        ActionName.SEND_TO_SESSION,
+        {"session_id": SESSION, "text": "hi"},
+        conversation_id=cid,
+    )
+    # Proposals approved long ago are the stranded sweep's, unless the agent
+    # still has their action: that one ends them.
+    execute(
+        agent_on,
+        "UPDATE proposals SET decided_at = now() - interval '1 hour' WHERE proposal_id = :p",
+        p=out.proposal_id,
+    )
+
+    async def sweep(db: AsyncSession) -> None:
+        await jobs.proposal_expiry(db, {})
+
+    run_db(agent_on, sweep)
+    assert proposal(agent_on, out.proposal_id).status == "approved"
+
+    async def expire(db: AsyncSession) -> None:
+        await dispatch.expire_due(db, now() + timedelta(hours=1))
+
+    run_db(agent_on, expire)
+    row = proposal(agent_on, out.proposal_id)
+    assert row.status == "failed"
+    assert "never delivered in time" in row.error
+    [notice] = notices(agent_on, cid)
+    assert not notice.untrusted  # Beacon's own words: later auto actions stay possible
+
+
+def test_start_session_runs_in_the_projects_latest_folder_on_that_machine(
+    agent_on: Settings,
+) -> None:
+    add_agent(agent_on)
+    add_agent(agent_on, "studio")
+    add_project(agent_on)
+    add_session(agent_on, "a", project_id="p1", cwd="/srv/old", seen_ago=timedelta(hours=2))
+    add_session(agent_on, "b", project_id="p1", cwd="/srv/app", seen_ago=timedelta(hours=1))
+    # Newer, but on another machine, in another project, or without a folder.
+    add_session(agent_on, "c", machine="studio", project_id="p1", cwd="/Users/me/app")
+    add_session(agent_on, "d", cwd="/srv/elsewhere")
+    add_session(agent_on, "e", project_id="p1")
+    out = run_action(
+        agent_on,
+        ActionName.START_SESSION,
+        {"machine": "mac-mini", "project": "demo", "prompt": "Run the tests"},
+    )
+    assert (out.status, out.error) == ("approved", None)
+    [action] = sent_actions(agent_on)
+    assert action.kind == "start_session"
+    assert action.params == {
+        "mode": "interactive",
+        "cwd": "/srv/app",
+        "prompt": "Run the tests",
+        "permission_mode": "default",
+        "allowed_tools": [],
+    }
+
+
+def test_start_session_is_headless_where_the_agent_has_no_tmux(agent_on: Settings) -> None:
+    add_agent(agent_on, capabilities=HEADLESS_ONLY)
+    add_project(agent_on)
+    add_session(agent_on, "a", project_id="p1", cwd="/srv/app")
+    out = run_action(
+        agent_on,
+        ActionName.START_SESSION,
+        {"machine": "mac-mini", "project": "demo", "prompt": "Go"},
+    )
+    assert out.status == "approved"
+    assert sent_actions(agent_on)[0].params["mode"] == "headless"
+
+    # Headless runs one prompt: without one there is nothing to run.
+    out = run_action(agent_on, ActionName.START_SESSION, {"machine": "mac-mini", "project": "demo"})
+    assert out.status == "failed"
+    assert out.error is not None and "needs a prompt" in out.error
+
+
+@pytest.mark.parametrize(
+    ("arguments", "error"),
+    [
+        ({"machine": "mac-mini"}, "start_session needs a project"),
+        ({"machine": "mac-mini", "project": "nope"}, "no project with slug 'nope'"),
+        ({"machine": "mac-mini", "project": "other"}, "no folder known for project 'other'"),
+    ],
+)
+def test_start_session_needs_a_known_project_folder(
+    agent_on: Settings, arguments: dict[str, Any], error: str
+) -> None:
+    add_agent(agent_on)
+    add_project(agent_on)
+    add_project(agent_on, "p2", "other")
+    add_session(agent_on, "a", project_id="p1", cwd="/srv/app")
+    out = run_action(agent_on, ActionName.START_SESSION, arguments)
+    assert out.status == "failed"
+    assert out.error is not None and out.error.startswith(error)
+    assert sent_actions(agent_on) == []

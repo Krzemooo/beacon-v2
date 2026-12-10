@@ -3,13 +3,14 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from beacon.ai import executor
 from beacon.config import Settings
 from beacon.domain.actions import ProposalStatus
-from beacon.models import Proposal
+from beacon.domain.agents import OPEN_STATES
+from beacon.models import AgentAction, Proposal
 from beacon.worker.registry import periodic
 
 
@@ -19,7 +20,13 @@ def ai_on(settings: Settings) -> bool:
 
 # An approved proposal normally gets its result within seconds (a job attempt
 # is cut off after 300 s at most). Past this, the process that claimed it is gone.
+# One whose machine-agent action is still open is not stranded: that action
+# ends it, when the agent answers or the action expires.
 STRANDED_AFTER = timedelta(minutes=10)
+_AGENT_STILL_ON_IT = exists().where(
+    AgentAction.proposal_id == Proposal.proposal_id,
+    AgentAction.state.in_([state.value for state in OPEN_STATES]),
+)
 
 
 @periodic("proposal_expiry", every=60, timeout=60)
@@ -35,6 +42,7 @@ async def proposal_expiry(db: AsyncSession, payload: dict[str, Any]) -> None:
         .where(
             Proposal.status == ProposalStatus.APPROVED.value,
             Proposal.decided_at < now - STRANDED_AFTER,
+            ~_AGENT_STILL_ON_IT,
         )
         .with_for_update(skip_locked=True)
         .limit(500)

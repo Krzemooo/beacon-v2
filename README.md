@@ -229,9 +229,9 @@ Design and safety notes: [`docs/board.md`](docs/board.md).
   sample text, not something a model did. Design mock-up (sample data), not a capture of the panel</sub>
 </p>
 
-- **What can run today:** `create_task`, `assign_task`, `ack_session` and `answer_permission`.
-  The three session actions are not connected to the machine agent yet and end as `failed` with
-  "no machine agent connected".
+- **What can run today:** every action. The three session actions go through the machine's agent
+  ([`docs/agent.md`](docs/agent.md#from-the-chat)); with no agent connected they end as `failed`
+  with "no machine agent connected".
 - **No fallback between models.** A model that is down shows "orchestrator offline".
 - **Where the panel differs from the picture:** the `SESSION TEXT` badge and the opened result of a
   tool row appear once the turn has ended, because the streamed tool result does not say whether
@@ -1138,8 +1138,9 @@ checks every action again on the machine (allowed directories, the tool rules it
 `allowed_tools` lists, a concurrency limit, three permission modes, only sessions it started,
 never typing into an open Claude Code dialog) and runs nothing through a shell. In this release
 actions are sent by the operator with
-`docker compose exec app beacon-agent-dispatch <machine> <kind> '<json>'`; the panel and the chat
-are not wired to it yet. Design, protocol and safety notes: [`docs/agent.md`](docs/agent.md).
+`docker compose exec app beacon-agent-dispatch <machine> <kind> '<json>'`, and by the chat's
+approved `start_session`, `send_to_session` and `stop_session`; the panel has no action list yet.
+Design, protocol and safety notes: [`docs/agent.md`](docs/agent.md).
 
 | Setting (`.env`) | Default | What it does |
 |---|---|---|
