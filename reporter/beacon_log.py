@@ -16,9 +16,10 @@ which loads ~/.beacon/env first).
 
 The session id is the one Beacon reported for this session (a Claude Code
 session is told its id in the ledger digest at start); ``BEACON_SESSION_ID``
-works instead of ``--session``. Beacon checks that the session was reported
-by this machine (its token is in ~/.beacon/token) and uses the session's
-own project.
+works instead of ``--session``. Inside omp neither is needed: its bash tool
+sets ``PI_SESSION_ID``, which is the id the omp extension reports to Beacon.
+Beacon checks that the session was reported by this machine (its token is in
+~/.beacon/token) and uses the session's own project.
 
 The wrapper contract for models without tools (docs/ledger.md):
 
@@ -55,6 +56,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -228,8 +230,12 @@ def _session_headers(session: str) -> dict[str, str]:
     return {"X-Beacon-Session": session}
 
 
-def require_session(args: argparse.Namespace) -> str:
-    session = args.session or os.environ.get("BEACON_SESSION_ID", "")
+def require_session(args: argparse.Namespace, env: Mapping[str, str] = os.environ) -> str:
+    # PI_SESSION_ID: omp sets it for every bash call, and the omp extension
+    # reports omp's session id to Beacon, so it names this session too. In an
+    # omp subagent it names the subagent, which Beacon never saw: the server
+    # refuses that loudly.
+    session = args.session or env.get("BEACON_SESSION_ID") or env.get("PI_SESSION_ID", "")
     if not session:
         raise CliError(
             "no session id: pass --session ID (Beacon's digest at session start names it) "

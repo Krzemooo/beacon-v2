@@ -297,7 +297,9 @@ $L tail --session <id> --types decision,question
 ```
 
 The session id is the one Beacon gives the session (it is in the digest header); `BEACON_SESSION_ID`
-works instead of `--session`. Entries always go to that session's project. A decision is stored
+works instead of `--session`. In omp neither is needed: omp's bash tool sets `PI_SESSION_ID`, the
+same id the extension reports, and `beacon-log` uses it when nothing else names the session.
+Entries always go to that session's project. A decision is stored
 as a proposal until a human accepts it in the panel. Text that looks like a secret is refused.
 `BEACON_LOG_TIMEOUT` (seconds, default 10) bounds each request.
 

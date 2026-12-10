@@ -4,6 +4,7 @@ Loaded from its file like the reporter; the end-to-end tests route its HTTP
 calls into the app through TestClient instead of a network socket.
 """
 
+import argparse
 import ast
 import importlib.util
 import io
@@ -113,8 +114,14 @@ class AppClient:
 
 
 def test_append_tail_and_digest_end_to_end(
-    cli: ModuleType, client: TestClient, capsys: pytest.CaptureFixture[str]
+    cli: ModuleType,
+    client: TestClient,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Run inside omp, the shell names a session: the "missing session" check below needs none.
+    monkeypatch.delenv("BEACON_SESSION_ID", raising=False)
+    monkeypatch.delenv("PI_SESSION_ID", raising=False)
     app = AppClient(client, world(client))
     assert (
         cli.main(["append", "finding", "The cache key ignores the locale", "--session", "s-1"], app)
@@ -145,6 +152,21 @@ def test_append_tail_and_digest_end_to_end(
     assert cli.main(["append", "finding", "x"], app) == 1
     assert "no session id" in capsys.readouterr().err
     assert cli.main(["append", "nonsense", "x", "--session", "s-1"], app) == 1
+
+
+def test_session_id_comes_from_the_flag_then_beacon_then_omp(cli: ModuleType) -> None:
+    def session(flag: str | None, env: dict[str, str]) -> str:
+        return cli.require_session(argparse.Namespace(session=flag), env)
+
+    # omp's bash tool sets PI_SESSION_ID: enough on its own.
+    assert session(None, {"PI_SESSION_ID": "omp-1"}) == "omp-1"
+    # Anything naming the session on purpose wins over it.
+    assert session(None, {"BEACON_SESSION_ID": "b-1", "PI_SESSION_ID": "omp-1"}) == "b-1"
+    assert session("s-1", {"BEACON_SESSION_ID": "b-1", "PI_SESSION_ID": "omp-1"}) == "s-1"
+    # Empty values count as unset.
+    assert session(None, {"BEACON_SESSION_ID": "", "PI_SESSION_ID": "omp-1"}) == "omp-1"
+    with pytest.raises(cli.CliError, match="no session id"):
+        session(None, {"PI_SESSION_ID": ""})
 
 
 def test_the_wrapper_contract(
