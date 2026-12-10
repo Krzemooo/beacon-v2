@@ -2567,6 +2567,8 @@ export interface components {
             newest_at: string | null;
             /** Pending */
             pending: number;
+            /** Skipped */
+            skipped: number;
             /** Total */
             total: number;
         };
@@ -4825,8 +4827,11 @@ export interface operations {
     memory_api_projects__slug__knowledge_memory_get: {
         parameters: {
             query?: {
-                kind?: ("transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page") | null;
+                kind?: ("transcript_window" | "task_result" | "chat_summary" | "ledger_entry" | "kb_page")[] | null;
                 before?: number | null;
+                skipped?: boolean | null;
+                embedded?: boolean | null;
+                since?: string | null;
             };
             header?: never;
             path: {
