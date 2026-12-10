@@ -77,12 +77,45 @@ test("the ledger tab lists entries as text, flags hidden ones, and accepts a pro
   expect(within(old).queryByRole("button", { name: "Accept" })).toBeNull();
 
   const row = screen.getByText("Pool size 8").closest("li")!;
-  expect(within(row).getByText("decision/proposed")).toBeInTheDocument();
+  expect(within(row).getByText("proposed")).toBeInTheDocument();
+  expect(within(row).getByText("needs you")).toBeInTheDocument();
   await userEvent.click(within(row).getByRole("button", { name: "Accept" }));
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/projects/demo/ledger/entries/01JBBBBBBBBBBBBBBBBBBBBBBB/accept",
     expect.objectContaining({ method: "POST" }),
   );
+});
+
+test("an accepted proposal shows once, as its verdict, and the proposal on request", async () => {
+  const verdict = ledgerEntry({
+    ...proposal,
+    id: "01JEEEEEEEEEEEEEEEEEEEEEEE",
+    seq: 3,
+    status: "accepted",
+    supersedes: [proposal.id],
+    derived_from: [proposal.id],
+    provenance: { ...ledgerEntry().provenance, actor_kind: "human", trust: "human" },
+  });
+  routeFetch({
+    ...base,
+    [ENTRIES]: () => json(200, [verdict, proposal]),
+    "GET /api/projects/demo/ledger/current": () => json(200, []),
+  });
+  renderWithProviders("/projects/demo?tab=ledger");
+
+  // The accepted copy repeats the proposal's text: only the verdict is listed.
+  const row = (await screen.findByText("Pool size 8")).closest("li")!;
+  expect(screen.getAllByText("Pool size 8")).toHaveLength(1);
+  expect(within(row).getByText("accepted")).toBeInTheDocument();
+  expect(within(row).getByText(/From #2, proposed by claude-code on mac-mini/)).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("checkbox", { name: "Show the 1 decided proposal" }));
+  const rows = screen.getAllByText("Pool size 8").map((text) => text.closest("li")!);
+  expect(rows).toHaveLength(2);
+  const old = rows[1];
+  expect(within(old).getByText(/Accepted by human as/)).toBeInTheDocument();
+  expect(within(old).getByRole("link", { name: "#3" })).toHaveAttribute("href", "#ledger-3");
+  expect(within(old).queryByRole("button", { name: "Accept" })).toBeNull();
 });
 
 test("a human appends an accepted decision from the form", async () => {
