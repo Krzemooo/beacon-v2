@@ -50,6 +50,8 @@ async def create_task(ctx: ActionContext, payload: actions.CreateTask) -> dict[s
         machine=payload.machine,
         priority=payload.priority,
         acceptance=payload.acceptance,
+        repo=payload.repo,
+        base_branch=payload.base_branch,
         # Never set here: granting tools is the operator's call alone.
         permitted_tools=None,
     )

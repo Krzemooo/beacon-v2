@@ -39,6 +39,7 @@ from beacon.api import (
     machines,
     projects,
     proposals,
+    reviews,
     session_messages,
     sessions,
     stream,
@@ -49,6 +50,7 @@ from beacon.auth.throttle import LoginThrottle
 from beacon.config import Settings, get_settings
 from beacon.db import create_engine, create_session_factory
 from beacon.errors import DomainError
+from beacon.github.client import GitHubClient
 from beacon.hub import Hub
 from beacon.kb import build_kb
 from beacon.ledger import partitions as ledger_partitions
@@ -106,6 +108,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # The model endpoint's client; builds nothing until the first call,
         # so with AI off it is inert.
         app.state.ai = AiClient(settings)
+        # The GitHub App's client; reads no key and sends nothing until the
+        # first call, and every call refuses while GitHub is off.
+        app.state.github = GitHubClient(settings)
         # Runs chat turns in background tasks (see ai/runner.py).
         app.state.chat = ChatRunner(
             app.state.engine, app.state.session_factory, app.state.ai, settings
@@ -146,6 +151,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.agents.shutdown()
             await app.state.chat.shutdown()
             await app.state.ai.close()
+            await app.state.github.close()
             await app.state.engine.dispose()
 
     # No /docs, /redoc or /openapi.json: they would describe every route to
@@ -187,6 +193,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audit.router,
         projects.router,
         tasks.router,
+        reviews.router,
         ledger.router,
         kb.router,
         knowledge.router,

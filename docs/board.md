@@ -91,6 +91,11 @@ Beacon does, so:
   the hook makes no network call, and they are the first thing dropped when brief and knowledge do
   not fit the tool's budget together. Details and limits:
   [`kb.md`](kb.md#pages-shared-with-delegates).
+- **A branch of its own.** A task of a project that owns a repository carries its repository, its
+  base branch (set when the task is created, changeable while it is `queued`) and its branch
+  `beacon/<task_id>`. The brief then adds, in Beacon's words outside the fence, how to cut, push and
+  open the pull request; the budget never cuts that paragraph. What happens to the pull request:
+  [`github.md`](github.md).
 - **Delivered at most once per event.** The claim is a conditional UPDATE that records the event
   that carried it (`delivered_event_id`, unique), inside the event's own transaction, together
   with the stored hook answer. A retried POST replays the stored bytes.

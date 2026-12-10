@@ -47,6 +47,9 @@ from beacon.realtime.bus import notify, notify_ref
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 # Only a charset check here; the KB-link package validates the path itself.
 KB_PATH = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$")
+# The review guidelines go into the review model's prompt whole, next to the
+# diff, so they are bounded (in characters).
+MAX_REVIEW_GUIDELINES = 20_000
 
 Lifecycle = Literal["created", "archived", "unarchived", "deleted"]
 Listener = Callable[[AsyncSession, Project], Awaitable[None]]
@@ -196,6 +199,42 @@ async def set_stale_after(
         .limit(FRAME_LIMIT + 1)
     )
     await _announce_sessions(db, list(live))
+    return project
+
+
+async def set_review_guidelines(
+    db: AsyncSession, actor: Principal, slug: str, guidelines: str | None
+) -> Project:
+    """Set what the review model checks the project's pull requests against;
+    ``None`` (or blank text) goes back to Beacon's built-in guidelines.
+
+    Separate from ``update_project`` for the same reason as
+    ``set_stale_after``: ``None`` is a real value here, not "leave it".
+
+    Raises:
+        Unprocessable: the text is longer than ``MAX_REVIEW_GUIDELINES``
+            characters, or holds a NUL character (Postgres cannot store one).
+    """
+    if guidelines is not None and not guidelines.strip():
+        guidelines = None
+    if guidelines is not None:
+        if len(guidelines) > MAX_REVIEW_GUIDELINES:
+            raise Unprocessable(
+                f"review_guidelines must be at most {MAX_REVIEW_GUIDELINES} characters"
+            )
+        if "\x00" in guidelines:
+            raise Unprocessable("review_guidelines must not contain NUL characters")
+    project = await get_by_slug(db, slug)
+    if guidelines == project.review_guidelines:
+        return project
+    project.review_guidelines = guidelines
+    audit.record(
+        db,
+        actor,
+        "project.update",
+        target=project.project_id,
+        payload={"review_guidelines": guidelines},
+    )
     return project
 
 

@@ -104,17 +104,24 @@ function EditForm({ project }: { project: Project }) {
   const refresh = useRefreshProjects();
   const [name, setName] = useState(project.name);
   const [kbPath, setKbPath] = useState(project.kb_path ?? "");
+  const [guidelines, setGuidelines] = useState(project.review_guidelines ?? "");
   // Follow the server after a save or a refetch.
   useEffect(() => {
     setName(project.name);
     setKbPath(project.kb_path ?? "");
-  }, [project.name, project.kb_path]);
+    setGuidelines(project.review_guidelines ?? "");
+  }, [project.name, project.kb_path, project.review_guidelines]);
 
   const save = useMutation({
     // An empty field means "clear": send null, which the API distinguishes
     // from leaving kb_path out (keep it). `clear` saves that at once.
     mutationFn: (clear: boolean) =>
-      api.updateProject(project.slug, clear ? { kb_path: null } : { name, kb_path: kbPath || null }),
+      api.updateProject(
+        project.slug,
+        clear
+          ? { kb_path: null }
+          : { name, kb_path: kbPath || null, review_guidelines: guidelines.trim() ? guidelines : null },
+      ),
     onSuccess: refresh,
   });
   // "Check" asks the KB what is at the path before it is saved.
@@ -147,6 +154,18 @@ function EditForm({ project }: { project: Project }) {
           />
         </label>
       </div>
+      <label>
+        Review guidelines
+        <textarea
+          value={guidelines}
+          onChange={(e) => setGuidelines(e.target.value)}
+          maxLength={20000}
+          rows={6}
+        />
+      </label>
+      <p className="hint">
+        What the review model checks a pull request against. Empty uses the built-in guidelines.
+      </p>
       {save.error && (
         <p className="field-error" role="alert">
           {save.error.message}

@@ -33,13 +33,15 @@ class ProjectCreate(BaseModel):
 class ProjectPatch(BaseModel):
     """Only the fields present in the body change. ``"kb_path": null``
     clears the path; leaving ``kb_path`` out keeps it. The same goes for
-    ``stale_after_seconds``: ``null`` goes back to the server default."""
+    ``stale_after_seconds`` (``null`` goes back to the server default) and
+    for ``review_guidelines`` (``null`` goes back to Beacon's built-in ones)."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
     kb_path: str | None = Field(default=None, max_length=200)
     stale_after_seconds: int | None = Field(
         default=None, ge=MIN_STALE_AFTER_SECONDS, le=MAX_STALE_AFTER_SECONDS
     )
+    review_guidelines: str | None = Field(default=None, max_length=projects.MAX_REVIEW_GUIDELINES)
 
 
 class RepoAdd(BaseModel):
@@ -56,6 +58,9 @@ class ProjectOut(BaseModel):
     # This project's own staleness threshold; None means the server default
     # (GET /api/health shows it).
     stale_after_seconds: int | None
+    # What the review model checks this project's pull requests against;
+    # None means Beacon's built-in guidelines.
+    review_guidelines: str | None
     repos: list[str]
     session_count: int
 
@@ -90,6 +95,7 @@ def _build(project: Project, repos: list[str], session_count: int) -> ProjectOut
         created_at=project.created_at,
         archived_at=project.archived_at,
         stale_after_seconds=project.stale_after_seconds,
+        review_guidelines=project.review_guidelines,
         repos=repos,
         session_count=session_count,
     )
@@ -150,6 +156,8 @@ async def update_project(
     )
     if "stale_after_seconds" in body.model_fields_set:
         project = await projects.set_stale_after(db, actor, slug, body.stale_after_seconds)
+    if "review_guidelines" in body.model_fields_set:
+        project = await projects.set_review_guidelines(db, actor, slug, body.review_guidelines)
     await db.commit()
     return await _out(db, project)
 

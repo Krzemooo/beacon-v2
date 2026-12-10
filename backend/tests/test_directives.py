@@ -11,13 +11,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from beacon.board import directives
+from beacon.board import directives, service
 from beacon.config import Settings
 from beacon.domain.directives import DirectiveKind
+from beacon.hookout.compose import BUDGETS, DEFAULT_BUDGET
 from beacon.main import create_app
 from beacon.models import Directive
 from tests.board_helpers import fetch, run_db
-from tests.conftest import PASSWORD, auth_for, make_event
+from tests.conftest import DEFAULT_REMOTE, PASSWORD, auth_for, make_event
 
 ALL = "context, directives, permissions"
 BRIEF = {
@@ -322,6 +323,7 @@ def test_validate_rebuilds_the_payload() -> None:
         "task_id": "t1",
         **BRIEF,
         "knowledge": None,
+        "branch": None,
     }
     with_knowledge = directives.validate(
         DirectiveKind.ASSIGN_TASK, {**payload, "knowledge": "Tests use pytest."}
@@ -401,3 +403,108 @@ def test_a_small_budget_drops_the_knowledge_before_it_cuts_the_brief() -> None:
     assert rendered.rstrip().endswith("with a short result).")
     roomy = directives.render(_directive(brief="x" * 3000, knowledge=knowledge), 10_000)
     assert knowledge in roomy and "truncated by Beacon" not in roomy
+
+
+# --- the task's branch -------------------------------------------------------------
+
+BRANCH = {"repo": "github.com/example/demo", "base_branch": "main", "work_branch": "beacon/t1"}
+
+
+def test_validate_keeps_only_the_three_fields_of_a_branch() -> None:
+    payload = {**BRIEF, "task_id": "t1", "branch": {**BRANCH, "token": "secret"}}
+
+    assert directives.validate(DirectiveKind.ASSIGN_TASK, payload)["branch"] == BRANCH
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        {**BRANCH, "base_branch": "main`; rm -rf /"},
+        {**BRANCH, "work_branch": "-force"},
+        {**BRANCH, "repo": "https://user:token@github.com/example/demo"},
+        {**BRANCH, "repo": "demo` and then"},
+        {"repo": BRANCH["repo"], "base_branch": "main"},
+        "beacon/t1",
+    ],
+    ids=["base", "work", "repo-with-credentials", "repo-with-text", "partial", "not-a-mapping"],
+)
+def test_validate_refuses_a_branch_that_is_not_safe_to_print(branch: Any) -> None:
+    with pytest.raises(directives.DirectiveRejected):
+        directives.validate(DirectiveKind.ASSIGN_TASK, {**BRIEF, "task_id": "t1", "branch": branch})
+
+
+def test_a_task_with_a_branch_is_told_where_to_work() -> None:
+    rendered = directives.render(_directive(branch=BRANCH), 10_000)
+
+    for command in (
+        "git fetch origin",
+        "git switch -c beacon/t1 origin/main",
+        "git switch beacon/t1",
+        "git push -u origin beacon/t1",
+        "gh pr create --base main --head beacon/t1",
+    ):
+        assert f"`{command}`" in rendered
+    assert "`github.com/example/demo`" in rendered
+    assert "Beacon opens the pull request" in rendered
+    # Beacon's own text: after the operator's fenced words, before the report.
+    assert (
+        rendered.index("BEACON-BRIEF-abc123-ACCEPTANCE>>>")
+        < rendered.index("git fetch origin")
+        < rendered.index("`task_report`")
+    )
+
+
+def test_a_task_without_a_branch_gets_no_branch_instructions() -> None:
+    assert "git " not in directives.render(_directive(), 10_000)
+    assert "git " not in directives.render(_directive(branch=None), 10_000)
+
+
+def test_a_max_size_brief_and_the_branch_instructions_fit_the_budget_whole() -> None:
+    brief = "x" * service.MAX_BRIEF
+
+    rendered = directives.render(_directive(brief=brief, branch=BRANCH), 10_000)
+
+    assert len(rendered) <= 10_000
+    assert brief in rendered and "truncated by Beacon" not in rendered
+    assert "`gh pr create --base main --head beacon/t1`" in rendered
+    assert rendered.endswith("with a short result).")
+
+
+@pytest.mark.parametrize("budget", sorted({*BUDGETS.values(), DEFAULT_BUDGET}))
+def test_the_branch_instructions_are_never_cut_whatever_else_is_long(budget: int) -> None:
+    # Everything at its limit: the longest repository and base branch Beacon
+    # stores, and the longest title, brief, acceptance criteria and knowledge.
+    longest = {
+        "repo": "github.com/" + "o" * 240 + "/" + "r" * 248,
+        "base_branch": "b" * 200,
+        "work_branch": "beacon/" + "0" * 16,
+    }
+    whole = directives.render(_directive(branch=longest), 100_000)
+    [instructions] = [line for line in whole.splitlines() if "git fetch origin" in line]
+    acceptance = "a" * service.MAX_ACCEPTANCE
+    directive = _directive(
+        title="t" * service.MAX_TITLE,
+        brief="x" * service.MAX_BRIEF,
+        acceptance=acceptance,
+        knowledge="k" * 4000,
+        branch=longest,
+    )
+
+    rendered = directives.render(directive, budget)
+
+    assert len(rendered) <= budget
+    assert instructions in rendered.splitlines()
+    assert acceptance in rendered
+    assert "truncated by Beacon" in rendered and "BEACON-BRIEF-abc123>>>" in rendered
+    assert rendered.endswith("with a short result).")
+
+
+def test_the_delivered_brief_names_the_tasks_branch(on: TestClient) -> None:
+    hook(on, "UserPromptSubmit", caps=None)  # session-1, of the default project
+    task_id = assign_new(on, project_id="p-default")
+
+    _, body, _ = hook(on, "Stop")
+
+    context = context_of(body)
+    assert f"`git switch -c beacon/{task_id} origin/main`" in context
+    assert f"`{DEFAULT_REMOTE}`" in context

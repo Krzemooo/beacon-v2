@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from beacon.board.service import Acceptance, Brief, Priority, Title
+from beacon.board.service import Acceptance, Branch, Brief, Priority, Repo, Title
 from beacon.domain.actions import HARD_FLOOR, ActionName
 
 Ident = Annotated[str, Field(min_length=1, max_length=200)]
@@ -37,6 +37,20 @@ class CreateTask(Payload):
     machine: Ident | None = Field(default=None, description="Only sessions on this machine.")
     priority: Priority = 0
     acceptance: Acceptance | None = Field(default=None, description="What 'done' means.")
+    repo: Repo | None = Field(
+        default=None,
+        description=(
+            "One of the project's repositories (host/owner/name). Only needed when the "
+            "project has several."
+        ),
+    )
+    base_branch: Branch | None = Field(
+        default=None,
+        description=(
+            "The branch the task's own branch is cut from and its pull request targets "
+            "(default main). Only for a project that has a repository."
+        ),
+    )
 
 
 class AssignTask(Payload):

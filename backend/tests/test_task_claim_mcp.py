@@ -117,6 +117,19 @@ def test_claim_hands_over_the_framed_brief_and_starts_the_task(
     assert {("mcp.task_claim", "s-1"), ("task.claim", "s-1")} <= audit
 
 
+def test_claim_hands_over_the_branch_instructions(board: TestClient, token: str) -> None:
+    # The session belongs to the default project, which owns one repository.
+    post_event(board, machine="mac-mini", session_id="s-1")
+    task_id = _task(board, "Fix it", machine="mac-mini", project_id="p-default")
+
+    result = _claim(board, token, task_id)
+
+    assert not result.get("isError"), result
+    instructions = result["structuredContent"]["instructions"]
+    assert f"`git switch -c beacon/{task_id} origin/main`" in instructions
+    assert f"`gh pr create --base main --head beacon/{task_id}`" in instructions
+
+
 def test_a_claimed_task_can_be_reported(board: TestClient, token: str) -> None:
     task_id = _task(board, "Fix it", machine="mac-mini")
     post_event(board, machine="mac-mini", session_id="s-1")

@@ -41,6 +41,15 @@ from beacon.domain.actions import (
 from beacon.domain.agents import PLATFORMS, AgentActionKind, AgentActionState
 from beacon.domain.audience import AUDIENCES, Audience
 from beacon.domain.directives import DirectiveKind
+from beacon.domain.reviews import (
+    CommentAuthor,
+    CommentSide,
+    CommentState,
+    PrState,
+    ReviewEvent,
+    ReviewState,
+    RunStatus,
+)
 from beacon.domain.status import (
     MAX_STALE_AFTER_SECONDS,
     MIN_STALE_AFTER_SECONDS,
@@ -237,6 +246,9 @@ class Project(Base):
     # stale (and their task leases run out). NULL: the server default,
     # BEACON_STALE_AFTER_SECONDS.
     stale_after_seconds: Mapped[int | None] = mapped_column(Integer)
+    # What the review model is told to check a pull request against (it sees
+    # nothing else of the task). NULL: Beacon's built-in guidelines.
+    review_guidelines: Mapped[str | None] = mapped_column(Text)
 
     __table_args__ = (
         CheckConstraint("slug ~ '^[a-z0-9][a-z0-9-]{0,62}$'", name="slug_format"),
@@ -434,15 +446,43 @@ class Task(Base):
     updated_at: Mapped[datetime] = mapped_column(Timestamp)
     created_by_kind: Mapped[str] = mapped_column(Text)
     created_by_id: Mapped[str] = mapped_column(Text)
+    # The code-review flow (docs/github.md), for a task of a project with a
+    # repository: the repository (a normalised remote, one of the project's),
+    # the branch the work starts from, and the branch Beacon names for it
+    # (beacon/<task_id>). All three or none.
+    repo: Mapped[str | None] = mapped_column(Text)
+    base_branch: Mapped[str | None] = mapped_column(Text)
+    work_branch: Mapped[str | None] = mapped_column(Text)
+    # The pull request of work_branch, as the GitHub App last saw it.
+    pr_number: Mapped[int | None] = mapped_column(Integer)
+    pr_url: Mapped[str | None] = mapped_column(Text)
+    pr_state: Mapped[str | None] = mapped_column(Text)
+    pr_head_sha: Mapped[str | None] = mapped_column(Text)
+    pr_checked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     __table_args__ = (
         # The board's order: best work first, then FIFO.
         Index("ix_tasks_board", "status", text("priority DESC"), "created_at"),
         # A project's tasks: the project page and its Knowledge tab's counts.
         Index("ix_tasks_project_id", "project_id"),
+        # The pull-request sync's scan: tasks with a branch, least recently checked first.
+        Index(
+            "ix_tasks_pr_sync",
+            "pr_checked_at",
+            postgresql_where=text("work_branch IS NOT NULL"),
+        ),
         CheckConstraint("max_attempts >= 1", name="max_attempts_positive"),
         CheckConstraint("attempts >= 0", name="attempts_not_negative"),
         CheckConstraint(f"created_by_kind IN {ACTOR_KINDS_SQL}", name="created_by_kind"),
+        CheckConstraint(
+            "(repo IS NULL AND base_branch IS NULL AND work_branch IS NULL)"
+            " OR (repo IS NOT NULL AND base_branch IS NOT NULL AND work_branch IS NOT NULL)",
+            name="branch_fields_together",
+        ),
+        CheckConstraint(
+            f"pr_state IS NULL OR pr_state IN {_in([s.value for s in PrState])}",
+            name="pr_state",
+        ),
     )
 
 
@@ -1288,4 +1328,110 @@ class AgentAction(Base):
         CheckConstraint(f"kind IN {_in(AGENT_ACTION_KINDS)}", name="kind"),
         CheckConstraint(f"state IN {_in(AGENT_ACTION_STATES)}", name="state"),
         CheckConstraint(f"actor_kind IN {ACTOR_KINDS_SQL}", name="actor_kind"),
+    )
+
+
+# --- code review of a task's pull request (docs/github.md) ----------------------------
+
+
+class ReviewRun(Base):
+    """One review model's pass over a task's pull request. It only drafts
+    comments; the operator decides what reaches GitHub."""
+
+    __tablename__ = "review_runs"
+
+    run_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[str] = mapped_column(Text, ForeignKey("tasks.task_id", ondelete="CASCADE"))
+    pr_number: Mapped[int] = mapped_column(Integer)
+    # The head commit the model read: its drafts anchor to this commit.
+    commit_sha: Mapped[str] = mapped_column(Text)
+    model: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    # The model's overall verdict, as data (never markup).
+    summary: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    comment_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    started_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        Index("ix_review_runs_task_created", "task_id", "created_at"),
+        CheckConstraint(f"status IN {_in([s.value for s in RunStatus])}", name="status"),
+    )
+
+
+class CodeReview(Base):
+    """A review the operator submitted to GitHub through the App (or tried to)."""
+
+    __tablename__ = "code_reviews"
+
+    review_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[str] = mapped_column(Text, ForeignKey("tasks.task_id", ondelete="CASCADE"))
+    pr_number: Mapped[int] = mapped_column(Integer)
+    commit_sha: Mapped[str] = mapped_column(Text)
+    event: Mapped[str] = mapped_column(Text)
+    body: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(Text)
+    # What GitHub answered: its review id and page, or why it refused.
+    github_review_id: Mapped[int | None] = mapped_column(BigInteger)
+    github_url: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    actor_kind: Mapped[str] = mapped_column(Text)
+    actor_id: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    submitted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        Index("ix_code_reviews_task_created", "task_id", "created_at"),
+        # One submit in flight per task: a second one fails on this index.
+        Index(
+            "uq_code_reviews_one_pending",
+            "task_id",
+            unique=True,
+            postgresql_where=text("state = 'pending'"),
+        ),
+        CheckConstraint(f"event IN {_in([e.value for e in ReviewEvent])}", name="event"),
+        CheckConstraint(f"state IN {_in([s.value for s in ReviewState])}", name="state"),
+        CheckConstraint(f"actor_kind IN {ACTOR_KINDS_SQL}", name="actor_kind"),
+    )
+
+
+class ReviewComment(Base):
+    """One comment on a line of a task's pull request: a draft in Beacon
+    until the operator submits it with a review."""
+
+    __tablename__ = "review_comments"
+
+    comment_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    task_id: Mapped[str] = mapped_column(Text, ForeignKey("tasks.task_id", ondelete="CASCADE"))
+    pr_number: Mapped[int] = mapped_column(Integer)
+    # The head commit the line numbers refer to.
+    commit_sha: Mapped[str] = mapped_column(Text)
+    path: Mapped[str] = mapped_column(Text)
+    line: Mapped[int] = mapped_column(Integer)
+    side: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
+    author_kind: Mapped[str] = mapped_column(Text)
+    # The model run that drafted it (author_kind reviewer_model).
+    run_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("review_runs.run_id", ondelete="SET NULL")
+    )
+    state: Mapped[str] = mapped_column(Text)
+    # The review it was submitted with.
+    review_id: Mapped[str | None] = mapped_column(
+        Text, ForeignKey("code_reviews.review_id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(Timestamp)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp)
+    submitted_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+    __table_args__ = (
+        Index("ix_review_comments_task_state", "task_id", "state"),
+        CheckConstraint("line >= 1", name="line_positive"),
+        CheckConstraint(f"side IN {_in([s.value for s in CommentSide])}", name="side"),
+        CheckConstraint(
+            f"author_kind IN {_in([a.value for a in CommentAuthor])}", name="author_kind"
+        ),
+        CheckConstraint(f"state IN {_in([s.value for s in CommentState])}", name="state"),
     )

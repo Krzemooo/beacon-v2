@@ -17,6 +17,8 @@ dependencies = [
     # The vector(1024) column type for SQLAlchemy (retrieval).
     "pgvector==0.5.1",
     "pydantic-settings>=2.16.3",
+    # The GitHub App's JWT (RS256), signed with its private key.
+    "pyjwt[crypto]>=2.15.1",
     # Front matter of knowledge-base pages (yaml.safe_load only).
     "pyyaml>=6.0.4",
     "sqlalchemy[asyncio]>=2.1.9",

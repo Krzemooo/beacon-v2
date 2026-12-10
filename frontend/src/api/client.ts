@@ -22,6 +22,17 @@ export type TaskSpec = components["schemas"]["TaskSpec"];
 export type TaskPatch = components["schemas"]["TaskPatch"];
 export type Assignment = components["schemas"]["AssignmentOut"];
 export type Grant = components["schemas"]["GrantOut"];
+export type ReviewPage = components["schemas"]["ReviewPageOut"];
+export type ReviewFile = components["schemas"]["FileOut"];
+export type ReviewComment = components["schemas"]["CommentOut"];
+export type CodeReview = components["schemas"]["ReviewOut"];
+export type ReviewRun = components["schemas"]["RunOut"];
+export type ReviewEvent = components["schemas"]["ReviewEvent"];
+export type CommentSide = components["schemas"]["CommentSide"];
+export type DraftIn = components["schemas"]["DraftIn"];
+export type SubmitIn = components["schemas"]["SubmitIn"];
+export type ConsultIn = components["schemas"]["ConsultIn"];
+export type ConsultOut = components["schemas"]["ConsultOut"];
 export type Health = components["schemas"]["HealthResponse"];
 
 export class ApiError extends Error {
@@ -122,7 +133,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
   // Only the fields present change; `kb_path: null` clears the path.
-  updateProject: (slug: string, body: { name?: string; kb_path?: string | null }) =>
+  updateProject: (
+    slug: string,
+    body: { name?: string; kb_path?: string | null; review_guidelines?: string | null },
+  ) =>
     request<Project>(`/api/projects/${encodeURIComponent(slug)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
@@ -184,6 +198,37 @@ export const api = {
       `/api/tasks/${encodeURIComponent(taskId)}/grants/${encodeURIComponent(grantId)}`,
       { method: "DELETE" },
     ),
+  // The pull request's files and diff are read from GitHub on every call.
+  review: (taskId: string) => request<ReviewPage>(`/api/tasks/${encodeURIComponent(taskId)}/review`),
+  addComment: (taskId: string, body: DraftIn) =>
+    request<ReviewComment>(`/api/tasks/${encodeURIComponent(taskId)}/review/comments`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  editComment: (taskId: string, commentId: string, body: string) =>
+    request<ReviewComment>(
+      `/api/tasks/${encodeURIComponent(taskId)}/review/comments/${encodeURIComponent(commentId)}`,
+      { method: "PATCH", body: JSON.stringify({ body }) },
+    ),
+  discardComment: (taskId: string, commentId: string) =>
+    request<void>(
+      `/api/tasks/${encodeURIComponent(taskId)}/review/comments/${encodeURIComponent(commentId)}`,
+      { method: "DELETE" },
+    ),
+  submitReview: (taskId: string, body: SubmitIn) =>
+    request<CodeReview>(`/api/tasks/${encodeURIComponent(taskId)}/review/submit`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  consult: (taskId: string, body: ConsultIn) =>
+    request<ConsultOut>(`/api/tasks/${encodeURIComponent(taskId)}/review/consult`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  runModelReview: (taskId: string) =>
+    request<ReviewRun>(`/api/tasks/${encodeURIComponent(taskId)}/review/model-run`, {
+      method: "POST",
+    }),
   audit: (beforeId?: number) =>
     request<AuditRow[]>(
       `/api/audit?limit=${AUDIT_PAGE}${beforeId ? `&before_id=${beforeId}` : ""}`,

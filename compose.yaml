@@ -44,6 +44,21 @@ x-beacon-env: &beacon-env
   BEACON_AGENT_ENABLED: ${BEACON_AGENT_ENABLED:-false}
   BEACON_AGENT_ACTION_TTL_SECONDS: ${BEACON_AGENT_ACTION_TTL_SECONDS:-60}
   BEACON_AGENT_LIST_TTL_SECONDS: ${BEACON_AGENT_LIST_TTL_SECONDS:-15}
+  # Task pull requests and their review through a GitHub App; off unless
+  # BEACON_GITHUB_ENABLED=true (docs/github.md). The App's private key is the
+  # file github-app.pem in BEACON_GITHUB_KEY_DIR, mounted read-only below.
+  BEACON_GITHUB_ENABLED: ${BEACON_GITHUB_ENABLED:-false}
+  BEACON_GITHUB_API_URL: ${BEACON_GITHUB_API_URL:-https://api.github.com}
+  BEACON_GITHUB_HOST: ${BEACON_GITHUB_HOST:-github.com}
+  BEACON_GITHUB_APP_ID: ${BEACON_GITHUB_APP_ID:-}
+  BEACON_GITHUB_INSTALLATION_ID: ${BEACON_GITHUB_INSTALLATION_ID:-}
+  BEACON_GITHUB_PRIVATE_KEY_FILE: /run/beacon-secrets/github-app.pem
+  BEACON_GITHUB_PR_POLL_SECONDS: ${BEACON_GITHUB_PR_POLL_SECONDS:-120}
+  # The review model: a separate OpenAI-compatible endpoint; empty means off.
+  BEACON_REVIEW_AI_BASE_URL: ${BEACON_REVIEW_AI_BASE_URL:-}
+  BEACON_REVIEW_AI_API_KEY: ${BEACON_REVIEW_AI_API_KEY:-}
+  BEACON_REVIEW_AI_MODEL: ${BEACON_REVIEW_AI_MODEL:-}
+  BEACON_REVIEW_AI_CONTEXT_TOKENS: ${BEACON_REVIEW_AI_CONTEXT_TOKENS:-65536}
   # Read-only view of the LLM calls Phoenix traced; empty URL means off (docs/observability.md).
   BEACON_PHOENIX_URL: ${BEACON_PHOENIX_URL:-}
   BEACON_PHOENIX_API_KEY: ${BEACON_PHOENIX_API_KEY:-}
@@ -90,6 +105,8 @@ services:
       db:
         condition: service_healthy
     environment: *beacon-env
+    volumes:
+      - ${BEACON_GITHUB_KEY_DIR:-./secrets}:/run/beacon-secrets:ro
     ports:
       - "${BEACON_PORT:-8000}:8000"
 
@@ -104,6 +121,8 @@ services:
       app:
         condition: service_healthy
     environment: *beacon-env
+    volumes:
+      - ${BEACON_GITHUB_KEY_DIR:-./secrets}:/run/beacon-secrets:ro
     # Time to finish the job in hand after SIGTERM.
     stop_grace_period: 25s
     healthcheck:

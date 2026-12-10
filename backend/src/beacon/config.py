@@ -208,6 +208,33 @@ class Settings(BaseSettings):
     # The same for list_sessions (a read, useless when late).
     agent_list_ttl_seconds: int = Field(default=15, ge=5, le=600)
 
+    # --- GitHub App: task pull requests and reviews (docs/github.md) ----------
+    # The master switch. Off: Beacon never calls GitHub; tasks still get their
+    # branch name in the brief, but no pull request is found, opened or reviewed.
+    github_enabled: bool = False
+    # GitHub's REST API (GitHub Enterprise: https://<host>/api/v3).
+    github_api_url: str = "https://api.github.com"
+    # The host normalised remotes of reviewable repositories start with.
+    github_host: str = "github.com"
+    # The App's id, its private key (a PEM file, mounted read-only) and the
+    # id of its installation on the account that owns the repositories.
+    github_app_id: str | None = None
+    github_private_key_file: Path | None = None
+    github_installation_id: int | None = None
+    # How often the worker looks for the pull requests of tasks with a branch.
+    github_pr_poll_seconds: int = Field(default=120, ge=30, le=3600)
+
+    # --- the review model (docs/github.md#the-review-model) -------------------
+    # Any OpenAI-compatible endpoint, separate from the chat's: it reads a
+    # pull request's diff and the project's review guidelines, nothing else
+    # of the task. Unset: no model review.
+    review_ai_base_url: str | None = None
+    review_ai_api_key: SecretStr | None = None
+    review_ai_model: str | None = None
+    # Its prompt budget in tokens; a diff that does not fit is cut, and the
+    # run says which files it did not read.
+    review_ai_context_tokens: int = Field(default=65536, ge=4096)
+
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.
     worker_poll_seconds: float = 2.0
@@ -238,6 +265,7 @@ class Settings(BaseSettings):
         "kb_search_token",
         "ai_api_key",
         "phoenix_api_key",
+        "review_ai_api_key",
     )
     @classmethod
     def blank_secret_is_unset(cls, value: SecretStr | None) -> SecretStr | None:
@@ -277,14 +305,15 @@ class Settings(BaseSettings):
             raise ValueError("a KB URL starts with http://, https:// or file:///")
         return value
 
-    @field_validator("ai_base_url")
+    @field_validator("ai_base_url", "review_ai_base_url", "github_api_url")
     @classmethod
-    def ai_url_scheme(cls, value: str | None) -> str | None:
+    def ai_url_scheme(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None or not value.strip():
             return None
         value = value.strip().rstrip("/")
         if not value.startswith(("http://", "https://")):
-            raise ValueError("BEACON_AI_BASE_URL starts with http:// or https://")
+            name = str(info.field_name).upper()
+            raise ValueError(f"BEACON_{name} starts with http:// or https://")
         return value
 
     @field_validator("phoenix_url", "phoenix_browse_url")
@@ -328,6 +357,26 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def review_ai_needs_a_model(self) -> Self:
+        if self.review_ai_base_url is not None and not (self.review_ai_model or "").strip():
+            raise ValueError("BEACON_REVIEW_AI_BASE_URL is set but BEACON_REVIEW_AI_MODEL is not")
+        return self
+
+    @model_validator(mode="after")
+    def github_needs_its_app(self) -> Self:
+        """Refused at start rather than at the first call: an App needs all three."""
+        if self.github_enabled and (
+            not (self.github_app_id or "").strip()
+            or self.github_private_key_file is None
+            or self.github_installation_id is None
+        ):
+            raise ValueError(
+                "BEACON_GITHUB_ENABLED needs BEACON_GITHUB_APP_ID, "
+                "BEACON_GITHUB_PRIVATE_KEY_FILE and BEACON_GITHUB_INSTALLATION_ID"
+            )
+        return self
+
+    @model_validator(mode="after")
     def status_entries_outlive_nothing(self) -> Self:
         # Day partitions are dropped after the retention period: a status
         # entry still visible by its TTL would disappear with them.
@@ -341,6 +390,10 @@ class Settings(BaseSettings):
     @property
     def ai_enabled(self) -> bool:
         return self.ai_base_url is not None
+
+    @property
+    def review_ai_enabled(self) -> bool:
+        return self.review_ai_base_url is not None
 
     @property
     def ai_model_list(self) -> list[str]:

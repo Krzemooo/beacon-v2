@@ -1202,6 +1202,216 @@
         "title": "ChunkSummary",
         "type": "object"
       },
+      "CommentAuthor": {
+        "enum": [
+          "human",
+          "reviewer_model"
+        ],
+        "title": "CommentAuthor",
+        "type": "string"
+      },
+      "CommentOut": {
+        "properties": {
+          "author_kind": {
+            "$ref": "#/components/schemas/CommentAuthor"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "comment_id": {
+            "title": "Comment Id",
+            "type": "string"
+          },
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "line": {
+            "title": "Line",
+            "type": "integer"
+          },
+          "outdated": {
+            "title": "Outdated",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "pr_number": {
+            "title": "Pr Number",
+            "type": "integer"
+          },
+          "review_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "side": {
+            "$ref": "#/components/schemas/CommentSide"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CommentState"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "comment_id",
+          "pr_number",
+          "commit_sha",
+          "path",
+          "line",
+          "side",
+          "body",
+          "author_kind",
+          "run_id",
+          "state",
+          "review_id",
+          "created_at",
+          "updated_at",
+          "submitted_at",
+          "outdated"
+        ],
+        "title": "CommentOut",
+        "type": "object"
+      },
+      "CommentSide": {
+        "description": "Which side of the diff a comment's line is on (GitHub's names):\nLEFT is the base (a deleted or unchanged line's old number), RIGHT the\nhead (an added or unchanged line's new number).",
+        "enum": [
+          "LEFT",
+          "RIGHT"
+        ],
+        "title": "CommentSide",
+        "type": "string"
+      },
+      "CommentState": {
+        "enum": [
+          "draft",
+          "submitted",
+          "discarded"
+        ],
+        "title": "CommentState",
+        "type": "string"
+      },
+      "CommentableLines": {
+        "description": "The line numbers GitHub accepts a comment on, per side of the diff.",
+        "properties": {
+          "LEFT": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Left",
+            "type": "array"
+          },
+          "RIGHT": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Right",
+            "type": "array"
+          }
+        },
+        "required": [
+          "LEFT",
+          "RIGHT"
+        ],
+        "title": "CommentableLines",
+        "type": "object"
+      },
+      "ConsultIn": {
+        "additionalProperties": false,
+        "description": "A question about a file (and a line of it) for the session that did the work.",
+        "properties": {
+          "line": {
+            "anyOf": [
+              {
+                "maximum": 999999999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "path": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "question"
+        ],
+        "title": "ConsultIn",
+        "type": "object"
+      },
+      "ConsultOut": {
+        "properties": {
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "message_id"
+        ],
+        "title": "ConsultOut",
+        "type": "object"
+      },
       "ConversationDetail": {
         "properties": {
           "archived_at": {
@@ -1445,6 +1655,57 @@
           "data"
         ],
         "title": "DataPart",
+        "type": "object"
+      },
+      "DraftEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "title": "DraftEdit",
+        "type": "object"
+      },
+      "DraftIn": {
+        "additionalProperties": false,
+        "description": "A new draft: a comment on one line of one side of a file's diff.",
+        "properties": {
+          "body": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Body",
+            "type": "string"
+          },
+          "line": {
+            "maximum": 999999999.0,
+            "minimum": 1.0,
+            "title": "Line",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/components/schemas/CommentSide"
+          }
+        },
+        "required": [
+          "path",
+          "line",
+          "side",
+          "body"
+        ],
+        "title": "DraftIn",
         "type": "object"
       },
       "EnrollRequest": {
@@ -2024,6 +2285,62 @@
           "received_at"
         ],
         "title": "EventSummary",
+        "type": "object"
+      },
+      "FileOut": {
+        "properties": {
+          "additions": {
+            "title": "Additions",
+            "type": "integer"
+          },
+          "commentable": {
+            "$ref": "#/components/schemas/CommentableLines"
+          },
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "previous_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Path"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "previous_path",
+          "status",
+          "additions",
+          "deletions",
+          "patch",
+          "commentable"
+        ],
+        "title": "FileOut",
         "type": "object"
       },
       "FilePart": {
@@ -3930,6 +4247,15 @@
         "title": "PolicyIn",
         "type": "object"
       },
+      "PrState": {
+        "enum": [
+          "open",
+          "closed",
+          "merged"
+        ],
+        "title": "PrState",
+        "type": "string"
+      },
       "PreviewIn": {
         "properties": {
           "brief": {
@@ -4143,6 +4469,17 @@
             "title": "Repos",
             "type": "array"
           },
+          "review_guidelines": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Guidelines"
+          },
           "session_count": {
             "title": "Session Count",
             "type": "integer"
@@ -4171,6 +4508,7 @@
           "created_at",
           "archived_at",
           "stale_after_seconds",
+          "review_guidelines",
           "repos",
           "session_count"
         ],
@@ -4178,7 +4516,7 @@
         "type": "object"
       },
       "ProjectPatch": {
-        "description": "Only the fields present in the body change. ``\"kb_path\": null``\nclears the path; leaving ``kb_path`` out keeps it. The same goes for\n``stale_after_seconds``: ``null`` goes back to the server default.",
+        "description": "Only the fields present in the body change. ``\"kb_path\": null``\nclears the path; leaving ``kb_path`` out keeps it. The same goes for\n``stale_after_seconds`` (``null`` goes back to the server default) and\nfor ``review_guidelines`` (``null`` goes back to Beacon's built-in ones).",
         "properties": {
           "kb_path": {
             "anyOf": [
@@ -4204,6 +4542,18 @@
               }
             ],
             "title": "Name"
+          },
+          "review_guidelines": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Guidelines"
           },
           "stale_after_seconds": {
             "anyOf": [
@@ -4463,6 +4813,33 @@
         "title": "ProvenanceOut",
         "type": "object"
       },
+      "PullOut": {
+        "properties": {
+          "head_sha": {
+            "title": "Head Sha",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PrState"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "number",
+          "url",
+          "state",
+          "head_sha"
+        ],
+        "title": "PullOut",
+        "type": "object"
+      },
       "QuarantineIn": {
         "properties": {
           "project": {
@@ -4614,6 +4991,16 @@
         "title": "ResolveIn",
         "type": "object"
       },
+      "ReviewEvent": {
+        "description": "What a submitted review says (GitHub's own names).",
+        "enum": [
+          "COMMENT",
+          "REQUEST_CHANGES",
+          "APPROVE"
+        ],
+        "title": "ReviewEvent",
+        "type": "string"
+      },
       "ReviewItemOut": {
         "properties": {
           "accepted": {
@@ -4646,6 +5033,319 @@
         ],
         "title": "ReviewItemOut",
         "type": "object"
+      },
+      "ReviewOut": {
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "event": {
+            "$ref": "#/components/schemas/ReviewEvent"
+          },
+          "github_review_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Review Id"
+          },
+          "github_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Url"
+          },
+          "pr_number": {
+            "title": "Pr Number",
+            "type": "integer"
+          },
+          "review_id": {
+            "title": "Review Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ReviewState"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          }
+        },
+        "required": [
+          "review_id",
+          "pr_number",
+          "commit_sha",
+          "event",
+          "body",
+          "state",
+          "github_review_id",
+          "github_url",
+          "error",
+          "created_at",
+          "submitted_at"
+        ],
+        "title": "ReviewOut",
+        "type": "object"
+      },
+      "ReviewPageOut": {
+        "properties": {
+          "base_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/CommentOut"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "consult_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consult Session Id"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_cut": {
+            "title": "Files Cut",
+            "type": "boolean"
+          },
+          "pr": {
+            "$ref": "#/components/schemas/PullOut"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
+          "reviews": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewOut"
+            },
+            "title": "Reviews",
+            "type": "array"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/RunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "work_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Branch"
+          }
+        },
+        "required": [
+          "task_id",
+          "repo",
+          "base_branch",
+          "work_branch",
+          "pr",
+          "files",
+          "files_cut",
+          "comments",
+          "reviews",
+          "runs",
+          "consult_session_id"
+        ],
+        "title": "ReviewPageOut",
+        "type": "object"
+      },
+      "ReviewState": {
+        "enum": [
+          "pending",
+          "submitted",
+          "failed"
+        ],
+        "title": "ReviewState",
+        "type": "string"
+      },
+      "RunOut": {
+        "properties": {
+          "comment_count": {
+            "title": "Comment Count",
+            "type": "integer"
+          },
+          "commit_sha": {
+            "title": "Commit Sha",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "pr_number": {
+            "title": "Pr Number",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          }
+        },
+        "required": [
+          "run_id",
+          "pr_number",
+          "commit_sha",
+          "model",
+          "status",
+          "summary",
+          "error",
+          "comment_count",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "RunOut",
+        "type": "object"
+      },
+      "RunStatus": {
+        "description": "A review model's run over one pull request.",
+        "enum": [
+          "queued",
+          "running",
+          "done",
+          "failed"
+        ],
+        "title": "RunStatus",
+        "type": "string"
       },
       "SessionDetail": {
         "properties": {
@@ -5280,6 +5980,32 @@
         "title": "StatusChange",
         "type": "object"
       },
+      "SubmitIn": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "event": {
+            "$ref": "#/components/schemas/ReviewEvent"
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "title": "SubmitIn",
+        "type": "object"
+      },
       "TaskDetail": {
         "properties": {
           "acceptance": {
@@ -5306,6 +6032,17 @@
           "attempts": {
             "title": "Attempts",
             "type": "integer"
+          },
+          "base_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
           },
           "brief": {
             "title": "Brief",
@@ -5371,6 +6108,49 @@
             ],
             "title": "Permitted Tools"
           },
+          "pr_head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Head Sha"
+          },
+          "pr_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Number"
+          },
+          "pr_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pr_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Url"
+          },
           "priority": {
             "title": "Priority",
             "type": "integer"
@@ -5385,6 +6165,17 @@
               }
             ],
             "title": "Project Id"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
           },
           "result": {
             "anyOf": [
@@ -5412,6 +6203,17 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "work_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Branch"
           }
         },
         "required": [
@@ -5430,6 +6232,13 @@
           "created_by_kind",
           "created_by_id",
           "assignment",
+          "repo",
+          "base_branch",
+          "work_branch",
+          "pr_number",
+          "pr_url",
+          "pr_state",
+          "pr_head_sha",
           "brief",
           "acceptance",
           "result",
@@ -5440,7 +6249,7 @@
       },
       "TaskPatch": {
         "additionalProperties": false,
-        "description": "Only the fields present change; ``null`` clears an optional field.\n\nThere is no ``status`` here on purpose: a transition has rules and side\neffects that a title edit must never trigger by accident. Unknown fields\nare refused (422), so ``{\"status\": \"done\"}`` fails loudly instead of\nbeing silently ignored.",
+        "description": "Only the fields present change; ``null`` clears an optional field\n(for ``repo`` and ``base_branch``: back to the default).\n\nThere is no ``status`` here on purpose: a transition has rules and side\neffects that a title edit must never trigger by accident. Unknown fields\nare refused (422), so ``{\"status\": \"done\"}`` fails loudly instead of\nbeing silently ignored.",
         "properties": {
           "acceptance": {
             "anyOf": [
@@ -5453,6 +6262,19 @@
               }
             ],
             "title": "Acceptance"
+          },
+          "base_branch": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
           },
           "brief": {
             "anyOf": [
@@ -5548,6 +6370,19 @@
             ],
             "title": "Project Id"
           },
+          "repo": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
           "title": {
             "anyOf": [
               {
@@ -5579,6 +6414,19 @@
               }
             ],
             "title": "Acceptance"
+          },
+          "base_branch": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
           },
           "brief": {
             "maxLength": 6000,
@@ -5655,6 +6503,19 @@
             ],
             "title": "Project Id"
           },
+          "repo": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
+          },
           "title": {
             "maxLength": 200,
             "minLength": 1,
@@ -5698,6 +6559,17 @@
           "attempts": {
             "title": "Attempts",
             "type": "integer"
+          },
+          "base_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Branch"
           },
           "created_at": {
             "format": "date-time",
@@ -5752,6 +6624,49 @@
             ],
             "title": "Permitted Tools"
           },
+          "pr_head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Head Sha"
+          },
+          "pr_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Number"
+          },
+          "pr_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pr_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Url"
+          },
           "priority": {
             "title": "Priority",
             "type": "integer"
@@ -5766,6 +6681,17 @@
               }
             ],
             "title": "Project Id"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repo"
           },
           "status": {
             "$ref": "#/components/schemas/TaskStatus"
@@ -5782,6 +6708,17 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "work_branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Branch"
           }
         },
         "required": [
@@ -5799,7 +6736,14 @@
           "updated_at",
           "created_by_kind",
           "created_by_id",
-          "assignment"
+          "assignment",
+          "repo",
+          "base_branch",
+          "work_branch",
+          "pr_number",
+          "pr_url",
+          "pr_state",
+          "pr_head_sha"
         ],
         "title": "TaskSummary",
         "type": "object"
@@ -11175,6 +12119,356 @@
         "summary": "Release Task",
         "tags": [
           "tasks"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review": {
+      "get": {
+        "description": "The pull request's files, read live from GitHub, with Beacon's drafts,\nsubmitted reviews and model runs. 409 when GitHub is off or the task has\nno pull request yet; 502 when GitHub fails.",
+        "operationId": "get_review_api_tasks__task_id__review_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Review",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review/comments": {
+      "post": {
+        "description": "A draft on the pull request's current head commit. 422 when GitHub\nwould refuse the line (not in the file's diff, or not on that side).",
+        "operationId": "add_draft_api_tasks__task_id__review_comments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Draft",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review/comments/{comment_id}": {
+      "delete": {
+        "description": "Discard a draft; 409 for a submitted or discarded comment.",
+        "operationId": "discard_draft_api_tasks__task_id__review_comments__comment_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Draft",
+        "tags": [
+          "reviews"
+        ]
+      },
+      "patch": {
+        "description": "Change a draft's text; 409 for a submitted or discarded comment.",
+        "operationId": "edit_draft_api_tasks__task_id__review_comments__comment_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "comment_id",
+            "required": true,
+            "schema": {
+              "title": "Comment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit Draft",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review/consult": {
+      "post": {
+        "description": "Ask the session that last held the task about a file (and a line):\nan operator reply, delivered with the session's next hook. 409 when no\nsession ever held the task or replies are switched off.",
+        "operationId": "ask_session_api_tasks__task_id__review_consult_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsultIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsultOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask Session",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review/model-run": {
+      "post": {
+        "description": "Queue a model review of the pull request: the review model drafts\ncomments, the operator decides what to submit. 409 when the review model\nor GitHub is off, there is no pull request, or a run is already open.",
+        "operationId": "start_model_run_api_tasks__task_id__review_model_run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Model Run",
+        "tags": [
+          "reviews"
+        ]
+      }
+    },
+    "/api/tasks/{task_id}/review/submit": {
+      "post": {
+        "description": "Post the drafts of the current head commit as one GitHub review.\nA refusal is stored (state failed, the drafts stay) and answered 502\nwith GitHub's reason; 409 while another submit of the task is in flight.",
+        "operationId": "submit_review_api_tasks__task_id__review_submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Review",
+        "tags": [
+          "reviews"
         ]
       }
     },

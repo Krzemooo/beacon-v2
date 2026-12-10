@@ -304,3 +304,76 @@ def test_the_threshold_is_bounded(user_client: TestClient, value: object, expect
 def test_the_database_refuses_an_out_of_range_threshold(settings: Settings) -> None:
     with pytest.raises(IntegrityError, match="ck_projects_stale_after_range"):
         add_project(settings, stale_after_seconds=59)
+
+
+# --- review guidelines --------------------------------------------------------------
+
+
+def test_review_guidelines_are_set_kept_and_cleared(user_client: TestClient) -> None:
+    created = _create(user_client)
+    guidelines = "Check error handling.\nNo secrets in logs."
+
+    set_ = user_client.patch("/api/projects/demo", json={"review_guidelines": guidelines})
+    renamed = user_client.patch("/api/projects/demo", json={"name": "Renamed"})
+    got = user_client.get("/api/projects/demo").json()
+    listed = user_client.get("/api/projects").json()
+    cleared = user_client.patch("/api/projects/demo", json={"review_guidelines": None})
+
+    # None means Beacon's built-in guidelines.
+    assert created["review_guidelines"] is None
+    assert (set_.status_code, set_.json()["review_guidelines"]) == (200, guidelines)
+    # Leaving the field out keeps the value.
+    assert renamed.json()["review_guidelines"] == guidelines
+    assert got["review_guidelines"] == guidelines
+    assert [p["review_guidelines"] for p in listed] == [guidelines]
+    assert (cleared.status_code, cleared.json()["review_guidelines"]) == (200, None)
+
+
+def test_blank_review_guidelines_clear_them(user_client: TestClient) -> None:
+    _create(user_client)
+    user_client.patch("/api/projects/demo", json={"review_guidelines": "Check the tests."})
+
+    blank = user_client.patch("/api/projects/demo", json={"review_guidelines": " \n "})
+
+    assert (blank.status_code, blank.json()["review_guidelines"]) == (200, None)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("g" * 20_000, 200), ("g" * 20_001, 422), ("nul\x00byte", 422), (["a list"], 422)],
+    ids=["max", "above-max", "nul", "list"],
+)
+def test_review_guidelines_are_bounded(
+    user_client: TestClient, value: object, expected: int
+) -> None:
+    _create(user_client)
+
+    response = user_client.patch("/api/projects/demo", json={"review_guidelines": value})
+
+    assert response.status_code == expected
+    stored = user_client.get("/api/projects/demo").json()["review_guidelines"]
+    assert stored == (value if expected == 200 else None)
+
+
+def test_review_guideline_changes_are_audited(user_client: TestClient) -> None:
+    _create(user_client)
+
+    user_client.patch("/api/projects/demo", json={"review_guidelines": "Check the tests."})
+    user_client.patch("/api/projects/demo", json={"review_guidelines": "Check the tests."})  # same
+    user_client.patch("/api/projects/demo", json={"review_guidelines": None})
+
+    rows = user_client.get("/api/audit").json()
+    updates = [
+        (r["actor_kind"], r["payload_digest"]) for r in rows if r["action"] == "project.update"
+    ]
+    # Newest first; the log keeps a digest of what changed, not the text.
+    assert updates == [
+        ("human", audit.digest({"review_guidelines": None})),
+        ("human", audit.digest({"review_guidelines": "Check the tests."})),
+    ]
+
+
+def test_review_guidelines_need_the_login(client: TestClient) -> None:
+    response = client.patch("/api/projects/demo", json={"review_guidelines": "x"})
+
+    assert response.status_code == 401

@@ -22,6 +22,7 @@ MODULES: tuple[str, ...] = (
     "beacon.board.hookout",
     "beacon.board.mcp_tools",
     "beacon.board.sweep",
+    "beacon.github.sync",
     "beacon.hookout.contributors.kb",
     "beacon.hookout.contributors.ledger",
     "beacon.hookout.contributors.project_notice",
@@ -36,6 +37,7 @@ MODULES: tuple[str, ...] = (
     "beacon.retrieval.embed_job",
     "beacon.retrieval.enqueue",
     "beacon.retrieval.mcp_tools",
+    "beacon.reviews.jobs",
     "beacon.worker.builtin",
 )
 

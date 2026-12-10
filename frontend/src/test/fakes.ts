@@ -135,6 +135,13 @@ export function task(overrides: Partial<TaskDetail> = {}): TaskDetail {
     acceptance: null,
     result: null,
     grants: [],
+    repo: null,
+    base_branch: null,
+    work_branch: null,
+    pr_number: null,
+    pr_url: null,
+    pr_state: null,
+    pr_head_sha: null,
     ...overrides,
   };
 }
@@ -190,6 +197,7 @@ export function project(overrides: Partial<Project> = {}): Project {
     created_at: "2026-11-21T12:00:00Z",
     archived_at: null,
     stale_after_seconds: null,
+    review_guidelines: null,
     repos: [],
     session_count: 0,
     ...overrides,

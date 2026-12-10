@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { ApiError, api, type TaskDetail, type TaskStatus } from "../api/client";
 import { AssignDialog } from "../components/AssignDialog";
 import { MarkdownText } from "../components/Markdown";
+import { PullRequestLink } from "../components/review/PullRequestLink";
 import { StatusPill } from "../components/StatusPill";
 import { TaskForm } from "../components/TaskForm";
 import { ReplyCard } from "../components/sessions/ReplyCard";
@@ -103,6 +104,7 @@ function Detail({ task }: { task: TaskDetail }) {
           {ago(task.created_at)} ago by {task.created_by_kind}
         </dd>
       </dl>
+      <Branch task={task} />
       <Lease task={task} />
       <TaskReply task={task} />
       <Grants task={task} />
@@ -129,6 +131,35 @@ function Detail({ task }: { task: TaskDetail }) {
       <StatusActions task={task} />
       <History taskId={task.task_id} />
     </section>
+  );
+}
+
+/** The task's branch and pull request; the way into the review page. */
+function Branch({ task }: { task: TaskDetail }) {
+  if (!task.work_branch) return null;
+  return (
+    <div className="panel">
+      <h2>Branch and pull request</h2>
+      <dl className="facts task-facts">
+        <dt>Repository</dt>
+        <dd className="mono">{task.repo}</dd>
+        <dt>Branch</dt>
+        <dd className="mono">
+          {task.base_branch} → {task.work_branch}
+        </dd>
+        <dt>Pull request</dt>
+        <dd>
+          {task.pr_number === null ? (
+            "none yet"
+          ) : (
+            <PullRequestLink number={task.pr_number} url={task.pr_url} state={task.pr_state} />
+          )}
+        </dd>
+      </dl>
+      <Link className="btn" to={`/tasks/${encodeURIComponent(task.task_id)}/review`}>
+        Review
+      </Link>
+    </div>
   );
 }
 
