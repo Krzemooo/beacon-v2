@@ -15,7 +15,10 @@ replaced five minutes before it runs out.
 **Outbound rules.** Requests go to ``BEACON_GITHUB_API_URL`` only, every
 path is built from validated parts (``repo_slug``, ``valid_branch``,
 integers), redirects are refused rather than followed, and every exchange has
-one deadline and a size cap.
+one deadline and a size cap. The one exception is ``tarball``: GitHub answers
+it with a redirect to a signed download URL, and exactly that one redirect is
+followed, to an allowed https host only, without the token unless the target
+is the API itself.
 
 **Failures never carry a secret.** ``GitHubError.message`` is a sentence of
 ours (plus GitHub's own short ``message`` for a 422, which says what it
@@ -50,6 +53,11 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 # 300, already more than anyone reviews line by line.
 MAX_PR_FILES: Final = 300
 FILES_PER_PAGE: Final = 100
+# A repository archive, for the code around a reviewed change: one deadline
+# for the redirect and the whole download, and a size cap. Not Final: tests
+# lower them.
+TARBALL_TIMEOUT_SECONDS = 120.0
+MAX_TARBALL_BYTES = 100 * 1024 * 1024
 # GitHub accepts a JWT that lives at most 10 minutes, and its clock may be a
 # little behind ours: backdated a minute, valid for 9.
 JWT_BACKDATE: Final = timedelta(seconds=60)
@@ -58,12 +66,15 @@ TOKEN_REFRESH_MARGIN: Final = timedelta(minutes=5)
 API_VERSION: Final = "2022-11-28"
 # How much of GitHub's explanation of a refused request is passed on.
 MAX_GITHUB_MESSAGE_CHARS: Final = 300
+HTTP_FOUND: Final = 302
 HTTP_UNPROCESSABLE: Final = 422
 HTTP_TOO_MANY_REQUESTS: Final = 429
 
 # An owner or a repository name: GitHub's characters. "." and ".." are
 # refused separately: the HTTP client would resolve them as path segments.
 _NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
+# A full commit id, as GitHub writes it.
+_SHA = re.compile(r"[0-9a-f]{40}")
 
 
 class GitHubError(Exception):
@@ -314,6 +325,32 @@ class GitHubClient:
         review = _parse(_Review, await self._api("POST", path, body=payload))
         return SubmittedReview(review_id=review.id, url=self._html_url(review.html_url))
 
+    async def tarball(self, repo: str, sha: str) -> bytes:
+        """The gzip'd tar of ``repo`` at commit ``sha``, at most ``MAX_TARBALL_BYTES``.
+
+        Raises:
+            GitHubError: ``sha`` is not a full commit id, GitHub refused, the
+                archive is too large, or the download was sent somewhere
+                Beacon does not go.
+            GitHubUnavailable: GitHub is off, unreachable or too slow.
+        """
+        owner, name = repo_slug(repo, self.settings)
+        if _SHA.fullmatch(sha) is None:
+            raise GitHubError("not a commit id (40 lowercase hexadecimal characters)")
+        token = await self._installation_token()
+        path = f"/repos/{owner}/{name}/tarball/{sha}"
+        try:
+            async with asyncio.timeout(TARBALL_TIMEOUT_SECONDS):
+                return await self._download_tarball(path, token)
+        except (httpx2.HTTPError, httpx2.InvalidURL) as exc:
+            raise _unreachable(exc) from None
+        except TimeoutError:
+            raise GitHubUnavailable("GitHub did not send the repository archive in time") from None
+        except GitHubError as exc:
+            if exc.status == 401:
+                self._token = None  # as in _api: the next call buys a new one
+            raise
+
     # --- answers to values ---------------------------------------------------------------
 
     def _pull(self, pull: _Pull) -> PullRequest:
@@ -339,6 +376,29 @@ class GitHubClient:
         if not url.startswith(f"https://{self.settings.github_host}/"):
             raise GitHubError("GitHub's answer is not what Beacon expected (a link elsewhere)")
         return url
+
+    def _download_url(self, location: str) -> httpx2.URL:
+        """Where GitHub redirected a download, if Beacon may go there: https,
+        no credentials, on ``codeload.<github_host>`` or on the API's own
+        origin (GitHub Enterprise). Parsed by the HTTP client's own parser, so
+        the host checked is the host connected to."""
+        try:
+            url = httpx2.URL(location)
+        except httpx2.InvalidURL:
+            url = httpx2.URL()  # an empty URL: refused below like any other
+        if url.scheme == "https" and not url.userinfo:
+            download_host = f"codeload.{self.settings.github_host.lower()}"
+            if (url.host == download_host and url.port is None) or self._is_api_origin(url):
+                return url
+        # Never the location itself: a signed URL is a credential.
+        raise GitHubError(
+            "GitHub redirected the download to a host Beacon does not accept",
+            status=HTTP_FOUND,
+        )
+
+    def _is_api_origin(self, url: httpx2.URL) -> bool:
+        api = httpx2.URL(self.settings.github_api_url)
+        return (url.scheme, url.host, url.port) == (api.scheme, api.host, api.port)
 
     # --- HTTP --------------------------------------------------------------------------
 
@@ -385,7 +445,7 @@ class GitHubClient:
         params: dict[str, str] | None = None,
         body: dict[str, Any] | None = None,
     ) -> object:
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = _bearer(token)
         try:
             async with (
                 asyncio.timeout(REQUEST_TIMEOUT_SECONDS),
@@ -399,7 +459,7 @@ class GitHubClient:
                         "which Beacon does not follow: check BEACON_GITHUB_API_URL",
                         status=response.status_code,
                     )
-                raw = await _read_capped(response)
+                raw = await _read_capped(response, MAX_RESPONSE_BYTES)
         # InvalidURL is not an HTTPError: an address the client cannot parse
         # would otherwise escape as an exception with the URL in it.
         except (httpx2.HTTPError, httpx2.InvalidURL, TimeoutError) as exc:
@@ -412,6 +472,23 @@ class GitHubClient:
             return json.loads(raw)
         except ValueError:  # JSONDecodeError and bad UTF-8 are both ValueErrors
             raise GitHubError("GitHub's answer is not JSON") from None
+
+    async def _download_tarball(self, path: str, token: str) -> bytes:
+        """Ask the API for the archive, then follow its one redirect."""
+        async with self._client().stream("GET", path, headers=_bearer(token)) as response:
+            if not response.is_redirect:
+                return await _archive(response)
+            target = self._download_url(response.headers.get("location", ""))
+        # The signed URL needs no token; it goes along only to the API itself.
+        headers = _bearer(token) if self._is_api_origin(target) else {}
+        async with self._client().stream("GET", target, headers=headers) as response:
+            if response.is_redirect:
+                raise GitHubError(
+                    "GitHub's download host answered with another redirect, "
+                    "which Beacon does not follow",
+                    status=response.status_code,
+                )
+            return await _archive(response)
 
     async def _installation_token(self) -> str:
         if not self.settings.github_enabled:
@@ -469,16 +546,28 @@ class GitHubClient:
 # --- helpers -------------------------------------------------------------------------------
 
 
-async def _read_capped(response: httpx2.Response) -> bytes:
-    """The body, refusing one over ``MAX_RESPONSE_BYTES``."""
+async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
+    """The body, refusing one over ``limit`` bytes."""
     chunks: list[bytes] = []
     size = 0
     async for chunk in response.aiter_bytes():
         size += len(chunk)
-        if size > MAX_RESPONSE_BYTES:
+        if size > limit:
             raise GitHubError("GitHub's answer is too large")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def _archive(response: httpx2.Response) -> bytes:
+    """An archive download's body, or GitHub's refusal as an error."""
+    if not response.is_success:
+        raw = await _read_capped(response, MAX_RESPONSE_BYTES)
+        raise _refusal(response.status_code, response.headers, raw)
+    return await _read_capped(response, MAX_TARBALL_BYTES)
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
 
 
 def _unreachable(exc: Exception) -> GitHubUnavailable:

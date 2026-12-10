@@ -9,17 +9,23 @@ the way GitHub does (checked against GitHub's REST documentation):
 * ``GET|POST /repos/{owner}/{repo}/pulls[/{number}]``;
 * ``GET /repos/{owner}/{repo}/pulls/{number}/files?per_page=&page=``;
 * ``POST /repos/{owner}/{repo}/pulls/{number}/reviews``;
-* ``GET /repos/{owner}/{repo}/git/ref/heads/{branch}``.
+* ``GET /repos/{owner}/{repo}/git/ref/heads/{branch}``;
+* ``GET /repos/{owner}/{repo}/tarball/{sha}``: a 302 to a signed URL on the
+  fake download host (``CODELOAD_HOST``), which serves the archive without
+  any ``Authorization`` (the signature in the URL is the credential).
 
 Every repository route wants ``Authorization: Bearer <installation token>``
 of a token it issued and that has not expired, else 401. ``down`` makes
 every route answer 503; ``scripted`` queues raw answers (a redirect, a 500)
-for the next repository requests (token exchanges are never scripted).
+for the next repository or download requests (token exchanges are never
+scripted).
 
 In tests it runs in-process through ``httpx2.ASGITransport``:
-``GitHubClient(settings, transport=fake.transport())``.
+``GitHubClient(settings, transport=fake.transport())``. The transport takes
+requests for any host, so ``Recorded.host`` tells where the client went.
 """
 
+import asyncio
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -40,6 +46,10 @@ from beacon.config import Settings
 APP_ID = "4242"
 INSTALLATION_ID = 77
 HTML_HOST = "https://github.com"
+# github.com's download host, where a tarball request is redirected.
+CODELOAD_HOST = "codeload.github.com"
+# The signature GitHub puts in a download URL; the fake download host wants it.
+DOWNLOAD_TOKEN = "signed-download-token"
 
 
 def make_key_pair() -> tuple[bytes, bytes]:
@@ -97,11 +107,14 @@ class FakeRepo:
     pulls: list[FakePull] = field(default_factory=list)
     files: dict[int, list[FakeFile]] = field(default_factory=dict)
     reviews: list[dict[str, Any]] = field(default_factory=list)
+    # commit sha -> the gzip'd tar served for it.
+    tarballs: dict[str, bytes] = field(default_factory=dict)
 
 
 @dataclass
 class Recorded:
     method: str
+    host: str
     path: str
     query: dict[str, str]
     body: Any
@@ -124,6 +137,8 @@ class FakeGitHub:
     # Raw answers for the next repository requests, in order: (status, JSON
     # body, headers). Token exchanges go through, so a test need not count them.
     scripted: deque[tuple[int, Any, dict[str, str]]] = field(default_factory=deque)
+    # How long the download host waits before it answers.
+    download_delay_seconds: float = 0.0
 
     def __post_init__(self) -> None:
         self.app = Starlette(
@@ -148,6 +163,12 @@ class FakeGitHub:
                     self._branch,
                     methods=["GET"],
                 ),
+                Route(
+                    "/repos/{owner}/{repo}/tarball/{sha}",
+                    self._tarball,
+                    methods=["GET"],
+                ),
+                Route("/{owner}/{repo}/legacy.tar.gz/{sha}", self._download, methods=["GET"]),
             ]
         )
 
@@ -181,8 +202,13 @@ class FakeGitHub:
         return [p for repo in self.repos.values() for p in repo.pulls]
 
     def api_requests(self) -> list[Recorded]:
-        """Every request except the token exchanges."""
-        return [r for r in self.requests if not r.path.startswith("/app/")]
+        """Every request to the API except the token exchanges."""
+        return [
+            r for r in self.requests if not r.path.startswith("/app/") and r.host != CODELOAD_HOST
+        ]
+
+    def download_requests(self) -> list[Recorded]:
+        return [r for r in self.requests if r.host == CODELOAD_HOST]
 
     def token_requests(self) -> list[Recorded]:
         return [r for r in self.requests if r.path.startswith("/app/")]
@@ -195,6 +221,7 @@ class FakeGitHub:
         self.requests.append(
             Recorded(
                 method=request.method,
+                host=request.url.hostname or "",
                 path=request.url.path,
                 query=dict(request.query_params),
                 body=await request.json() if raw else None,
@@ -363,3 +390,28 @@ class FakeGitHub:
         return JSONResponse(
             {"ref": f"refs/heads/{branch}", "object": {"sha": "f" * 40, "type": "commit"}}
         )
+
+    async def _tarball(self, request: Request) -> Response:
+        answer, repo = await self._guard(request)
+        if repo is None:
+            return answer or Response(status_code=500)
+        owner, name, sha = (request.path_params[k] for k in ("owner", "repo", "sha"))
+        if sha not in repo.tarballs:
+            return JSONResponse({"message": "Not Found"}, status_code=404)
+        location = f"https://{CODELOAD_HOST}/{owner}/{name}/legacy.tar.gz/{sha}"
+        return Response(status_code=302, headers={"location": f"{location}?token={DOWNLOAD_TOKEN}"})
+
+    async def _download(self, request: Request) -> Response:
+        if (answer := await self._record(request)) is not None:
+            return answer
+        if (
+            request.url.hostname != CODELOAD_HOST
+            or request.query_params.get("token") != DOWNLOAD_TOKEN
+        ):
+            return Response(status_code=404)
+        await asyncio.sleep(self.download_delay_seconds)
+        repo = self._repo_or_none(request)
+        archive = repo.tarballs.get(request.path_params["sha"]) if repo else None
+        if archive is None:
+            return Response(status_code=404)
+        return Response(archive, media_type="application/x-gzip")

@@ -8,9 +8,10 @@ login cookie; a machine's token is refused like no credential at all.
 """
 
 from datetime import datetime
+from typing import Self
 
 from fastapi import APIRouter, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from beacon.api.deps import CurrentUser, Db, GitHubDep, HumanPrincipal, SettingsDep
 from beacon.domain.reviews import (
@@ -150,13 +151,25 @@ class RunOut(BaseModel):
     commit_sha: str
     model: str
     status: RunStatus
-    # The model's verdict, shown as text.
+    # The model's verdict, shown as text; None while the run is open (the
+    # column then holds the steps' notes for the last one: reviews/jobs.py).
     summary: str | None
     error: str | None
     comment_count: int
+    # Progress: one step per changed file the model reviews, plus one over
+    # the whole pull request. None until the run has read its files.
+    units_total: int | None
+    units_done: int
     created_at: datetime
+    # When the run's latest step began.
     started_at: datetime | None
     finished_at: datetime | None
+
+    @model_validator(mode="after")
+    def _no_summary_while_open(self) -> Self:
+        if self.status in (RunStatus.QUEUED, RunStatus.RUNNING):
+            self.summary = None
+        return self
 
 
 class ReviewPageOut(BaseModel):

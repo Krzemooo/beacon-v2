@@ -1351,6 +1351,10 @@ class ReviewRun(Base):
     summary: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     comment_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Progress: the run reviews one changed file per job, then the whole pull
+    # request once. units_total is set when the run knows its files.
+    units_total: Mapped[int | None] = mapped_column(Integer)
+    units_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(Timestamp)
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)

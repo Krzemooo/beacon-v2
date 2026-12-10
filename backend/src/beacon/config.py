@@ -231,9 +231,12 @@ class Settings(BaseSettings):
     review_ai_base_url: str | None = None
     review_ai_api_key: SecretStr | None = None
     review_ai_model: str | None = None
-    # Its prompt budget in tokens; a diff that does not fit is cut, and the
-    # run says which files it did not read.
+    # Its context window in tokens: one changed file, its diff and the code
+    # around it (the whole file, its tests, its usages) must fit with the answer.
     review_ai_context_tokens: int = Field(default=65536, ge=4096)
+    # Room kept for the answer, thinking included (a reasoning model spends
+    # most of it thinking); at most a quarter of the context.
+    review_ai_answer_tokens: int = Field(default=12288, ge=1024)
 
     # --- worker -------------------------------------------------------------
     # How long the worker sleeps when no job is due.

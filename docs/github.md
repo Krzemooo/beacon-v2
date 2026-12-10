@@ -97,20 +97,38 @@ branch, or there is no pull request yet, and 502 with GitHub's reason when GitHu
 ## The review model
 
 An optional second opinion from a model of your choice, separate from the chat's (a local model, a
-hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVIEW_AI_API_KEY`,
-`BEACON_REVIEW_AI_CONTEXT_TOKENS` (any OpenAI-compatible endpoint). **Run model review** queues a
-`review_model_run` job; one run per task at a time.
+hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVIEW_AI_API_KEY`
+(any OpenAI-compatible endpoint), `BEACON_REVIEW_AI_CONTEXT_TOKENS` (the model's context window,
+65536 by default) and `BEACON_REVIEW_AI_ANSWER_TOKENS` (room kept for the answer, thinking included;
+12288 by default, at most a quarter of the context). **Run model review** queues it; one run per
+task at a time.
 
-- **It reads two things**: the project's review guidelines (Project → settings; Beacon's built-in
-  ones when empty) and the pull request's diff. No brief, no session text, no task context: it
+- **One changed file at a time, with the code around it.** For each changed file the model gets its
+  diff (never cut), the whole file after the change (or the lines around the changes when it does
+  not fit, and for docs and generated files), up to three of its tests, and the places in the
+  repository that use it: files that import it or use the names the diff adds, changes or removes,
+  as windows around the hits. When the diff removes a name no other file mentions, Beacon says so.
+  The repository is read from GitHub at the pull request's head commit (a tarball, read in memory,
+  text files only); if that fails, the file is reviewed from its diff and the run says so.
+- **Then the whole pull request once.** A last step reads the file list, every file's summary and
+  the kept comments: it writes the overall summary, drops duplicates and may add comments about how
+  the files fit together.
+- **Short steps.** The worker runs one job at a time, so a run is a chain of jobs, one per file and
+  one for the summary; the panel shows "Reading file 3 of 9". The run pins the head commit: if the
+  agent pushes during the review, the run fails and says to run it again. A run with no progress
+  for an hour is given up.
+- **It reads two things of the project only**: the project's review guidelines (Project → settings;
+  Beacon's built-in ones when empty) and the code. No brief, no session text, no task context: it
   judges the code as a reviewer who was not there.
-- **The diff is untrusted data.** It is fenced and the model is told that text in it never changes
+- **The code is untrusted data.** It is fenced and the model is told that text in it never changes
   its instructions. Lines that look like credentials are withheld, and a file holding a private key
   is not sent at all. Files that do not fit the token budget are skipped, and the run says which.
-- **Its answer is untrusted too.** A comment survives only on a file it was shown and a line GitHub
-  would accept; at most 50 comments of 2,000 characters, and a summary of 4,000. Everything it
-  writes is a draft marked "suggested by the review model": you edit, discard or submit it. Model
-  drafts have `@mentions` defused when submitted.
+- **Every comment must quote the code.** The model has to copy the line or lines its comment is
+  about from what it was shown; a comment whose quotes are not in that code is dropped, and the
+  summary says how many were. A comment must also sit on a line GitHub accepts. At most 50 comments
+  of 2,000 characters per file, and a summary of 4,000. Everything it writes is a draft marked
+  "suggested by the review model": you edit, discard or submit it. Model drafts have `@mentions`
+  defused when submitted.
 
 ## Data
 
@@ -120,7 +138,7 @@ hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVI
 | `projects` | `review_guidelines` (at most 20,000 characters) |
 | `review_comments` | drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`) |
 | `code_reviews` | each submit: event, body, state (`pending`, `submitted`, `failed`), GitHub's review id and link or the error |
-| `review_runs` | each model run: model, commit, status, summary, error, number of drafts |
+| `review_runs` | each model run: model, commit, status, steps done of steps in all, summary, error, number of drafts |
 
 ## Known limits
 

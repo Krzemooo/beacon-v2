@@ -261,6 +261,7 @@ function Runs({ taskId, runs }: { taskId: string; runs: ReviewRun[] }) {
               {" · "}
               {run.comment_count} {run.comment_count === 1 ? "comment" : "comments"} ·{" "}
               <time dateTime={run.created_at}>{ago(run.created_at)} ago</time>
+              <RunProgress run={run} />
               {run.summary && <p className="cr-body">{run.summary}</p>}
               {run.error && <p role="alert">{run.error}</p>}
             </li>
@@ -268,6 +269,27 @@ function Runs({ taskId, runs }: { taskId: string; runs: ReviewRun[] }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/**
+ * Where a running model review is: it reads one changed file per step, then the whole
+ * pull request once (the last step). Its summary only exists once it is done.
+ */
+function RunProgress({ run }: { run: ReviewRun }) {
+  if (run.status !== "running" || !run.units_total) return null;
+  const files = run.units_total - 1;
+  const step =
+    run.units_done < files
+      ? `Reading file ${run.units_done + 1} of ${files}`
+      : "Writing the summary of the whole pull request";
+  return (
+    <p className="hint cr-progress">
+      {step} · {run.units_done} of {run.units_total} steps done
+      <span className="meter" aria-hidden="true">
+        <span style={{ width: `${Math.round((100 * run.units_done) / run.units_total)}%` }} />
+      </span>
+    </p>
   );
 }
 

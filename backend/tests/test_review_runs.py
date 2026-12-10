@@ -1,6 +1,7 @@
 """Model reviews of a task's pull request: ``POST .../review/model-run``
-queues a run, and the ``review_model_run`` job drafts comments with the
-review model. Never a real model or GitHub: the fake servers."""
+queues a run, and the chain of ``review_model_run`` jobs reviews one changed
+file per step, then the whole pull request. Never a real model or GitHub:
+the fake servers."""
 
 import json
 from collections.abc import Iterator
@@ -16,11 +17,13 @@ from beacon.github.client import GitHubClient
 from beacon.review_model import client as review_client
 from beacon.review_model.client import ReviewModelClient
 from beacon.reviews import jobs
+from beacon.reviews.run_rows import CONTEXT_MISSING
 from beacon.worker.registry import handlers
 from tests.board_helpers import fetch, run_db
-from tests.fakes.github_server import FakeGitHub, FakePull, make_key_pair
+from tests.fakes.github_server import FakeFile, FakeGitHub, FakePull, make_key_pair
 from tests.fakes.openai_server import FakeOpenAI, Reply
 from tests.review_helpers import (
+    APP_SOURCE,
     HEAD,
     REVIEW_MODEL,
     SLUG,
@@ -31,11 +34,15 @@ from tests.review_helpers import (
     github_on,
     open_pull,
     panel,
+    repo_archive,
     review_ai_on,
 )
 
 URL = f"/api/tasks/{TASK}/review/model-run"
 GUIDELINES = "Every public function has a docstring."
+UTIL_PATCH = "@@ -0,0 +1,2 @@\n+def shout(text):\n+    return text.upper()"
+UTIL_SOURCE = "def shout(text):\n    return text.upper()\n"
+NOT_REVIEWED = "Not reviewed (no readable diff or no room for it): logo.png."
 
 
 @pytest.fixture
@@ -78,7 +85,12 @@ def on(
 
 @pytest.fixture
 def pull(fake: FakeGitHub) -> FakePull:
-    return open_pull(fake)
+    """The task's pull request, and the repository at its head."""
+    pull = open_pull(fake)
+    fake.repo(SLUG).tarballs[HEAD] = repo_archive(
+        {"src/app.py": APP_SOURCE, "src/util.py": UTIL_SOURCE, "README.md": "widgets\n"}
+    )
+    return pull
 
 
 @pytest.fixture
@@ -88,11 +100,26 @@ def client(on: Settings, fake: FakeGitHub, pull: FakePull) -> Iterator[TestClien
         yield client
 
 
+def add_util(fake: FakeGitHub, pull: FakePull) -> None:
+    """A second changed file the model can review."""
+    util = FakeFile("src/util.py", status="added", additions=2, deletions=0, patch=UTIL_PATCH)
+    fake.repo(SLUG).files[pull.number].append(util)
+
+
 def run_rows(settings: Settings) -> list[Any]:
     return fetch(
         settings,
         "SELECT run_id, status, model, commit_sha, summary, error, comment_count, "
-        "started_at, finished_at FROM review_runs ORDER BY created_at",
+        "units_total, units_done, created_at, started_at, finished_at "
+        "FROM review_runs ORDER BY created_at",
+    )
+
+
+def draft_rows(settings: Settings) -> list[Any]:
+    return fetch(
+        settings,
+        "SELECT author_kind, commit_sha, path, line, side, body, state FROM review_comments "
+        "ORDER BY path, line",
     )
 
 
@@ -103,26 +130,66 @@ def start(client: TestClient) -> dict[str, Any]:
     return run
 
 
-def run_job(settings: Settings, run_id: str) -> None:
-    run_db(settings, lambda db: handlers[jobs.RUN_JOB](db, {"run_id": run_id}))
+def queued_steps(settings: Settings) -> list[dict[str, Any]]:
+    rows = fetch(
+        settings, "SELECT payload FROM jobs WHERE kind = :kind ORDER BY id", kind=jobs.RUN_JOB
+    )
+    return [row.payload for row in rows]
 
 
-def answer(summary: str, comments: list[dict[str, Any]]) -> Reply:
-    return Reply(content=json.dumps({"summary": summary, "comments": comments}))
+def run_step(settings: Settings, number: int) -> None:
+    """Run the job of step ``number``, as the worker would."""
+    payload = queued_steps(settings)[number]
+    run_db(settings, lambda db: handlers[jobs.RUN_JOB](db, payload))
+
+
+def run_chain(settings: Settings) -> None:
+    """Run every job of the chain, each step queueing the next."""
+    done = 0
+    while done < len(queued_steps(settings)):
+        run_step(settings, done)
+        done += 1
+
+
+def answer(summary: str, comments: list[dict[str, Any]], **extra: Any) -> Reply:
+    return Reply(content=json.dumps({"summary": summary, "comments": comments, **extra}))
+
+
+def on_app(line: int, body: str, evidence: str) -> dict[str, Any]:
+    return {
+        "path": "src/app.py",
+        "line": line,
+        "side": "RIGHT",
+        "body": body,
+        "evidence": [evidence],
+    }
+
+
+def on_util(line: int, body: str, evidence: str) -> dict[str, Any]:
+    return {
+        "path": "src/util.py",
+        "line": line,
+        "side": "RIGHT",
+        "body": body,
+        "evidence": [evidence],
+    }
+
+
+NAMING = on_app(11, "Name it greeting_line.", 'message = f"{greeting}, {name}"')
 
 
 # --- queueing ---------------------------------------------------------------------------
 
 
-def test_a_model_run_is_queued_with_its_job(client: TestClient, on: Settings) -> None:
+def test_a_model_run_is_queued_with_its_first_step(client: TestClient, on: Settings) -> None:
     run = start(client)
 
     assert run["status"] == "queued"
     assert (run["model"], run["commit_sha"]) == (REVIEW_MODEL, HEAD)
+    assert (run["units_total"], run["units_done"]) == (None, 0)
     (row,) = run_rows(on)
     assert (row.run_id, row.status) == (run["run_id"], "queued")
-    jobs_rows = fetch(on, "SELECT kind, payload FROM jobs")
-    assert [(j.kind, j.payload) for j in jobs_rows] == [(jobs.RUN_JOB, {"run_id": run["run_id"]})]
+    assert queued_steps(on) == [{"run_id": run["run_id"], "step": 0}]
     assert "review.model_run" in audit_actions(on)
     assert [r["run_id"] for r in client.get(f"/api/tasks/{TASK}/review").json()["runs"]] == [
         run["run_id"]
@@ -138,23 +205,41 @@ def test_a_second_run_while_one_is_open_is_409(client: TestClient, on: Settings)
     assert len(run_rows(on)) == 1
 
 
-def test_a_run_that_never_finished_does_not_block_the_next(
+def backdate(settings: Settings, run_id: str, *, created: timedelta, progress: timedelta) -> None:
+    fetch(
+        settings,
+        "UPDATE review_runs SET status = 'running', "
+        "created_at = now() - CAST(:created AS interval), "
+        "started_at = now() - CAST(:progress AS interval) WHERE run_id = :id RETURNING 1",
+        created=created,
+        progress=progress,
+        id=run_id,
+    )
+
+
+def test_a_run_without_progress_for_too_long_does_not_block_the_next(
     client: TestClient, on: Settings
 ) -> None:
     stuck = start(client)
-    fetch(
-        on,
-        "UPDATE review_runs SET status = 'running', created_at = now() - CAST(:ago AS interval) "
-        "WHERE run_id = :id RETURNING 1",
-        ago=jobs.STALE_AFTER + timedelta(minutes=1),
-        id=stuck["run_id"],
-    )
+    late = jobs.STALE_AFTER + timedelta(minutes=1)
+    backdate(on, stuck["run_id"], created=late, progress=late)
 
     fresh = start(client)
 
     statuses = {row.run_id: (row.status, row.error) for row in run_rows(on)}
     assert statuses[fresh["run_id"]] == ("queued", None)
     assert statuses[stuck["run_id"]][0] == "failed"
+
+
+def test_a_long_run_that_still_progresses_is_not_given_up(client: TestClient, on: Settings) -> None:
+    # Many files: started long ago, but its latest step began minutes ago.
+    long = start(client)
+    backdate(on, long["run_id"], created=jobs.STALE_AFTER * 3, progress=timedelta(minutes=5))
+
+    response = client.post(URL)
+
+    assert response.status_code == 409
+    assert [row.status for row in run_rows(on)] == ["running"]
 
 
 def test_with_the_review_model_off_a_run_is_409(
@@ -182,81 +267,170 @@ def test_without_a_pull_request_a_run_is_409(on: Settings, fake: FakeGitHub) -> 
     assert run_rows(on) == []
 
 
-# --- the job ----------------------------------------------------------------------------
+# --- the chain of jobs ------------------------------------------------------------------
 
 
-def test_the_job_stores_the_models_drafts_and_summary(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI
+def test_the_first_step_pins_the_run_reviews_one_file_and_queues_the_next(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
 ) -> None:
+    add_util(fake, pull)
     run = start(client)
-    fake_model.script.append(
-        answer(
-            "Small change; one naming issue.",
-            [{"path": "src/app.py", "line": 11, "side": "RIGHT", "body": "Name it greeting_line."}],
-        )
-    )
+    fake_model.script.append(answer("app: the greeting is printed.", [NAMING]))
 
-    run_job(on, run["run_id"])
+    run_step(on, 0)
 
     (row,) = run_rows(on)
-    assert row.status == "done"
+    assert (row.status, row.commit_sha, row.units_total, row.units_done) == (
+        "running",
+        HEAD,
+        3,  # two files and the whole pull request
+        1,
+    )
     assert row.comment_count == 1
-    assert row.error is None
-    assert row.started_at is not None and row.finished_at is not None
-    assert row.summary == (
-        "Small change; one naming issue.\n\nNot reviewed (no readable diff or no room "
-        "for it): logo.png."
-    )
-    # The model read the guidelines of the task's project.
-    assert GUIDELINES in fake_model.chat_requests[0]["messages"][0]["content"]
-    drafts = fetch(
-        on,
-        "SELECT author_kind, run_id, commit_sha, path, line, side, body, state "
-        "FROM review_comments",
-    )
-    assert [tuple(d) for d in drafts] == [
-        (
-            "reviewer_model",
-            run["run_id"],
-            HEAD,
-            "src/app.py",
-            11,
-            "RIGHT",
-            "Name it greeting_line.",
-            "draft",
-        )
+    assert [tuple(d) for d in draft_rows(on)] == [
+        ("reviewer_model", HEAD, "src/app.py", 11, "RIGHT", "Name it greeting_line.", "draft")
     ]
+    assert queued_steps(on)[1] == {"run_id": run["run_id"], "step": 1}
+    page_run = client.get(f"/api/tasks/{TASK}/review").json()["runs"][0]
+    assert (page_run["units_total"], page_run["units_done"]) == (3, 1)
+    # The steps' notes for the last one are not a summary to show.
+    assert page_run["summary"] is None
+
+
+def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    add_util(fake, pull)
+    start(client)
+    invented = on_app(12, "print is shadowed by an import.", "from builtins import print")
+    repeated = on_util(1, "Name it greeting_line.", "def shout(text):")
+    across = on_util(2, "greet() should shout too.", "print(message)")
+    fake_model.script.extend(
+        [
+            answer("app: the greeting is printed.", [NAMING, invented]),
+            answer("util: shouting.", [repeated]),
+            answer("Fine overall.", [across], duplicates=[2]),
+        ]
+    )
+
+    run_chain(on)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error, row.units_total, row.units_done) == ("done", None, 3, 3)
+    assert row.comment_count == 2
+    assert row.summary == (
+        "Fine overall.\n\n1 comment was dropped because its quotes were not in the code."
+        f"\n\n{NOT_REVIEWED}"
+    )
+    assert row.started_at is not None and row.finished_at is not None
+    assert [(d.path, d.line, d.body, d.state) for d in draft_rows(on)] == [
+        ("src/app.py", 11, "Name it greeting_line.", "draft"),
+        ("src/util.py", 1, "Name it greeting_line.", "discarded"),
+        ("src/util.py", 2, "greet() should shout too.", "draft"),
+    ]
+    assert {d.commit_sha for d in draft_rows(on)} == {HEAD}
+    assert [step["step"] for step in queued_steps(on)] == [0, 1, 2]
+    # Each call read the guidelines of the task's project; each file came
+    # with the code around it.
+    systems = [request["messages"][0]["content"] for request in fake_model.chat_requests]
+    assert len(systems) == 3
+    assert all(GUIDELINES in system for system in systems)
+    first_user = fake_model.chat_requests[0]["messages"][1]["content"]
+    assert "=== file after the change: src/app.py ===" in first_user
+    assert "\n3| import logging\n" in first_user
     page = client.get(f"/api/tasks/{TASK}/review").json()
-    assert page["runs"][0]["status"] == "done"
-    assert page["comments"][0]["author_kind"] == "reviewer_model"
+    assert page["runs"][0]["summary"] == row.summary
+    assert [c["body"] for c in page["comments"]] == [
+        "Name it greeting_line.",
+        "greet() should shout too.",
+    ]
 
 
-def test_the_drafts_anchor_to_the_head_the_model_read(
-    client: TestClient, on: Settings, fake_model: FakeOpenAI, pull: FakePull
+def test_a_pull_request_that_changes_mid_run_fails_the_run_and_keeps_the_drafts(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    add_util(fake, pull)
+    start(client)
+    fake_model.script.append(answer("app: the greeting is printed.", [NAMING]))
+    run_step(on, 0)
+    pull.head_sha = "c" * 40
+
+    run_step(on, 1)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error) == ("failed", jobs.HEAD_MOVED)
+    assert row.summary == "src/app.py: app: the greeting is printed."
+    assert row.finished_at is not None
+    assert len(draft_rows(on)) == 1
+    assert len(fake_model.chat_requests) == 1
+    assert len(queued_steps(on)) == 2
+
+
+def test_without_the_repository_each_file_is_reviewed_from_its_diff_and_the_summary_says_so(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI
+) -> None:
+    del fake.repo(SLUG).tarballs[HEAD]
+    start(client)
+    fake_model.script.extend(
+        [answer("app: fine.", [NAMING]), answer("Fine overall.", [], duplicates=[])]
+    )
+
+    run_chain(on)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.comment_count) == ("done", 1)
+    assert row.summary == f"Fine overall.\n\n{CONTEXT_MISSING}\n\n{NOT_REVIEWED}"
+    first_user = fake_model.chat_requests[0]["messages"][1]["content"]
+    assert "=== diff: src/app.py ===" in first_user
+    assert "=== file after the change" not in first_user
+
+
+def test_the_drafts_anchor_to_the_head_the_first_step_read(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
 ) -> None:
     run = start(client)
     pull.head_sha = "c" * 40
-    fake_model.script.append(
-        answer("ok", [{"path": "src/app.py", "line": 12, "side": "RIGHT", "body": "Fine."}])
-    )
+    fake_model.script.extend([answer("ok", [NAMING]), answer("ok", [])])
 
-    run_job(on, run["run_id"])
+    run_chain(on)
 
-    assert run_rows(on)[0].commit_sha == "c" * 40
-    assert fetch(on, "SELECT commit_sha FROM review_comments")[0][0] == "c" * 40
+    (row,) = run_rows(on)
+    assert (row.run_id, row.status, row.commit_sha) == (run["run_id"], "done", "c" * 40)
+    assert {d.commit_sha for d in draft_rows(on)} == {"c" * 40}
+
+
+def test_with_no_file_the_model_can_read_the_run_is_done_in_one_step(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    fake.repo(SLUG).files[pull.number] = [
+        FakeFile("logo.png", status="added", additions=0, deletions=0, patch=None)
+    ]
+    start(client)
+
+    run_chain(on)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.units_total, row.units_done, row.comment_count) == ("done", 1, 1, 0)
+    assert row.summary.startswith("Nothing was reviewed")
+    assert fake_model.chat_requests == []
+    assert len(queued_steps(on)) == 1
+
+
+# --- failures -----------------------------------------------------------------------------
 
 
 def test_a_failing_model_marks_the_run_failed(
     client: TestClient, on: Settings, fake_model: FakeOpenAI
 ) -> None:
-    run = start(client)
+    start(client)
     fake_model.down = True
 
-    run_job(on, run["run_id"])
+    run_chain(on)
 
     (row,) = run_rows(on)
     assert row.status == "failed"
     assert row.error
+    assert row.summary is None
     assert row.finished_at is not None
     assert fetch(on, "SELECT count(*) FROM review_comments")[0][0] == 0
 
@@ -264,10 +438,10 @@ def test_a_failing_model_marks_the_run_failed(
 def test_a_failing_github_marks_the_run_failed(
     client: TestClient, on: Settings, fake: FakeGitHub
 ) -> None:
-    run = start(client)
+    start(client)
     fake.down = True
 
-    run_job(on, run["run_id"])
+    run_chain(on)
 
     (row,) = run_rows(on)
     assert row.status == "failed"
@@ -285,8 +459,29 @@ def test_a_run_that_is_no_longer_queued_is_left_alone(
         id=run["run_id"],
     )
 
-    run_job(on, run["run_id"])
+    run_chain(on)
 
     (row,) = run_rows(on)
     assert (row.status, row.error) == ("failed", "gave up")
     assert fake_model.chat_requests == []
+
+
+def test_a_step_of_a_run_given_up_meanwhile_does_nothing(
+    client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
+) -> None:
+    add_util(fake, pull)
+    run = start(client)
+    fake_model.script.append(answer("app: fine.", [NAMING]))
+    run_step(on, 0)
+    fetch(
+        on,
+        "UPDATE review_runs SET status = 'failed', error = 'gave up' WHERE run_id = :id "
+        "RETURNING 1",
+        id=run["run_id"],
+    )
+
+    run_step(on, 1)
+
+    (row,) = run_rows(on)
+    assert (row.status, row.error, row.units_done) == ("failed", "gave up", 1)
+    assert len(fake_model.chat_requests) == 1
