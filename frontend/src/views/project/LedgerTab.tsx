@@ -12,11 +12,11 @@ import {
 import {
   authorLabel,
   bodyText,
-  typeLabel,
   useLedgerCurrent,
   useLedgerEntries,
   useLedgerSearch,
   useRefreshLedger,
+  verdictsByProposal,
 } from "../../ledger";
 import { ago } from "../../sessions";
 
@@ -39,6 +39,7 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
   const [types, setTypes] = useState("");
   const [typed, setTyped] = useState("");
   const [search, setSearch] = useState("");
+  const [showDecided, setShowDecided] = useState(false);
   const listed = useLedgerEntries(slug, { types });
   const found = useLedgerSearch(slug, search);
   const query = search ? found : listed;
@@ -48,6 +49,13 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
   const open = new Set(
     (useLedgerCurrent(slug).data ?? []).flatMap((item) => (item.pending ? [item.pending.id] : [])),
   );
+  // Accepting a proposal appends an accepted copy of it, so the log holds the same
+  // text twice. The verdict is the row that counts; the proposal it came from is
+  // hidden unless asked for, and points at its verdict when shown.
+  const verdicts = verdictsByProposal(entries);
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const decidedCount = entries.filter((entry) => verdicts.has(entry.id)).length;
+  const shown = showDecided ? entries : entries.filter((entry) => !verdicts.has(entry.id));
 
   return (
     <>
@@ -109,18 +117,61 @@ export function LedgerTab({ slug, archived }: { slug: string; archived: boolean 
               : "No entries yet. Agents write with beacon-log or the ledger_append MCP tool."}
           </p>
         ) : (
-          <ul className="ledger-list entry-list">
-            {entries.map((entry) => (
-              <EntryRow key={entry.id} slug={slug} entry={entry} open={open.has(entry.id)} />
-            ))}
-          </ul>
+          <>
+            {decidedCount > 0 && (
+              <label className="inline-field ledger-decided-toggle">
+                <input
+                  type="checkbox"
+                  checked={showDecided}
+                  onChange={(e) => setShowDecided(e.target.checked)}
+                />
+                Show the {decidedCount} decided {decidedCount === 1 ? "proposal" : "proposals"}
+              </label>
+            )}
+            <ul className="ledger-list entry-list">
+              {shown.map((entry) => (
+                <EntryRow
+                  key={entry.id}
+                  slug={slug}
+                  entry={entry}
+                  open={open.has(entry.id)}
+                  verdict={verdicts.get(entry.id)}
+                  origin={entry.derived_from.map((id) => byId.get(id)).find(Boolean)}
+                />
+              ))}
+            </ul>
+          </>
         )}
       </div>
     </>
   );
 }
 
-function EntryRow({ slug, entry, open }: { slug: string; entry: LedgerEntry; open: boolean }) {
+/** The row's tone: what its left edge says at a glance. */
+function tone(entry: LedgerEntry, pending: boolean, verdict: LedgerEntry | undefined): string {
+  if (entry.retracted || entry.quarantined) return "stale";
+  if (pending) return "is-pending";
+  if (verdict) return "is-decided";
+  if (entry.status === "accepted") return "is-accepted";
+  if (entry.status === "rejected") return "is-rejected";
+  return "";
+}
+
+function EntryRow({
+  slug,
+  entry,
+  open,
+  verdict,
+  origin,
+}: {
+  slug: string;
+  entry: LedgerEntry;
+  open: boolean;
+  /** The entry that accepted or rejected this proposal, when it is in the list. */
+  verdict?: LedgerEntry;
+  /** The proposal this verdict decided, when it is in the list. */
+  origin?: LedgerEntry;
+}) {
   const refresh = useRefreshLedger();
   const [retracting, setRetracting] = useState(false);
   const [reason, setReason] = useState("");
@@ -136,20 +187,42 @@ function EntryRow({ slug, entry, open }: { slug: string; entry: LedgerEntry; ope
   });
   const body = bodyText(entry);
   const hidden = entry.retracted || entry.quarantined;
-  const proposed = open && DECIDABLE.has(entry.type) && entry.status === "proposed";
+  const pending = open && DECIDABLE.has(entry.type) && entry.status === "proposed" && !hidden;
   const canRetract = !hidden && entry.type !== "retraction" && entry.type !== "checkpoint";
+  const fromProposal = entry.derived_from.length > 0 && DECIDABLE.has(entry.type);
 
   return (
-    <li className={hidden ? "card stale" : "card"}>
-      <div className="card-title">
-        <span className="chip chip-ledger">{typeLabel(entry)}</span>
-        {entry.subject && <strong className="mono">{entry.subject}: </strong>}
-        {entry.summary}
+    <li id={`ledger-${entry.seq}`} className={`card ledger-entry ${tone(entry, pending, verdict)}`}>
+      <div className="ledger-entry-head">
+        <span className="chip chip-ledger">{entry.type}</span>
+        {entry.status && (
+          <span className={`chip ledger-status ledger-status-${entry.status}`}>{entry.status}</span>
+        )}
+        {pending && <span className="chip ledger-status ledger-status-waiting">needs you</span>}
+        {entry.subject && <span className="mono ledger-subject">{entry.subject}</span>}
+        <span className="spacer" />
+        <span className="meta mono">#{entry.seq}</span>
       </div>
+      <p className="ledger-summary">{entry.summary}</p>
+      {verdict && (
+        <p className="ledger-link">
+          {verdict.status === "accepted" ? "Accepted" : "Rejected"} by {authorLabel(verdict)} as{" "}
+          <a href={`#ledger-${verdict.seq}`}>#{verdict.seq}</a>, {ago(verdict.provenance.time)} ago
+        </p>
+      )}
+      {fromProposal && (
+        <p className="ledger-link">
+          {origin
+            ? `From #${origin.seq}, proposed by ${authorLabel(origin)} ${ago(origin.provenance.time)} ago`
+            : "From an earlier proposal"}
+        </p>
+      )}
       <div className="card-meta">
-        #{entry.seq} · {authorLabel(entry)}
-        {entry.provenance.model && ` · ${entry.provenance.model}`} · {ago(entry.provenance.time)}{" "}
-        ago
+        {authorLabel(entry)}
+        {entry.provenance.model && ` · ${entry.provenance.model}`} ·{" "}
+        <time dateTime={entry.provenance.time} title={entry.provenance.time}>
+          {ago(entry.provenance.time)} ago
+        </time>
         {entry.confidence && ` · confidence ${entry.confidence}`}
         {entry.visibility !== "shared" && <span className="chip chip-stale">{entry.visibility}</span>}
         {entry.retracted && <span className="chip chip-stale">retracted</span>}
@@ -162,7 +235,7 @@ function EntryRow({ slug, entry, open }: { slug: string; entry: LedgerEntry; ope
         </details>
       )}
       <div className="actions">
-        {proposed && !hidden && (
+        {pending && (
           <>
             <button
               type="button"

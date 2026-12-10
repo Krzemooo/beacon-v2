@@ -1,5 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type Audience, type LedgerEntry, type TailParams, ledgerApi } from "./api/ledger";
+import {
+  type Audience,
+  DECIDABLE,
+  type LedgerEntry,
+  type TailParams,
+  ledgerApi,
+} from "./api/ledger";
 
 // Everything under ["ledger"]: a `ledger` frame from the stream (ids only)
 // invalidates the lot and whatever is on screen is re-read.
@@ -64,9 +70,20 @@ export function useRefreshLedger() {
     ]);
 }
 
-/** "decision/proposed", "finding": the type, with the status when it has one. */
-export function typeLabel(entry: Pick<LedgerEntry, "type" | "status">): string {
-  return entry.status ? `${entry.type}/${entry.status}` : entry.type;
+/**
+ * The verdict on each decided proposal, by the proposal's id. Accepting or
+ * rejecting appends a copy of the proposal with the new status (the ledger is
+ * append-only), and that copy names the proposal in `derived_from`. Only
+ * verdicts among `entries` are found.
+ */
+export function verdictsByProposal(entries: LedgerEntry[]): Map<string, LedgerEntry> {
+  const verdicts = new Map<string, LedgerEntry>();
+  for (const entry of entries) {
+    if (!DECIDABLE.has(entry.type)) continue;
+    if (entry.status !== "accepted" && entry.status !== "rejected") continue;
+    for (const id of entry.derived_from) verdicts.set(id, entry);
+  }
+  return verdicts;
 }
 
 /** Who wrote it, as the panel shows it: "human", or "agent on mac-mini (codex)". */

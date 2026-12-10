@@ -335,6 +335,79 @@
   --card-pad: 0.75rem;
   background: var(--surface-2);
 }
+
+/* A ledger row: type and status chips, the subject and #seq on one line, the summary
+   as the row's main text, then how it relates to other rows and who wrote it. The left
+   edge says where the row stands: yellow waits for you, green accepted, red rejected. */
+.ledger-entry {
+  --edge: transparent;
+  box-shadow: inset 3px 0 0 var(--edge);
+}
+.ledger-entry.is-pending {
+  --edge: var(--accent);
+}
+.ledger-entry.is-accepted {
+  --edge: var(--done);
+}
+.ledger-entry.is-rejected {
+  --edge: var(--error);
+}
+/* A proposal already decided: kept for the record, quieter than its verdict. */
+.ledger-entry.is-decided {
+  --edge: var(--line-strong);
+}
+.ledger-entry.is-decided .ledger-summary {
+  font-weight: 400;
+  color: var(--muted);
+}
+.ledger-entry-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.ledger-entry-head .spacer {
+  flex: 1;
+}
+.ledger-subject {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.ledger-summary {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.ledger-link {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.ledger-status {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ledger-status-accepted {
+  color: var(--done);
+}
+.ledger-status-rejected {
+  color: var(--error);
+}
+.ledger-status-waiting {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.ledger-decided-toggle {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.875rem;
+  color: var(--muted);
+}
 .page-list {
   display: grid;
   gap: 0.25rem;
