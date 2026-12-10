@@ -777,6 +777,10 @@ fieldset:disabled .kn-facet {
   list-style: none;
 }
 .kn-item {
+  /* Its .visually-hidden text is absolutely positioned: without a positioned
+     ancestor inside the scrolling list it is placed against the page and
+     stretches it (a long empty scroll once the window is resized). */
+  position: relative;
   display: grid;
   /* One full-width column: the shared button centres its content otherwise. */
   grid-template-columns: minmax(0, 1fr);
