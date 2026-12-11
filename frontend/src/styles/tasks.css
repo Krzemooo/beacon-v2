@@ -319,7 +319,7 @@
  */
 .task-page.task-detail {
   --violet: #b59cf5; /* a hue the shared palette lacks; this page only */
-  max-width: 140rem;
+  max-width: none; /* the whole window: the texts keep their own reading width */
 }
 .task-detail .panel {
   --tone: var(--muted);
