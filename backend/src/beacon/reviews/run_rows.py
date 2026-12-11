@@ -28,6 +28,7 @@ from beacon.domain.reviews import CommentAuthor, CommentSide, CommentState, RunS
 from beacon.github.client import ReviewCommentIn
 from beacon.ids import new_id
 from beacon.models import ReviewComment, ReviewRun, Task
+from beacon.review_model.answer import ModelComment
 from beacon.review_model.review import FinalReview, UnitReview
 
 # The run's summary names at most this many files the model did not read.
@@ -130,7 +131,12 @@ async def drafted(db: AsyncSession, run_id: str) -> Drafted:
     comment_ids: list[str] = []
     for note in progress.files:
         drafts = by_path.pop(note.path, [])
-        comments = [ReviewCommentIn(d.path, d.line, CommentSide(d.side), d.body) for d in drafts]
+        comments = [
+            ModelComment(
+                ReviewCommentIn(d.path, d.line, CommentSide(d.side), d.body), d.evidence or ""
+            )
+            for d in drafts
+        ]
         reviews.append(UnitReview(note.path, note.summary, comments, note.unverified))
         comment_ids.extend(d.comment_id for d in drafts)
     await db.commit()
@@ -149,8 +155,9 @@ async def complete(
         return
     now = utcnow()
     duplicates = [drafted.comment_ids[position] for position in final.comments_to_drop]
+    repeats = 0
     if duplicates:
-        await db.execute(
+        discarded = await db.scalars(
             update(ReviewComment)
             # Only while still a draft: the operator may have acted on it.
             .where(
@@ -158,7 +165,9 @@ async def complete(
                 ReviewComment.state == CommentState.DRAFT.value,
             )
             .values(state=CommentState.DISCARDED.value, updated_at=now)
+            .returning(ReviewComment.comment_id)
         )
+        repeats = len(discarded.all())
     # An edit moves ``updated_at``, so an edited draft is the operator's now
     # and stays, as do their own drafts and anything already submitted.
     await db.execute(
@@ -184,6 +193,8 @@ async def complete(
     )
     run.comment_count = kept or 0
     run.summary = summary(final, drafted.progress, skipped)
+    run.unverified_count = _unverified(drafted.progress) + final.dropped_unverified
+    run.repeat_count = repeats
     run.units_done += 1
     run.status = RunStatus.DONE.value
     run.finished_at = now
@@ -192,16 +203,10 @@ async def complete(
 
 def summary(final: FinalReview, progress: Progress, skipped: list[str]) -> str:
     """The model's overall summary, then plain sentences about what the
-    review could not do: comments without evidence, files without the code
-    around them, files not reviewed."""
+    review could not do: files without the code around them, files not
+    reviewed. Comments dropped for want of evidence are a number of the run
+    (``unverified_count``), not a sentence."""
     parts = [final.summary] if final.summary else []
-    unverified = final.dropped_unverified + sum(note.unverified for note in progress.files)
-    if unverified == 1:
-        parts.append("1 comment was dropped because its quotes were not in the code.")
-    elif unverified:
-        parts.append(
-            f"{unverified} comments were dropped because their quotes were not in the code."
-        )
     if progress.context_missing:
         parts.append(CONTEXT_MISSING)
     if skipped:
@@ -221,15 +226,22 @@ async def fail(db: AsyncSession, run_id: str, error: str) -> None:
     run.status = RunStatus.FAILED.value
     run.error = error
     run.finished_at = utcnow()
+    run.unverified_count = _unverified(progress)
     # What was reviewed before the failure, readable; its drafts stay.
     run.summary = "\n\n".join(f"{note.path}: {note.summary}" for note in progress.files) or None
     await announce(db, run.task_id)
 
 
+def _unverified(progress: Progress) -> int:
+    """Comments the reviews of the files dropped for want of evidence."""
+    return sum(note.unverified for note in progress.files)
+
+
 def _add_drafts(
-    db: AsyncSession, run: ReviewRun, comments: Iterable[ReviewCommentIn], now: datetime
+    db: AsyncSession, run: ReviewRun, comments: Iterable[ModelComment], now: datetime
 ) -> None:
-    for comment in comments:
+    for kept in comments:
+        comment = kept.comment
         db.add(
             ReviewComment(
                 comment_id=new_id(),
@@ -241,6 +253,7 @@ def _add_drafts(
                 line=comment.line,
                 side=comment.side.value,
                 body=comment.body,
+                evidence=kept.evidence,
                 author_kind=CommentAuthor.MODEL.value,
                 run_id=run.run_id,
                 state=CommentState.DRAFT.value,

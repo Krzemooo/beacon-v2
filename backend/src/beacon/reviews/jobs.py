@@ -159,6 +159,8 @@ async def start_run(
         status=RunStatus.QUEUED.value,
         comment_count=0,
         units_done=0,
+        unverified_count=0,
+        repeat_count=0,
         created_at=utcnow(),
     )
     db.add(run)

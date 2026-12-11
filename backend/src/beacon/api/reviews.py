@@ -90,6 +90,9 @@ class CommentOut(BaseModel):
     side: CommentSide
     # Shown as text (markdown source), never as HTML.
     body: str
+    # The model's quote of the code the comment relies on; None for the
+    # operator's drafts. Text, like the body.
+    evidence: str | None
     author_kind: CommentAuthor
     # The model run that drafted it.
     run_id: str | None
@@ -113,6 +116,7 @@ class CommentOut(BaseModel):
             line=row.line,
             side=CommentSide(row.side),
             body=row.body,
+            evidence=row.evidence,
             author_kind=CommentAuthor(row.author_kind),
             run_id=row.run_id,
             state=CommentState(row.state),
@@ -160,6 +164,10 @@ class RunOut(BaseModel):
     # the whole pull request. None until the run has read its files.
     units_total: int | None
     units_done: int
+    # Comments dropped because their quotes were not in the code, and drafts
+    # the last step discarded as repeats.
+    unverified_count: int
+    repeat_count: int
     created_at: datetime
     # When the run's latest step began.
     started_at: datetime | None

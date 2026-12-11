@@ -110,16 +110,16 @@ def run_rows(settings: Settings) -> list[Any]:
     return fetch(
         settings,
         "SELECT run_id, status, model, commit_sha, summary, error, comment_count, "
-        "units_total, units_done, created_at, started_at, finished_at "
-        "FROM review_runs ORDER BY created_at",
+        "units_total, units_done, unverified_count, repeat_count, created_at, started_at, "
+        "finished_at FROM review_runs ORDER BY created_at",
     )
 
 
 def draft_rows(settings: Settings) -> list[Any]:
     return fetch(
         settings,
-        "SELECT author_kind, commit_sha, path, line, side, body, state FROM review_comments "
-        "ORDER BY path, line",
+        "SELECT author_kind, commit_sha, path, line, side, body, state, evidence "
+        "FROM review_comments ORDER BY path, line",
     )
 
 
@@ -288,7 +288,16 @@ def test_the_first_step_pins_the_run_reviews_one_file_and_queues_the_next(
     )
     assert row.comment_count == 1
     assert [tuple(d) for d in draft_rows(on)] == [
-        ("reviewer_model", HEAD, "src/app.py", 11, "RIGHT", "Name it greeting_line.", "draft")
+        (
+            "reviewer_model",
+            HEAD,
+            "src/app.py",
+            11,
+            "RIGHT",
+            "Name it greeting_line.",
+            "draft",
+            'message = f"{greeting}, {name}"',
+        )
     ]
     assert queued_steps(on)[1] == {"run_id": run["run_id"], "step": 1}
     page_run = client.get(f"/api/tasks/{TASK}/review").json()["runs"][0]
@@ -318,15 +327,14 @@ def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
     (row,) = run_rows(on)
     assert (row.status, row.error, row.units_total, row.units_done) == ("done", None, 3, 3)
     assert row.comment_count == 2
-    assert row.summary == (
-        "Fine overall.\n\n1 comment was dropped because its quotes were not in the code."
-        f"\n\n{NOT_REVIEWED}"
-    )
+    # What the review could not do is counted, not written into the summary.
+    assert row.summary == f"Fine overall.\n\n{NOT_REVIEWED}"
+    assert (row.unverified_count, row.repeat_count) == (1, 1)
     assert row.started_at is not None and row.finished_at is not None
-    assert [(d.path, d.line, d.body, d.state) for d in draft_rows(on)] == [
-        ("src/app.py", 11, "Name it greeting_line.", "draft"),
-        ("src/util.py", 1, "Name it greeting_line.", "discarded"),
-        ("src/util.py", 2, "greet() should shout too.", "draft"),
+    assert [(d.path, d.line, d.body, d.state, d.evidence) for d in draft_rows(on)] == [
+        ("src/app.py", 11, "Name it greeting_line.", "draft", 'message = f"{greeting}, {name}"'),
+        ("src/util.py", 1, "Name it greeting_line.", "discarded", "def shout(text):"),
+        ("src/util.py", 2, "greet() should shout too.", "draft", "print(message)"),
     ]
     assert {d.commit_sha for d in draft_rows(on)} == {HEAD}
     assert [step["step"] for step in queued_steps(on)] == [0, 1, 2]
@@ -340,9 +348,10 @@ def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
     assert "\n3| import logging\n" in first_user
     page = client.get(f"/api/tasks/{TASK}/review").json()
     assert page["runs"][0]["summary"] == row.summary
-    assert [c["body"] for c in page["comments"]] == [
-        "Name it greeting_line.",
-        "greet() should shout too.",
+    assert (page["runs"][0]["unverified_count"], page["runs"][0]["repeat_count"]) == (1, 1)
+    assert [(c["body"], c["evidence"]) for c in page["comments"]] == [
+        ("Name it greeting_line.", 'message = f"{greeting}, {name}"'),
+        ("greet() should shout too.", "print(message)"),
     ]
 
 
@@ -387,7 +396,8 @@ def test_a_pull_request_that_changes_mid_run_fails_the_run_and_keeps_the_drafts(
 ) -> None:
     add_util(fake, pull)
     start(client)
-    fake_model.script.append(answer("app: the greeting is printed.", [NAMING]))
+    invented = on_app(12, "print is shadowed by an import.", "from builtins import print")
+    fake_model.script.append(answer("app: the greeting is printed.", [NAMING, invented]))
     run_step(on, 0)
     pull.head_sha = "c" * 40
 
@@ -396,6 +406,8 @@ def test_a_pull_request_that_changes_mid_run_fails_the_run_and_keeps_the_drafts(
     (row,) = run_rows(on)
     assert (row.status, row.error) == ("failed", jobs.HEAD_MOVED)
     assert row.summary == "src/app.py: app: the greeting is printed."
+    # Counted for the files reviewed before the failure.
+    assert row.unverified_count == 1
     assert row.finished_at is not None
     assert len(draft_rows(on)) == 1
     assert len(fake_model.chat_requests) == 1

@@ -1232,6 +1232,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
           "line": {
             "title": "Line",
             "type": "integer"
@@ -1302,6 +1313,7 @@
           "line",
           "side",
           "body",
+          "evidence",
           "author_kind",
           "run_id",
           "state",
@@ -5289,6 +5301,10 @@
             "title": "Pr Number",
             "type": "integer"
           },
+          "repeat_count": {
+            "title": "Repeat Count",
+            "type": "integer"
+          },
           "run_id": {
             "title": "Run Id",
             "type": "string"
@@ -5333,6 +5349,10 @@
               }
             ],
             "title": "Units Total"
+          },
+          "unverified_count": {
+            "title": "Unverified Count",
+            "type": "integer"
           }
         },
         "required": [
@@ -5346,6 +5366,8 @@
           "comment_count",
           "units_total",
           "units_done",
+          "unverified_count",
+          "repeat_count",
           "created_at",
           "started_at",
           "finished_at"

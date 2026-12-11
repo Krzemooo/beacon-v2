@@ -17,7 +17,7 @@ from beacon.domain.reviews import CommentSide
 from beacon.github.client import PrFile, ReviewCommentIn
 from beacon.github.snapshot import RepoSnapshot
 from beacon.review_model import client as review_client
-from beacon.review_model.answer import MalformedReview
+from beacon.review_model.answer import MalformedReview, ModelComment
 from beacon.review_model.client import (
     ReviewModelClient,
     ReviewModelFailed,
@@ -131,8 +131,12 @@ def comment(
     return ReviewCommentIn(path=path, line=line, side=side, body=body)
 
 
+# The quote ``as_json`` gives a comment unless told otherwise: a line of the diff.
+MESSAGE_QUOTE = 'message = f"{greeting}, {name}"'
+
+
 def as_json(draft: ReviewCommentIn, *evidence: str) -> dict[str, Any]:
-    quotes = list(evidence) or ['message = f"{greeting}, {name}"']
+    quotes = list(evidence) or [MESSAGE_QUOTE]
     return {
         "path": draft.path,
         "line": draft.line,
@@ -144,6 +148,11 @@ def as_json(draft: ReviewCommentIn, *evidence: str) -> dict[str, Any]:
 
 def answer(summary: str = "Small and safe.", comments: list[Any] | None = None) -> Reply:
     return Reply(content=json.dumps({"summary": summary, "comments": comments or []}))
+
+
+def drafts_of(result: UnitReview) -> list[ReviewCommentIn]:
+    """The comments kept, without the quotes that proved them."""
+    return [kept.comment for kept in result.comments]
 
 
 @pytest.fixture
@@ -373,7 +382,7 @@ def test_a_comment_that_quotes_the_material_is_kept(
 
     result = run_unit(review_settings)
 
-    assert result.comments == [kept]
+    assert drafts_of(result) == [kept]
     assert result.dropped_unverified == 0
 
 
@@ -416,8 +425,21 @@ def test_a_comment_whose_quotes_are_not_in_the_material_is_dropped_and_counted(
 
     result = run_unit(review_settings)
 
-    assert result.comments == [real]
+    assert drafts_of(result) == [real]
     assert result.dropped_unverified == 1
+
+
+def test_a_kept_comment_carries_the_first_of_its_quotes_found_in_the_material(
+    fake: FakeOpenAI, review_settings: Settings
+) -> None:
+    real = comment(LOG_LINE, "Log at debug level.")
+    quotes = ("logger.debug(message)", "  LOG.info(message)  ", MESSAGE_QUOTE)
+    fake.script.append(answer(comments=[as_json(real, *quotes)]))
+
+    result = run_unit(review_settings)
+
+    # As the model wrote it, without the spaces around: what the panel shows.
+    assert result.comments == [ModelComment(real, "LOG.info(message)")]
 
 
 def test_a_comment_without_any_evidence_key_is_dropped_and_counted(
@@ -428,7 +450,7 @@ def test_a_comment_without_any_evidence_key_is_dropped_and_counted(
 
     result = run_unit(review_settings)
 
-    assert result.comments == []
+    assert drafts_of(result) == []
     assert result.dropped_unverified == 1
 
 
@@ -457,7 +479,7 @@ def test_a_claim_is_judged_by_its_quote_not_by_its_meaning(
 
     result = run_unit(review_settings, unit)
 
-    assert result.comments == ([claim] if kept else [])
+    assert drafts_of(result) == ([claim] if kept else [])
     assert result.dropped_unverified == (0 if kept else 1)
 
 
@@ -510,7 +532,7 @@ def test_a_comment_that_is_not_on_a_line_of_this_diff_is_dropped_and_the_others_
 
     result = run_unit(review_settings)
 
-    assert result.comments == [valid]
+    assert drafts_of(result) == [valid]
     # Not a claim about unseen code: not counted as one.
     assert result.dropped_unverified == 0
 
@@ -539,7 +561,12 @@ def test_the_answer_is_found_whatever_is_wrapped_around_it(
 
     result = run_unit(review_settings)
 
-    assert result == UnitReview(path=PATH, summary="Fine.", comments=[valid], dropped_unverified=0)
+    assert result == UnitReview(
+        path=PATH,
+        summary="Fine.",
+        comments=[ModelComment(valid, MESSAGE_QUOTE)],
+        dropped_unverified=0,
+    )
 
 
 @pytest.mark.parametrize(
@@ -565,7 +592,7 @@ def test_a_comment_in_a_slightly_different_spelling_is_understood(
 
     result = run_unit(review_settings)
 
-    assert result.comments == [expected]
+    assert drafts_of(result) == [expected]
 
 
 def test_a_summary_without_comments_is_a_review(
@@ -631,7 +658,7 @@ def test_only_the_first_comments_up_to_the_cap_are_kept(
 
     result = run_unit(review_settings)
 
-    assert result.comments == many[:MAX_COMMENTS]
+    assert drafts_of(result) == many[:MAX_COMMENTS]
 
 
 def test_a_long_body_and_a_long_summary_are_cut(
@@ -643,8 +670,8 @@ def test_a_long_body_and_a_long_summary_are_cut(
 
     assert len(result.summary) == MAX_SUMMARY_CHARS
     assert result.summary.endswith("s…")
-    assert len(result.comments[0].body) == MAX_COMMENT_CHARS
-    assert result.comments[0].body.endswith("b…")
+    assert len(drafts_of(result)[0].body) == MAX_COMMENT_CHARS
+    assert drafts_of(result)[0].body.endswith("b…")
 
 
 def test_a_comment_the_model_repeats_is_kept_once(
@@ -656,7 +683,7 @@ def test_a_comment_the_model_repeats_is_kept_once(
 
     result = run_unit(review_settings)
 
-    assert result.comments == [repeated, other]
+    assert drafts_of(result) == [repeated, other]
 
 
 def test_nul_characters_never_reach_the_database(
@@ -668,16 +695,16 @@ def test_nul_characters_never_reach_the_database(
     result = run_unit(review_settings)
 
     assert result.summary == "Fine."
-    assert result.comments == [comment(body="Say why.")]
+    assert drafts_of(result) == [comment(body="Say why.")]
 
 
 # --- the consolidation ---------------------------------------------------------------
 
 
 def two_reviews() -> list[UnitReview]:
-    on_message = comment(body="Say why the greeting changed.")
-    on_log = comment(LOG_LINE, "Log at debug level.")
-    on_main = comment(5, "Why everyone?", path=MAIN_PATH)
+    on_message = ModelComment(comment(body="Say why the greeting changed."), MESSAGE_QUOTE)
+    on_log = ModelComment(comment(LOG_LINE, "Log at debug level."), "LOG.info(message)")
+    on_main = ModelComment(comment(5, "Why everyone?", path=MAIN_PATH), "return greet('everyone')")
     return [
         UnitReview(PATH, "The greeting is logged now.", [on_message, on_log], 2),
         UnitReview(MAIN_PATH, "The welcome greets everyone.", [on_main], 0),
@@ -734,7 +761,7 @@ def test_the_consolidation_drops_a_duplicate_and_adds_a_comment_across_files(
     assert result == FinalReview(
         summary="Fine overall.",
         comments_to_drop=frozenset({1}),
-        extra_comments=[across],
+        extra_comments=[ModelComment(across, "LOG.info(message)")],
         dropped_unverified=1,
     )
 
@@ -767,7 +794,7 @@ def test_a_duplicate_that_names_no_shown_comment_is_ignored(
 def test_a_comment_across_files_that_repeats_one_already_there_is_not_added(
     fake: FakeOpenAI, review_settings: Settings
 ) -> None:
-    existing = two_reviews()[1].comments[0]
+    existing = two_reviews()[1].comments[0].comment
     fake.script.append(final_answer("Fine.", [], [as_json(existing, "return greet('everyone')")]))
 
     result = run_consolidation(review_settings, [GREETING, MAIN], two_reviews())

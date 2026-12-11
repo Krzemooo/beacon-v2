@@ -11,11 +11,19 @@ import {
   type ReviewPage,
   type ReviewRun,
 } from "../api/client";
-import { CommentLabels, commentPlace } from "../components/review/CommentBits";
 import { DiffTable } from "../components/review/DiffTable";
+import { DraftItem } from "../components/review/DraftItem";
 import { PullRequestLink } from "../components/review/PullRequestLink";
-import { currentDrafts, safeHttpUrl, useRefreshReview, useReview } from "../reviews";
-import { ago } from "../sessions";
+import {
+  currentDrafts,
+  draftCounts,
+  safeHttpUrl,
+  splitPath,
+  useRefreshReview,
+  useReview,
+  type DraftCount,
+} from "../reviews";
+import { ago, span } from "../sessions";
 import { useTask } from "../tasks";
 
 export function ReviewView() {
@@ -43,204 +51,171 @@ export function ReviewView() {
   );
 }
 
+/**
+ * The workbench: the changed files on the left, the selected file's diff with
+ * its comments in the middle, the model's review and the verdict on the right,
+ * always in reach.
+ */
 function Review({ taskId, page }: { taskId: string; page: ReviewPage }) {
   const [selected, setSelected] = useState<string | null>(null);
   const file = page.files.find((f) => f.path === selected) ?? page.files[0];
+  const counts = draftCounts(page.comments);
   const pr = page.pr;
+  const added = page.files.reduce((sum, f) => sum + f.additions, 0);
+  const removed = page.files.reduce((sum, f) => sum + f.deletions, 0);
 
   return (
     <>
-      <div className="bar">
+      <div className="cr-head">
         <h2>Review</h2>
         <PullRequestLink number={pr.number} url={pr.url} state={pr.state} />
+        <dl className="cr-facts">
+          <dt className="visually-hidden">Repository</dt>
+          <dd className="mono">{page.repo}</dd>
+          <dt className="visually-hidden">Branch</dt>
+          <dd className="mono">
+            {page.base_branch} ← {page.work_branch}
+          </dd>
+          <dt>head</dt>
+          <dd className="mono">{pr.head_sha.slice(0, 7)}</dd>
+          <dt className="visually-hidden">Changes</dt>
+          <dd>
+            <span className="cr-plus">+{added}</span> <span className="cr-minus">−{removed}</span> in{" "}
+            {page.files.length} {page.files.length === 1 ? "file" : "files"}
+          </dd>
+        </dl>
       </div>
-      <dl className="facts task-facts">
-        <dt>Repository</dt>
-        <dd className="mono">{page.repo}</dd>
-        <dt>Branch</dt>
-        <dd className="mono">
-          {page.base_branch} ← {page.work_branch}
-        </dd>
-        <dt>Head commit</dt>
-        <dd className="mono">{pr.head_sha.slice(0, 7)}</dd>
-      </dl>
       {page.files_cut && (
         <p className="hint">
           The pull request has more files than are listed here; open it on GitHub for the rest.
         </p>
       )}
-      {page.files.length === 0 ? (
-        <p className="empty">This pull request changes no files.</p>
-      ) : (
-        <div className="cr-layout">
-          <nav aria-label="Changed files">
-            <ul className="cr-files">
+      <div className="cr-bench">
+        <nav className="card cr-files" aria-label="Changed files">
+          <h3 className="kicker">Files</h3>
+          {page.files.length === 0 ? (
+            <p className="hint">This pull request changes no files.</p>
+          ) : (
+            <ul>
               {page.files.map((f) => (
                 <li key={f.path}>
-                  <button
-                    type="button"
-                    className={f.path === file?.path ? "cr-file active" : "cr-file"}
-                    aria-current={f.path === file?.path ? "true" : undefined}
-                    onClick={() => setSelected(f.path)}
-                  >
-                    <span className="mono cr-path">{f.path}</span>
-                    <span className="meta">
-                      {f.status}
-                      <span className="cr-plus"> +{f.additions}</span>
-                      <span className="cr-minus"> −{f.deletions}</span>
-                    </span>
-                  </button>
+                  <FileButton
+                    file={f}
+                    count={counts.get(f.path)}
+                    active={f.path === file?.path}
+                    onSelect={() => setSelected(f.path)}
+                  />
                 </li>
               ))}
             </ul>
-          </nav>
-          {file && <FilePane taskId={taskId} file={file} page={page} />}
-        </div>
-      )}
-      <Drafts taskId={taskId} comments={page.comments} />
-      <Runs taskId={taskId} runs={page.runs} />
-      <Submit taskId={taskId} page={page} />
+          )}
+        </nav>
+        {file ? (
+          <FilePane taskId={taskId} file={file} page={page} />
+        ) : (
+          <p className="empty">Nothing to read: the pull request changes no files.</p>
+        )}
+        <aside className="cr-side" aria-label="Model review and verdict">
+          <ModelReview taskId={taskId} runs={page.runs} />
+          <Submit taskId={taskId} page={page} />
+        </aside>
+      </div>
     </>
+  );
+}
+
+function FileButton({
+  file,
+  count,
+  active,
+  onSelect,
+}: {
+  file: ReviewFile;
+  count: DraftCount | undefined;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const { dir, name } = splitPath(file.path);
+  return (
+    <button
+      type="button"
+      className={active ? "cr-file active" : "cr-file"}
+      aria-current={active ? "true" : undefined}
+      onClick={onSelect}
+    >
+      {dir && <span className="mono cr-dir">{dir}</span>}
+      <span className="mono cr-name">{name}</span>
+      <span className="cr-file-meta">
+        {file.status !== "modified" && <span>{file.status}</span>}
+        <span className="cr-plus">+{file.additions}</span>
+        <span className="cr-minus">−{file.deletions}</span>
+        {count && count.model > 0 && <span className="cr-count cr-count-model">{count.model} model</span>}
+        {count && count.mine > 0 && <span className="cr-count">{count.mine} yours</span>}
+      </span>
+    </button>
   );
 }
 
 function FilePane({ taskId, file, page }: { taskId: string; file: ReviewFile; page: ReviewPage }) {
   const link = safeHttpUrl(page.pr.url);
   return (
-    <div className="cr-file-pane">
-      <h3 className="mono">
-        {file.previous_path ? `${file.previous_path} → ` : ""}
-        {file.path}
-      </h3>
+    <section className="card cr-file-pane" aria-label={`Changes in ${file.path}`}>
+      <div className="cr-pane-head">
+        <h3 className="mono">
+          {file.previous_path ? `${file.previous_path} → ` : ""}
+          {file.path}
+        </h3>
+        <span className="chip">{file.status}</span>
+        <span className="spacer" />
+        {link && (
+          <a className="btn-sm btn-ghost" href={`${link}/files`} target="_blank" rel="noopener noreferrer">
+            GitHub ↗
+          </a>
+        )}
+      </div>
       {file.patch === null ? (
         <p className="empty">
-          Diff too large or binary — {link ? <a href={`${link}/files`} target="_blank" rel="noopener noreferrer">open on GitHub</a> : "open on GitHub"}
+          Diff too large or binary —{" "}
+          {link ? (
+            <a href={`${link}/files`} target="_blank" rel="noopener noreferrer">
+              open on GitHub
+            </a>
+          ) : (
+            "open on GitHub"
+          )}
         </p>
       ) : (
         <DiffTable taskId={taskId} file={file} comments={page.comments} />
       )}
-    </div>
+    </section>
   );
 }
 
-/** Every draft with its place, to edit or discard in one list. */
-function Drafts({ taskId, comments }: { taskId: string; comments: ReviewComment[] }) {
-  const drafts = comments.filter((c) => c.state === "draft");
-  return (
-    <div className="panel">
-      <h2>Drafts</h2>
-      {drafts.length === 0 ? (
-        <p className="empty">No drafts yet. Click a changed line to write one.</p>
-      ) : (
-        <ul className="cr-drafts">
-          {drafts.map((d) => (
-            <DraftItem key={d.comment_id} taskId={taskId} draft={d} />
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function DraftItem({ taskId, draft }: { taskId: string; draft: ReviewComment }) {
-  const refresh = useRefreshReview(taskId);
-  const [editing, setEditing] = useState(false);
-  const [body, setBody] = useState(draft.body);
-  const save = useMutation({
-    mutationFn: () => api.editComment(taskId, draft.comment_id, body),
-    onSuccess: async () => {
-      await refresh();
-      setEditing(false);
-    },
-  });
-  const discard = useMutation({
-    mutationFn: () => api.discardComment(taskId, draft.comment_id),
-    onSuccess: refresh,
-  });
-  const place = commentPlace(draft);
-  return (
-    <li>
-      <p className="mono">{place}</p>
-      <CommentLabels comment={draft} />
-      {editing ? (
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-        >
-          <label>
-            Edit comment on {place}
-            <textarea
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              rows={3}
-              maxLength={10000}
-              required
-            />
-          </label>
-          <div className="actions">
-            <button type="submit" className="btn-sm" disabled={save.isPending || !body.trim()}>
-              Save
-            </button>
-            <button
-              type="button"
-              className="btn-sm"
-              onClick={() => {
-                setBody(draft.body);
-                setEditing(false);
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      ) : (
-        <>
-          <p className="cr-body">{draft.body}</p>
-          <div className="actions">
-            <button
-              type="button"
-              className="btn-sm"
-              aria-label={`Edit draft on ${place}`}
-              onClick={() => {
-                setBody(draft.body);
-                setEditing(true);
-              }}
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              className="btn-sm btn-danger"
-              aria-label={`Discard draft on ${place}`}
-              disabled={discard.isPending}
-              onClick={() => discard.mutate()}
-            >
-              Discard
-            </button>
-          </div>
-        </>
-      )}
-      {(save.error ?? discard.error) && <p role="alert">{(save.error ?? discard.error)?.message}</p>}
-    </li>
-  );
-}
-
-function Runs({ taskId, runs }: { taskId: string; runs: ReviewRun[] }) {
+/** The latest model review: where it is, what it found, and the way to run another. */
+function ModelReview({ taskId, runs }: { taskId: string; runs: ReviewRun[] }) {
   const refresh = useRefreshReview(taskId);
   const start = useMutation({ mutationFn: () => api.runModelReview(taskId), onSuccess: refresh });
   // 409: the review model is not set up on this server. Say so instead of a button that cannot work.
   const unavailable = start.error instanceof ApiError && start.error.status === 409;
   const running = runs.some((r) => r.status === "queued" || r.status === "running");
+  // Newest first, as the API lists them.
+  const [latest, ...earlier] = runs;
+
   return (
-    <div className="panel">
-      <h2>Model review</h2>
-      <p className="hint">
-        A separate model reads each changed file with the code around it (the whole file, its
-        tests and its usages), then the whole pull request, and drafts comments that quote the
-        code they rely on. It never submits anything.
-      </p>
+    <section className="card cr-model" aria-labelledby="cr-model-title">
+      <div className="cr-card-title">
+        <h2 id="cr-model-title">Model review</h2>
+        {latest && <span className="chip">{latest.status}</span>}
+      </div>
+      {latest ? (
+        <LatestRun run={latest} />
+      ) : (
+        <p className="hint">
+          A separate model reads each changed file with the code around it (the whole file, its tests
+          and its usages), then the whole pull request, and drafts comments that quote the code they
+          rely on. It never submits anything.
+        </p>
+      )}
       <div className="actions">
         <button
           type="button"
@@ -249,27 +224,75 @@ function Runs({ taskId, runs }: { taskId: string; runs: ReviewRun[] }) {
         >
           Run model review
         </button>
+        {latest && !running && <span className="hint">Replaces the drafts you have not touched.</span>}
       </div>
       {unavailable && <p className="hint">Not available: {start.error?.message}</p>}
       {start.error && !unavailable && <p role="alert">{start.error.message}</p>}
-      {runs.length === 0 ? (
-        <p className="empty">No model review has run on this pull request.</p>
-      ) : (
-        <ul className="cr-runs">
-          {runs.map((run) => (
-            <li key={run.run_id}>
-              <span className="chip">{run.status}</span> <span className="mono">{run.model}</span>
-              {" · "}
-              {run.comment_count} {run.comment_count === 1 ? "comment" : "comments"} ·{" "}
-              <time dateTime={run.created_at}>{ago(run.created_at)} ago</time>
-              <RunProgress run={run} />
-              {run.summary && <p className="cr-body">{run.summary}</p>}
-              {run.error && <p role="alert">{run.error}</p>}
-            </li>
-          ))}
-        </ul>
+      {earlier.length > 0 && (
+        <details className="cr-earlier">
+          <summary>Earlier runs ({earlier.length})</summary>
+          <ul>
+            {earlier.map((run) => (
+              <li key={run.run_id}>
+                <span className="chip">{run.status}</span> {run.comment_count}{" "}
+                {run.comment_count === 1 ? "comment" : "comments"} ·{" "}
+                <time dateTime={run.created_at}>{ago(run.created_at)} ago</time>
+                {run.error && <p role="alert">{run.error}</p>}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
-    </div>
+    </section>
+  );
+}
+
+function LatestRun({ run }: { run: ReviewRun }) {
+  const files = run.units_total === null ? null : run.units_total - 1;
+  const took =
+    run.finished_at === null
+      ? null
+      : span(Math.max(0, Math.round((Date.parse(run.finished_at) - Date.parse(run.created_at)) / 1000)));
+  // The first paragraph is the model's verdict; the rest (its reasons, and what
+  // the review could not do) unfolds on demand.
+  const [lead, ...rest] = (run.summary ?? "").split("\n\n");
+  return (
+    <>
+      <p className="hint cr-run-line">
+        <span className="mono">{run.model}</span>
+        {files !== null && ` · ${files} ${files === 1 ? "file" : "files"} + summary`}
+        {took && ` · took ${took}`} · <time dateTime={run.created_at}>{ago(run.created_at)} ago</time>
+      </p>
+      <RunProgress run={run} />
+      {run.status === "done" && (
+        <dl className="cr-stats">
+          <div>
+            <dt>drafted</dt>
+            <dd>{run.comment_count}</dd>
+          </div>
+          <div>
+            <dt>repeats dropped</dt>
+            <dd>{run.repeat_count}</dd>
+          </div>
+          <div>
+            <dt>without proof</dt>
+            <dd>{run.unverified_count}</dd>
+          </div>
+        </dl>
+      )}
+      {lead && <p className="cr-body">{lead}</p>}
+      {rest.length > 0 && (
+        <details className="cr-more">
+          <summary>Whole summary</summary>
+          {rest.map((part, index) => (
+            <p key={index} className="cr-body">
+              {part}
+            </p>
+          ))}
+        </details>
+      )}
+      {run.error && <p role="alert">{run.error}</p>}
+    </>
   );
 }
 
@@ -312,7 +335,8 @@ function Submit({ taskId, page }: { taskId: string; page: ReviewPage }) {
     },
   });
   const drafts = currentDrafts(page.comments);
-  const outdated = page.comments.filter((c) => c.state === "draft" && c.outdated).length;
+  const byModel = drafts.filter((c) => c.author_kind === "reviewer_model").length;
+  const outdated = page.comments.filter((c) => c.state === "draft" && c.outdated);
   // A review GitHub has not confirmed yet (or one another tab just sent) blocks a second one.
   const inFlight = page.reviews.some((r) => r.state === "pending");
   // An approval may be empty; the other two need something to say.
@@ -320,18 +344,18 @@ function Submit({ taskId, page }: { taskId: string; page: ReviewPage }) {
 
   return (
     <form
-      className="panel"
+      className="card cr-submit"
       aria-label="Submit review"
       onSubmit={(e) => {
         e.preventDefault();
         send.mutate();
       }}
     >
-      <h2>Submit review</h2>
-      <fieldset className="cr-events">
-        <legend>Verdict</legend>
+      <h2>Your verdict</h2>
+      <fieldset className="cr-verdict">
+        <legend className="visually-hidden">Verdict</legend>
         {EVENTS.map(({ value, label }) => (
-          <label key={value} className="inline-field">
+          <label key={value} className={`cr-verdict-${value.toLowerCase()}`}>
             <input
               type="radio"
               name="event"
@@ -344,31 +368,56 @@ function Submit({ taskId, page }: { taskId: string; page: ReviewPage }) {
         ))}
       </fieldset>
       <label>
-        Review body
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={4} maxLength={10000} />
+        <span className="visually-hidden">Review body</span>
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          rows={3}
+          maxLength={10000}
+          placeholder="Review body (optional with drafts)"
+        />
       </label>
       <p className="hint">
-        {drafts.length} {drafts.length === 1 ? "draft" : "drafts"} will be submitted
-        {outdated > 0 && `; ${outdated} outdated (on an older commit) will not`}.
+        <strong>
+          {drafts.length} {drafts.length === 1 ? "draft" : "drafts"}
+        </strong>{" "}
+        {drafts.length === 1 ? "goes" : "go"} with it
+        {drafts.length > 0 && ` (${byModel} model, ${drafts.length - byModel} yours)`}
+        {outdated.length > 0 && ` · ${outdated.length} outdated ${outdated.length === 1 ? "stays" : "stay"} behind`}
       </p>
       {inFlight && <p className="hint">A review is being submitted to GitHub…</p>}
-      <div className="actions">
-        <button type="submit" className="btn-primary" disabled={send.isPending || inFlight || empty}>
-          Submit review
-        </button>
-      </div>
+      <button type="submit" className="btn-primary" disabled={send.isPending || inFlight || empty}>
+        Submit review
+      </button>
       {send.error && <p role="alert">{send.error.message}</p>}
+      <Outdated taskId={taskId} drafts={outdated} />
       <PastReviews reviews={page.reviews} />
     </form>
   );
 }
 
+/** Drafts made on an older commit: their line may hold other code now, so they are never sent. */
+function Outdated({ taskId, drafts }: { taskId: string; drafts: ReviewComment[] }) {
+  if (drafts.length === 0) return null;
+  return (
+    <details className="cr-earlier">
+      <summary>Outdated drafts ({drafts.length})</summary>
+      {drafts.map((draft) => (
+        <div key={draft.comment_id}>
+          <p className="mono cr-place">{draft.path}</p>
+          <DraftItem taskId={taskId} draft={draft} />
+        </div>
+      ))}
+    </details>
+  );
+}
+
 function PastReviews({ reviews }: { reviews: CodeReview[] }) {
-  if (reviews.length === 0) return null;
+  if (reviews.length === 0) return <p className="hint">Past reviews: none yet.</p>;
   return (
     <>
-      <h3>Past reviews</h3>
-      <ul className="cr-runs">
+      <h3 className="kicker">Past reviews</h3>
+      <ul className="cr-past">
         {reviews.map((r) => {
           const href = safeHttpUrl(r.github_url);
           return (
