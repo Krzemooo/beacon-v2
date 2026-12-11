@@ -1362,6 +1362,33 @@ describe("the session's Beacon id", () => {
 		fire("agent_end", { willContinue: true, messages: [] });
 		expect(await fire("before_agent_start", { reason: "prompt", prompt: "injected" })).toBeUndefined();
 	});
+
+	test("after a compaction the note goes into the next request again", async () => {
+		const hook = fakeHook();
+		const { pi, fire, sent } = fakePi({ getAllTools: beaconTools });
+		register(pi, options(hook.path, { switches: off }));
+		fire("session_start");
+		await fire("before_agent_start", { reason: "prompt", prompt: "hi" });
+		// The summary may leave the id out: without the note, the model cannot call Beacon's tools.
+		fire("session_compact", { compactionEntry: { type: "compaction" }, fromExtension: false });
+		expect(sent).toEqual([
+			{ message: { customType: "beacon", content: identityNote(ID), display: false }, options: { deliverAs: "nextTurn" } },
+		]);
+		// Sent once: the next prompt does not repeat it.
+		expect(await fire("before_agent_start", { reason: "prompt", prompt: "more" })).toBeUndefined();
+	});
+
+	test("a compaction sends no note without Beacon's MCP tools, nor for a subagent", async () => {
+		const hook = fakeHook();
+		let tools: unknown[] = [{ name: "mcp__srv_shout" }];
+		const { pi, fire, sent } = fakePi({ getAllTools: () => tools });
+		register(pi, options(hook.path, { switches: off }));
+		fire("session_start");
+		fire("session_compact", { compactionEntry: { type: "compaction" }, fromExtension: false });
+		tools = beaconTools();
+		fire("session_compact", { compactionEntry: { type: "compaction" }, fromExtension: false }, mainCtx("task", NEW_ID));
+		expect(sent).toEqual([]);
+	});
 });
 
 describe("waking an idle session", () => {

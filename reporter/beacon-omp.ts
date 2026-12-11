@@ -1605,18 +1605,22 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 		};
 	};
 
-	/** The identity note, once per session id, when Beacon's MCP tools are there to use it. */
-	const identityFor = (sessionId: string): string | undefined => {
-		if (identified.has(sessionId)) return undefined;
+	/** Whether Beacon's MCP tools are there (checked at each use: MCP may connect late). */
+	const beaconToolsThere = (): boolean => {
 		try {
 			const tools = pi.getAllTools?.();
-			const present =
+			return (
 				Array.isArray(tools) &&
-				tools.some((tool) => isObject(tool) && str(tool.name)?.startsWith(BEACON_MCP_PREFIX));
-			if (!present) return undefined; // checked again at the next prompt: MCP may connect late
+				tools.some((tool) => isObject(tool) && str(tool.name)?.startsWith(BEACON_MCP_PREFIX))
+			);
 		} catch {
-			return undefined;
+			return false;
 		}
+	};
+
+	/** The identity note, once per session id, when Beacon's MCP tools are there to use it. */
+	const identityFor = (sessionId: string): string | undefined => {
+		if (identified.has(sessionId) || !beaconToolsThere()) return undefined;
 		remember(identified, sessionId, true);
 		return identityNote(sessionId);
 	};
@@ -1716,6 +1720,27 @@ export function register(pi: PiLike, options: ReporterOptions): { tracker: Track
 			if (fresh) return { continue: true, additionalContext: withoutMentions(fresh.additionalContext) };
 		} catch (error) {
 			log("handler:session_stop", `session_stop handler failed: ${String(error)}`);
+		}
+		return undefined;
+	});
+
+	// A compaction replaces the history with a summary, which may leave the session id out (seen in
+	// a long session: the model then had no id for Beacon's tools). The note goes again, `nextTurn`,
+	// so it reaches the very next request, even the continuation omp runs right after compacting.
+	pi.on("session_compact", (_event, rawCtx) => {
+		try {
+			const ctx: CtxLike = isObject(rawCtx) ? rawCtx : {};
+			const sessionId = ctx.agent?.kind === "main" ? eventInfo(ctx)?.sessionId : undefined;
+			if (!sessionId || !tracker.isCurrent(sessionId) || !beaconToolsThere()) return undefined;
+			remember(identified, sessionId, true);
+			const sent: unknown = pi.sendMessage?.(
+				{ customType: CUSTOM_TYPE, content: identityNote(sessionId), display: false },
+				{ deliverAs: "nextTurn" },
+			);
+			// Never leave a rejection unhandled: outside a handler it would end the omp session.
+			Promise.resolve(sent).catch((error) => log("send", `The identity note was not delivered: ${String(error)}`));
+		} catch (error) {
+			log("handler:session_compact", `session_compact handler failed: ${String(error)}`);
 		}
 		return undefined;
 	});
