@@ -183,9 +183,11 @@ would take for a file.
 - **The identity note**: `Beacon session id of this omp session: <id>. The Beacon MCP tools
   (task_report, ledger_*, ...) take it as their `session_id` argument (`--session-id <id>` when you call one as a command).` It is written by the
   extension, not by Beacon, once per session id, and only when Beacon's MCP tools (`mcp__beacon_*`)
-  are there; when they connect late, it comes with the first prompt that finds them. The installer's
-  MCP entry authenticates as the machine, so those tools need the session id as an argument, and
-  without the note the model would not know it. It adds no waiting and says nothing about tasks.
+  are there; when they connect late, it comes with the first prompt that finds them. After a
+  compaction it is sent once more, into the next request, because the summary may leave the id out.
+  The installer's MCP entry authenticates as the machine, so those tools need the session id as an
+  argument, and without the note the model would not know it. It adds no waiting and says nothing
+  about tasks.
 - omp waits only when the reporter will ask Beacon for an answer: with `BEACON_OMP_CONTEXT=0` and
   without `BEACON_OMP_DIRECTIVES=1`, nothing waits and only the identity note can be added. With the
   default (notes on), each prompt and each finished turn waits for the reporter's round trip, about
