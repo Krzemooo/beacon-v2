@@ -1355,6 +1355,10 @@ class ReviewRun(Base):
     # request once. units_total is set when the run knows its files.
     units_total: Mapped[int | None] = mapped_column(Integer)
     units_done: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Comments dropped because their quotes were not in the code, and drafts
+    # the last step discarded as repeats: shown as numbers on the review page.
+    unverified_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    repeat_count: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     created_at: Mapped[datetime] = mapped_column(Timestamp)
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
@@ -1421,6 +1425,9 @@ class ReviewComment(Base):
     run_id: Mapped[str | None] = mapped_column(
         Text, ForeignKey("review_runs.run_id", ondelete="SET NULL")
     )
+    # The model's quote of the code the comment relies on (None for the
+    # operator's drafts): what the comment was kept for.
+    evidence: Mapped[str | None] = mapped_column(Text)
     state: Mapped[str] = mapped_column(Text)
     # The review it was submitted with.
     review_id: Mapped[str | None] = mapped_column(

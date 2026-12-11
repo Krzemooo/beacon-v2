@@ -100,11 +100,16 @@ export function commentSide(line: DiffLine, file: ReviewFile): { side: CommentSi
 /** The key a line is looked up by in `commentsByLine`, e.g. "RIGHT:12". */
 export const lineKey = (side: CommentSide, line: number) => `${side}:${line}`;
 
-/** Comments still worth showing (a discarded draft is gone), grouped by file path and line. */
+/**
+ * Comments that belong under a line of today's diff, grouped by line: not a
+ * discarded draft (gone) and not an outdated one (made on an older commit, its
+ * line may hold other code now; the page lists those apart).
+ */
 export function commentsByLine(comments: ReviewComment[], path: string): Map<string, ReviewComment[]> {
   const grouped = new Map<string, ReviewComment[]>();
   for (const comment of comments) {
     if (comment.path !== path || comment.state === "discarded") continue;
+    if (comment.state === "draft" && comment.outdated) continue;
     const key = lineKey(comment.side, comment.line);
     grouped.set(key, [...(grouped.get(key) ?? []), comment]);
   }
@@ -114,6 +119,26 @@ export function commentsByLine(comments: ReviewComment[], path: string): Map<str
 /** Drafts that the next submit will send: not discarded, not on an older head commit. */
 export function currentDrafts(comments: ReviewComment[]): ReviewComment[] {
   return comments.filter((c) => c.state === "draft" && !c.outdated);
+}
+
+export type DraftCount = { model: number; mine: number };
+
+/** How many current drafts each file has, by who wrote them. */
+export function draftCounts(comments: ReviewComment[]): Map<string, DraftCount> {
+  const counts = new Map<string, DraftCount>();
+  for (const draft of currentDrafts(comments)) {
+    const count = counts.get(draft.path) ?? { model: 0, mine: 0 };
+    if (draft.author_kind === "reviewer_model") count.model += 1;
+    else count.mine += 1;
+    counts.set(draft.path, count);
+  }
+  return counts;
+}
+
+/** "src/app/main.py" as its folder ("src/app/") and its name ("main.py"). */
+export function splitPath(path: string): { dir: string; name: string } {
+  const cut = path.lastIndexOf("/") + 1;
+  return { dir: path.slice(0, cut), name: path.slice(cut) };
 }
 
 /**

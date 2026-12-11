@@ -32,6 +32,8 @@ from beacon.review_model.context import ReviewUnit, evidence_keys, quotable_line
 MIN_EVIDENCE_CHARS: Final = 8
 # The quotes of one comment that are looked at; the rest are ignored.
 MAX_QUOTES: Final = 3
+# The quote kept with a comment, for the operator to read: one or a few lines.
+MAX_EVIDENCE_CHARS: Final = 1000
 
 # What some models write before their answer, in the answer.
 _THINKING: Final = re.compile(r"\A\s*<think>.*?</think>", re.DOTALL)
@@ -110,13 +112,22 @@ class Evidence:
     def allows(self, comment: ReviewCommentIn) -> bool:
         return comment.line in self.places.get(comment.path, {}).get(comment.side, ())
 
-    def supports(self, quotes: list[str]) -> bool:
-        """Whether one of ``quotes`` is a line of code that was shown."""
-        return any(
-            len(key) >= MIN_EVIDENCE_CHARS and key in self.quotable
-            for quote in quotes[:MAX_QUOTES]
-            for key in evidence_keys(quote)
-        )
+    def support(self, quotes: list[str]) -> str | None:
+        """The first of ``quotes`` that is a line of code that was shown, as
+        the model wrote it; None when none is."""
+        for quote in quotes[:MAX_QUOTES]:
+            keys = evidence_keys(quote)
+            if any(len(key) >= MIN_EVIDENCE_CHARS and key in self.quotable for key in keys):
+                return quote.strip()
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelComment:
+    """A comment the model drafted, with the quote of the code that kept it."""
+
+    comment: ReviewCommentIn
+    evidence: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +135,7 @@ class Checked:
     """The comments that survived, in the model's order, and how many were
     dropped because their quotes were not in the material."""
 
-    comments: list[ReviewCommentIn]
+    comments: list[ModelComment]
     unverified: int
 
 
@@ -160,8 +171,8 @@ def checked(
 ) -> Checked:
     """The comments of ``items`` that can be stored as drafts: on a line
     ``evidence`` allows, quoting what it supports, not in ``known`` and not
-    repeated; at most ``limit``."""
-    accepted: list[ReviewCommentIn] = []
+    repeated; at most ``limit``. Each keeps the quote that proved it."""
+    accepted: list[ModelComment] = []
     seen: set[ReviewCommentIn] = set(known)
     unverified = 0
     for item in items:
@@ -173,11 +184,12 @@ def checked(
         # not a claim about unseen code, so not counted as one.
         if comment in seen or not evidence.allows(comment):
             continue
-        if not evidence.supports(quotes):
+        quote = evidence.support(quotes)
+        if quote is None:
             unverified += 1
             continue
         seen.add(comment)
-        accepted.append(comment)
+        accepted.append(ModelComment(comment, clean(quote, MAX_EVIDENCE_CHARS)))
         if len(accepted) == limit:
             break
     return Checked(accepted, unverified)

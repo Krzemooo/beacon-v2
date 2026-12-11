@@ -21,6 +21,7 @@ function comment(overrides: Partial<ReviewComment> = {}): ReviewComment {
     line: 2,
     side: "RIGHT",
     body: "Why not a constant?",
+    evidence: null,
     author_kind: "human",
     run_id: null,
     state: "draft",
@@ -173,7 +174,7 @@ test("a removed line is commented on the LEFT side", async () => {
   );
 });
 
-test("drafts show inline and in the list; model drafts are labelled, outdated ones do not count", async () => {
+test("drafts sit under their line, counted per file; model drafts show their quote, outdated ones wait aside", async () => {
   open(
     {},
     page({
@@ -185,21 +186,31 @@ test("drafts show inline and in the list; model drafts are labelled, outdated on
           body: "Model note",
           author_kind: "reviewer_model",
           run_id: "run1",
+          evidence: "new three",
         }),
         comment({ comment_id: "c3", line: 3, body: "Stale note", outdated: true }),
         comment({ comment_id: "c4", line: 3, body: "Sent note", state: "submitted", review_id: "r1" }),
       ],
     }),
   );
-  await screen.findByText("new two");
-  const drafts = within(screen.getByRole("heading", { name: "Drafts" }).closest("div")!);
-  expect(drafts.getByText("Human note")).toBeInTheDocument();
-  expect(drafts.getAllByText("suggested by the review model")).toHaveLength(1);
-  expect(drafts.getByText(/outdated/)).toBeInTheDocument();
-  // Submitted comments live under their line only.
-  expect(drafts.queryByText("Sent note")).not.toBeInTheDocument();
-  expect(screen.getByText("Sent note")).toBeInTheDocument();
-  expect(screen.getByText(/2 drafts will be submitted; 1 outdated/)).toBeInTheDocument();
+  const diff = within(await screen.findByRole("region", { name: "Changes in src/app.py" }));
+  expect(diff.getByText("Human note")).toBeInTheDocument();
+  expect(diff.getByText("Model note")).toBeInTheDocument();
+  expect(diff.getByText("Sent note")).toBeInTheDocument();
+  // The model's quote, and who wrote what, in words.
+  expect(diff.getByText("Quoted code:").closest("p")).toHaveTextContent("Quoted code: new three");
+  expect(diff.getAllByText("review model")).toHaveLength(1);
+  // On an older commit: not under today's line, listed apart.
+  expect(diff.queryByText("Stale note")).not.toBeInTheDocument();
+  const files = within(screen.getByRole("navigation", { name: "Changed files" }));
+  expect(files.getByText("1 model")).toBeInTheDocument();
+  expect(files.getByText("1 yours")).toBeInTheDocument();
+
+  const form = within(screen.getByRole("form", { name: "Submit review" }));
+  expect(form.getByText(/go with it \(1 model, 1 yours\) · 1 outdated stays behind/)).toBeInTheDocument();
+  await userEvent.click(form.getByText("Outdated drafts (1)"));
+  expect(form.getByText("Stale note")).toBeVisible();
+  expect(form.getByText(/outdated: on an older commit/)).toBeInTheDocument();
 });
 
 test("a draft can be edited and discarded", async () => {
@@ -332,8 +343,8 @@ test("asking about a whole file sends no line", async () => {
   );
 });
 
-test("runs are listed with their summary as text; the button is disabled when the model is off", async () => {
-  const run: ReviewRun = {
+function run(overrides: Partial<ReviewRun> = {}): ReviewRun {
+  return {
     run_id: "run1",
     pr_number: 7,
     commit_sha: "abcdef1234567",
@@ -347,10 +358,16 @@ test("runs are listed with their summary as text; the button is disabled when th
     finished_at: null,
     units_total: 3,
     units_done: 3,
+    unverified_count: 0,
+    repeat_count: 0,
+    ...overrides,
   };
+}
+
+test("the latest run shows its summary as text; the button is disabled when the model is off", async () => {
   open(
     { "POST /api/tasks/t1/review/model-run": () => json(409, { detail: "the review model is not configured" }) },
-    page({ runs: [run] }),
+    page({ runs: [run()] }),
   );
   expect(await screen.findByText("<b>Looks fine</b>")).toBeInTheDocument();
   expect(screen.getByText("deepseek")).toBeInTheDocument();
@@ -361,23 +378,50 @@ test("runs are listed with their summary as text; the button is disabled when th
   expect(button).toBeDisabled();
 });
 
+test("a finished run counts what it drafted and left out; its reasons unfold; earlier runs fold away", async () => {
+  open(
+    {},
+    page({
+      runs: [
+        run({
+          summary: "Do not merge yet.\n\nThe commit is gone.\n\nNot reviewed: logo.png.",
+          comment_count: 5,
+          repeat_count: 1,
+          unverified_count: 2,
+          finished_at: "2026-11-21T12:09:00Z",
+        }),
+        run({ run_id: "run0", status: "failed", error: "the review model did not answer" }),
+      ],
+    }),
+  );
+  const model = within(await screen.findByRole("region", { name: "Model review" }));
+  const stat = (label: string) => model.getByText(label).closest("div");
+  expect(stat("drafted")).toHaveTextContent("5");
+  expect(stat("repeats dropped")).toHaveTextContent("1");
+  expect(stat("without proof")).toHaveTextContent("2");
+  expect(model.getByText(/took 9 min/)).toBeInTheDocument();
+  expect(model.getByText("Do not merge yet.")).toBeVisible();
+  expect(model.getByText("The commit is gone.")).not.toBeVisible();
+  await userEvent.click(model.getByText("Whole summary"));
+  expect(model.getByText("The commit is gone.")).toBeVisible();
+  expect(model.getByText("Not reviewed: logo.png.")).toBeVisible();
+
+  await userEvent.click(model.getByText("Earlier runs (1)"));
+  expect(model.getByText("the review model did not answer")).toBeVisible();
+});
+
 test("a running model review shows which file it reads", async () => {
-  const run: ReviewRun = {
+  const running = run({
     run_id: "run2",
-    pr_number: 7,
-    commit_sha: "abcdef1234567",
     model: "review",
     status: "running",
     summary: null,
-    error: null,
     comment_count: 1,
-    created_at: "2026-11-21T12:00:00Z",
     started_at: "2026-11-21T12:00:00Z",
-    finished_at: null,
     units_total: 4,
     units_done: 1,
-  };
-  open({}, page({ runs: [run] }));
+  });
+  open({}, page({ runs: [running] }));
   expect(await screen.findByText(/Reading file 2 of 3/)).toBeInTheDocument();
   expect(screen.getByText(/1 of 4 steps done/)).toBeInTheDocument();
   // One review at a time: the button waits for this one.
@@ -385,21 +429,16 @@ test("a running model review shows which file it reads", async () => {
 });
 
 test("the last step of a running review is the summary of the whole pull request", async () => {
-  const run: ReviewRun = {
+  const running = run({
     run_id: "run3",
-    pr_number: 7,
-    commit_sha: "abcdef1234567",
     model: "review",
     status: "running",
     summary: null,
-    error: null,
     comment_count: 4,
-    created_at: "2026-11-21T12:00:00Z",
     started_at: "2026-11-21T12:00:00Z",
-    finished_at: null,
     units_total: 4,
     units_done: 3,
-  };
-  open({}, page({ runs: [run] }));
+  });
+  open({}, page({ runs: [running] }));
   expect(await screen.findByText(/Writing the summary of the whole pull request/)).toBeInTheDocument();
 });

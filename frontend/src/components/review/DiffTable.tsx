@@ -12,6 +12,7 @@ import {
 } from "../../reviews";
 import { sessionPath } from "../sessions/SessionBits";
 import { CommentView } from "./CommentBits";
+import { DraftItem } from "./DraftItem";
 
 type Target = { side: CommentSide; no: number };
 type Open = { mode: "comment" | "consult"; target: Target | null } | null;
@@ -30,8 +31,8 @@ const describe = ({ side, no }: Target) => `${side === "LEFT" ? "old line" : "li
 
 /**
  * One file's unified diff, line by line. A line GitHub accepts a comment on
- * has buttons to draft one or to ask the agent; drafts and submitted comments
- * sit under their line.
+ * has buttons to draft one or to ask the agent; drafts (editable) and
+ * submitted comments sit under their line.
  */
 export function DiffTable({
   taskId,
@@ -49,10 +50,11 @@ export function DiffTable({
 
   return (
     <div className="cr-diff-wrap">
-      <div className="actions">
+      <div className="cr-pane-tools">
+        <p className="hint">Point at a changed line and press + to draft a comment on it.</p>
         <button
           type="button"
-          className="btn-sm"
+          className="btn-sm btn-ghost"
           onClick={() => setOpen({ mode: "consult", target: null })}
         >
           Ask the agent about this file
@@ -73,7 +75,7 @@ export function DiffTable({
                 : null;
             return (
               <Fragment key={index}>
-                <tr className={`cr-line cr-${line.kind}`}>
+                <tr className={`cr-line cr-${line.kind}${here.length > 0 ? " cr-hot" : ""}`}>
                   <td className="cr-no">{line.oldNo}</td>
                   <td className="cr-no">{line.newNo}</td>
                   <td className="cr-act">
@@ -108,9 +110,13 @@ export function DiffTable({
                 {(here.length > 0 || active) && target && (
                   <tr className="cr-inline">
                     <td colSpan={4}>
-                      {here.map((comment) => (
-                        <CommentView key={comment.comment_id} comment={comment} />
-                      ))}
+                      {here.map((comment) =>
+                        comment.state === "draft" ? (
+                          <DraftItem key={comment.comment_id} taskId={taskId} draft={comment} />
+                        ) : (
+                          <CommentView key={comment.comment_id} comment={comment} />
+                        ),
+                      )}
                       {active?.mode === "comment" && (
                         <CommentBox taskId={taskId} path={file.path} target={target} onClose={close} />
                       )}

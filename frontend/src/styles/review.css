@@ -159,36 +159,121 @@
 
 /* --- Code review of a task's pull request (views/ReviewView) ---------------- */
 
-.code-review .cr-layout {
+/* A workbench of three columns wants the whole width, not a task page's reading width. */
+.task-page.code-review {
+  max-width: none;
+}
+
+/* The header: everything about the pull request on one line. */
+.cr-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin: 0.25rem 0 1rem;
+}
+.cr-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.cr-facts dt {
+  margin-right: -0.7rem; /* "head" reads as one fact with its commit */
+}
+.cr-facts dd {
+  margin: 0;
+}
+
+/*
+ * The workbench: files, the diff, then the model and the verdict. The side
+ * panel drops below the diff on a narrower screen, the files above it on a phone.
+ */
+.cr-bench {
   display: grid;
-  grid-template-columns: 17rem minmax(0, 1fr);
+  grid-template-columns: 15rem minmax(0, 1fr) 21rem;
   gap: 1rem;
   align-items: start;
 }
-@media (max-width: 52rem) {
-  .code-review .cr-layout {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 80rem) {
+  .cr-bench {
+    grid-template-columns: 15rem minmax(0, 1fr);
+  }
+  /* Two classes: wins over the sticky rule below, whatever the order. */
+  .cr-bench .cr-side {
+    grid-column: 1 / -1;
+    position: static;
   }
 }
+@media (max-width: 52rem) {
+  .cr-bench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cr-bench .cr-files {
+    position: static;
+  }
+}
+
+/* Left: the files, with what is drafted on each. */
 .cr-files {
+  --card-pad: 0.5rem;
+  position: sticky;
+  top: calc(var(--topbar-height) + 1rem); /* below the sticky top bar */
+  gap: 0.25rem;
+}
+.cr-files .kicker {
+  margin: 0.25rem 0.5rem;
+}
+.cr-files ul {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 0.25rem;
+  gap: 0.15rem;
 }
-.cr-file {
+.cr-files .cr-file {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* one full-width column, not a centred one */
+  justify-items: start; /* a button centres its content; a file list reads from the left */
   gap: 0.1rem;
   width: 100%;
+  justify-self: stretch;
   text-align: left;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
 }
-.cr-file.active {
+.cr-files .cr-file > * {
+  max-width: 100%;
+}
+.cr-files .cr-file:hover {
   background: var(--surface-2);
-  border-color: var(--accent);
 }
-.cr-path {
+.cr-files .cr-file.active {
+  background: var(--surface-3);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.cr-dir {
+  font-size: 0.6875rem;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cr-name {
+  font-weight: 600;
   overflow-wrap: anywhere;
+}
+.cr-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 /* Counts carry a sign as well as a colour. */
 .cr-plus {
@@ -197,23 +282,65 @@
 .cr-minus {
   color: var(--bad);
 }
+.cr-count {
+  padding: 0 0.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 0.6875rem;
+}
+.cr-count-model {
+  color: var(--working);
+  background: rgb(110 164 237 / 0.14);
+}
 
+/* Middle: the file, its diff and the comments under their lines. */
 .cr-file-pane {
+  --card-pad: 0;
+  gap: 0;
   min-width: 0;
-  display: grid;
+  overflow: hidden;
+}
+.cr-file-pane > .empty {
+  margin: 1rem;
+}
+.cr-pane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.cr-pane-head h3 {
+  margin: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.cr-pane-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
   gap: 0.5rem;
+  padding: 0.35rem 0.9rem;
+  border-bottom: 1px solid var(--line-soft);
+}
+.cr-pane-tools .hint {
+  margin: 0;
+  color: var(--faint);
 }
 .cr-diff-wrap {
   overflow-x: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 0.25rem;
 }
 .cr-diff {
   border-collapse: collapse;
   width: 100%;
   font-family: var(--mono);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
+  line-height: 1.55;
 }
 .cr-diff td {
   padding: 0 0.4rem;
@@ -226,66 +353,231 @@
   user-select: none;
   width: 3rem;
 }
+/* The line's buttons show on hover or focus, so the code is not crowded by them. */
 .cr-act {
   white-space: nowrap;
   width: 4rem;
 }
-.cr-code code {
+.cr-act button {
+  opacity: 0;
+}
+.cr-line:hover .cr-act button,
+.cr-act button:focus-visible {
+  opacity: 1;
+}
+/* No hover on a touch screen: the buttons stay visible there. */
+@media (hover: none) {
+  .cr-act button {
+    opacity: 1;
+  }
+}
+/* Code in a diff or a quote is plain text, not the boxed inline code of prose. */
+.cr-code code,
+.cr-quote code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
 }
 tr.cr-add {
-  background: rgb(114 213 185 / 0.1);
+  background: rgb(114 213 185 / 0.09);
 }
 tr.cr-del {
-  background: rgb(242 114 136 / 0.1);
+  background: rgb(242 114 136 / 0.09);
 }
 tr.cr-hunk {
-  background: var(--surface-2);
-  color: var(--muted);
+  background: rgb(110 164 237 / 0.07);
+  color: var(--working);
 }
 tr.cr-note {
   color: var(--faint);
 }
+/* A line with comments under it. On the first cell: WebKit draws no shadow on a row. */
+tr.cr-hot > td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .cr-inline td {
   font-family: var(--sans);
-  background: var(--surface);
-  padding: 0.5rem 0.75rem;
+  background: var(--bg);
+  padding: 0.5rem 0.75rem 0.6rem 4.5rem;
 }
 .cr-box {
   display: grid;
   gap: 0.5rem;
   margin: 0.5rem 0;
 }
+
+/* A comment: the edge says who wrote it, the labels say it in words. */
 .cr-comment {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.55rem 0.7rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
   border-left: 3px solid var(--line-strong);
-  padding-left: 0.6rem;
-  margin: 0.4rem 0;
+  border-radius: var(--radius-sm);
+}
+.cr-comment + .cr-comment {
+  margin-top: 0.5rem;
+}
+.cr-comment-model {
+  border-left-color: var(--working);
 }
 .cr-labels {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 0.3rem;
+  align-items: center;
+  gap: 0.4rem;
+}
+.cr-labels .hint {
+  font-size: 0.75rem;
+}
+.chip.cr-by-model {
+  color: var(--working);
+  border-color: rgb(110 164 237 / 0.45);
 }
 .cr-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  margin: 0.25rem 0;
+  margin: 0;
 }
-.cr-drafts,
-.cr-runs {
+/* The code a model comment quotes. */
+.cr-quote {
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0 4px 4px 0;
+  background: var(--bg);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+/* Right: the model's review, then the verdict. Sticky, so both stay in reach. */
+.cr-side {
+  position: sticky;
+  top: calc(var(--topbar-height) + 1rem);
+  display: grid;
+  gap: 1rem;
+}
+.cr-side h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+.cr-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.cr-run-line {
+  margin: 0;
+  color: var(--faint);
+}
+.cr-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.4rem;
+  margin: 0;
+}
+.cr-stats div {
+  display: flex;
+  flex-direction: column-reverse; /* the number above its label */
+  padding: 0.4rem 0.5rem;
+  background: var(--bg);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+}
+.cr-stats dd {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.cr-stats dt {
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
+.cr-more summary,
+.cr-earlier summary {
+  cursor: pointer;
+  color: var(--working);
+  font-size: 0.8125rem;
+}
+.cr-more[open],
+.cr-earlier[open] {
+  display: grid;
+  gap: 0.5rem;
+}
+.cr-earlier ul,
+.cr-past {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 0.75rem;
+  gap: 0.5rem;
+  font-size: 0.8125rem;
 }
-.cr-events {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1rem;
-  border: 0;
-  padding: 0;
+.cr-progress {
   margin: 0;
+}
+.cr-place {
+  margin: 0 0 0.25rem;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The verdict as one switch of three. */
+.cr-submit > label {
+  display: block;
+}
+.cr-submit textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+}
+.cr-verdict {
+  display: inline-flex;
+  justify-self: start;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.cr-verdict label {
+  padding: 0.3rem 0.7rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--muted);
+  border-left: 1px solid var(--line);
+  cursor: pointer;
+}
+.cr-verdict label:first-of-type {
+  border-left: 0;
+}
+/* The radio stays in the page for keyboards and screen readers; its label is the switch. */
+.cr-verdict input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.cr-verdict label:has(input:checked) {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+.cr-verdict label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.cr-verdict .cr-verdict-request_changes:has(input:checked) {
+  background: rgb(242 114 136 / 0.16);
+  color: var(--error);
+}
+.cr-verdict .cr-verdict-approve:has(input:checked) {
+  background: rgb(114 213 185 / 0.16);
+  color: var(--done);
+}
+.cr-submit > .btn-primary {
+  justify-self: stretch;
 }

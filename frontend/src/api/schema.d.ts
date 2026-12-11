@@ -2048,6 +2048,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Evidence */
+            evidence: string | null;
             /** Line */
             line: number;
             /** Outdated */
@@ -3280,6 +3282,8 @@ export interface components {
             model: string;
             /** Pr Number */
             pr_number: number;
+            /** Repeat Count */
+            repeat_count: number;
             /** Run Id */
             run_id: string;
             /** Started At */
@@ -3291,6 +3295,8 @@ export interface components {
             units_done: number;
             /** Units Total */
             units_total: number | null;
+            /** Unverified Count */
+            unverified_count: number;
         };
         /**
          * RunStatus

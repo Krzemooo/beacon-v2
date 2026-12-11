@@ -35,6 +35,7 @@ from beacon.github.client import PrFile, ReviewCommentIn
 from beacon.review_model.answer import (
     Evidence,
     FinalAnswer,
+    ModelComment,
     UnitAnswer,
     checked,
     clean,
@@ -194,7 +195,7 @@ class TokenBudget:
 class UnitReview:
     path: str
     summary: str
-    comments: list[ReviewCommentIn]
+    comments: list[ModelComment]
     # Comments dropped because their quotes were not in the material.
     dropped_unverified: int
 
@@ -204,7 +205,7 @@ class FinalReview:
     summary: str
     # Positions in the kept comments of all units, in the order given.
     comments_to_drop: frozenset[int]
-    extra_comments: list[ReviewCommentIn]
+    extra_comments: list[ModelComment]
     dropped_unverified: int
 
 
@@ -281,7 +282,7 @@ async def consolidate(
         - budget.estimate(PULL_NOTE)
         - FRAMING_TOKENS
     )
-    comments = [comment for review in reviews for comment in review.comments]
+    comments = [kept.comment for review in reviews for kept in review.comments]
     material, numbered = _pull_material(files, units, reviews, room)
     text = await _ask(
         client,
@@ -365,7 +366,7 @@ def _pull_material(
         blocks.add(_one_line(f"{file.path} (+{file.additions} -{file.deletions}, {file.status})"))
     blocks.add("\n" + _heading("comments kept by the reviews of the files"))
     numbered: set[int] = set()
-    comments = (comment for review in reviews for comment in review.comments)
+    comments = (kept.comment for review in reviews for kept in review.comments)
     for number, comment in enumerate(comments, 1):
         if blocks.add(_numbered_comment(number, comment)):
             numbered.add(number)

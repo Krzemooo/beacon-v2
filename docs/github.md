@@ -80,12 +80,18 @@ GitHub.
 only; a machine or session token is refused). It answers 409 while GitHub is off, the task has no
 branch, or there is no pull request yet, and 502 with GitHub's reason when GitHub fails.
 
+The page is a workbench made for a wide screen: the changed files on the left (each with how many
+drafts the review model and you have on it), the selected file's diff in the middle with the
+comments under their lines, and on the right, always in reach, the model's latest review and your
+verdict. On a narrower screen the right column drops below the diff.
+
 - **Files and diff** come live from GitHub (at most 300 files; a larger pull request says it was
   cut). Binary files and very large diffs have no patch: open them on GitHub.
-- **Line comments** are drafts in Beacon until you submit them. A draft sits on a line of the
-  current head commit, on the old (`LEFT`) or new (`RIGHT`) side, and only on a line GitHub would
-  accept (inside the diff's hunks); anything else is refused with 422. When the agent pushes again,
-  older drafts are shown as outdated and are not submitted.
+- **Line comments** are drafts in Beacon until you submit them, edited or discarded where they sit.
+  A draft sits on a line of the current head commit, on the old (`LEFT`) or new (`RIGHT`) side, and
+  only on a line GitHub would accept (inside the diff's hunks); anything else is refused with 422.
+  When the agent pushes again, older drafts are outdated: they leave their line, wait under the
+  verdict in their own list and are not submitted.
 - **Submit** posts every current draft as one GitHub review: `COMMENT`, `REQUEST_CHANGES` or
   `APPROVE` (a comment or a change request needs some text or a draft). One submit per task at a
   time: a second one while the first talks to GitHub gets 409. If GitHub refuses, the review is
@@ -129,11 +135,12 @@ with an answer budget of 16384.
   its instructions. Lines that look like credentials are withheld, and a file holding a private key
   is not sent at all. Files that do not fit the token budget are skipped, and the run says which.
 - **Every comment must quote the code.** The model has to copy the line or lines its comment is
-  about from what it was shown; a comment whose quotes are not in that code is dropped, and the
-  summary says how many were. A comment must also sit on a line GitHub accepts. At most 50 comments
-  of 2,000 characters per file, and a summary of 4,000. Everything it writes is a draft marked
-  "suggested by the review model": you edit, discard or submit it. Model drafts have `@mentions`
-  defused when submitted.
+  about from what it was shown; a comment whose quotes are not in that code is dropped. The quote
+  that kept a comment is shown under it, and the run's card counts the comments drafted, the
+  repeats the last step dropped and the comments dropped without proof. A comment must also sit on
+  a line GitHub accepts. At most 50 comments of 2,000 characters per file, and a summary of 4,000:
+  its first paragraph is shown, the rest unfolds. Everything it writes is a draft marked "review
+  model": you edit, discard or submit it. Model drafts have `@mentions` defused when submitted.
 - **Running it again replaces the last review.** When a run finishes, the drafts of earlier runs
   that you never touched are discarded, so the list does not fill with repeats. A draft you
   edited stays, as do your own drafts. A run that fails keeps the earlier drafts.
@@ -144,9 +151,9 @@ with an answer budget of 16384.
 |---|---|
 | `tasks` | `repo`, `base_branch`, `work_branch` (all or none), `pr_number`, `pr_url`, `pr_state`, `pr_head_sha`, `pr_checked_at` |
 | `projects` | `review_guidelines` (at most 20,000 characters) |
-| `review_comments` | drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`) |
+| `review_comments` | drafts, submitted and discarded comments, with their commit, file, line, side and author (`human` or `reviewer_model`); a model's draft keeps the quote that proved it (`evidence`) |
 | `code_reviews` | each submit: event, body, state (`pending`, `submitted`, `failed`), GitHub's review id and link or the error |
-| `review_runs` | each model run: model, commit, status, steps done of steps in all, summary, error, number of drafts |
+| `review_runs` | each model run: model, commit, status, steps done of steps in all, summary, error, number of drafts, comments dropped without proof (`unverified_count`) and repeats dropped (`repeat_count`) |
 
 ## Known limits
 
