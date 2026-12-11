@@ -346,6 +346,42 @@ def test_the_chain_reviews_each_file_then_consolidates_the_pull_request(
     ]
 
 
+def test_a_finished_run_replaces_the_untouched_drafts_of_earlier_runs(
+    client: TestClient, on: Settings, fake_model: FakeOpenAI
+) -> None:
+    printed = on_app(12, "Log it instead.", "print(message)")
+    # The first run drafts two comments on the file, then fails at the summary.
+    start(client)
+    fake_model.script.append(answer("app: the greeting is printed.", [NAMING, printed]))
+    run_step(on, 0)
+    fake_model.down = True
+    run_step(on, 1)
+    assert [row.status for row in run_rows(on)] == ["failed"]
+    # The operator rewrites one of them and writes one of their own.
+    url = f"/api/tasks/{TASK}/review/comments"
+    (rewritten,) = [
+        c for c in client.get(f"/api/tasks/{TASK}/review").json()["comments"] if c["line"] == 12
+    ]
+    assert client.patch(f"{url}/{rewritten['comment_id']}", json={"body": "Use LOG."}).is_success
+    own = {"path": "src/app.py", "line": 10, "side": "RIGHT", "body": "Why hello?"}
+    assert client.post(url, json=own).status_code == 201
+
+    fake_model.down = False
+    start(client)
+    fake_model.script.extend([answer("app: again.", [NAMING]), answer("Fine.", [])])
+    run_chain(on)
+
+    assert [row.status for row in run_rows(on)] == ["failed", "done"]
+    assert sorted((d.author_kind, d.line, d.body, d.state) for d in draft_rows(on)) == [
+        ("human", 10, "Why hello?", "draft"),
+        # The first run's untouched draft gave way to the second run's.
+        ("reviewer_model", 11, "Name it greeting_line.", "discarded"),
+        ("reviewer_model", 11, "Name it greeting_line.", "draft"),
+        # Rewritten by the operator: theirs now, kept.
+        ("reviewer_model", 12, "Use LOG.", "draft"),
+    ]
+
+
 def test_a_pull_request_that_changes_mid_run_fails_the_run_and_keeps_the_drafts(
     client: TestClient, on: Settings, fake: FakeGitHub, fake_model: FakeOpenAI, pull: FakePull
 ) -> None:

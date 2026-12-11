@@ -23,8 +23,10 @@ Every step reads the head again: a pull request that changed during the
 review fails the run (``HEAD_MOVED``), because its drafts would anchor to
 code that is gone. A repository that cannot be downloaded is not a failure:
 its files are reviewed from their diff alone, and the summary says so.
-Drafts already stored stay when a later step fails. Nothing is submitted:
-the operator decides what reaches GitHub.
+Drafts already stored stay when a later step fails; a run that finishes
+discards the earlier runs' drafts the operator never touched, so running the
+review again does not pile up repeats. Nothing is submitted: the operator
+decides what reaches GitHub.
 
 One run per task at a time; each job runs once (no retry: a failed review
 says so, and the operator starts another). A run the worker lost (killed,

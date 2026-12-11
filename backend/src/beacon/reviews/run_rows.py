@@ -141,7 +141,9 @@ async def complete(
     db: AsyncSession, run_id: str, final: FinalReview, drafted: Drafted, skipped: list[str]
 ) -> None:
     """The consolidation's outcome: duplicates discarded, comments across
-    files added, the final summary, the run ``done``."""
+    files added, the final summary, the run ``done``. The drafts of earlier
+    runs that the operator never touched are discarded: this review
+    replaces them."""
     run = await running(db, run_id)
     if run is None:
         return
@@ -157,6 +159,19 @@ async def complete(
             )
             .values(state=CommentState.DISCARDED.value, updated_at=now)
         )
+    # An edit moves ``updated_at``, so an edited draft is the operator's now
+    # and stays, as do their own drafts and anything already submitted.
+    await db.execute(
+        update(ReviewComment)
+        .where(
+            ReviewComment.task_id == run.task_id,
+            ReviewComment.author_kind == CommentAuthor.MODEL.value,
+            ReviewComment.run_id != run.run_id,
+            ReviewComment.state == CommentState.DRAFT.value,
+            ReviewComment.updated_at == ReviewComment.created_at,
+        )
+        .values(state=CommentState.DISCARDED.value, updated_at=now)
+    )
     _add_drafts(db, run, final.extra_comments, now)
     await db.flush()
     kept = await db.scalar(

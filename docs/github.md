@@ -134,6 +134,9 @@ with an answer budget of 16384.
   of 2,000 characters per file, and a summary of 4,000. Everything it writes is a draft marked
   "suggested by the review model": you edit, discard or submit it. Model drafts have `@mentions`
   defused when submitted.
+- **Running it again replaces the last review.** When a run finishes, the drafts of earlier runs
+  that you never touched are discarded, so the list does not fill with repeats. A draft you
+  edited stays, as do your own drafts. A run that fails keeps the earlier drafts.
 
 ## Data
 
