@@ -103,6 +103,11 @@ hosted one): `BEACON_REVIEW_AI_BASE_URL`, `BEACON_REVIEW_AI_MODEL`, `BEACON_REVI
 12288 by default, at most a quarter of the context). **Run model review** queues it; one run per
 task at a time.
 
+A thinking model needs its thinking capped on the server, below `BEACON_REVIEW_AI_ANSWER_TOKENS`.
+Unbounded, it can think through the whole answer budget and stop before writing the JSON, which
+fails the run. With llama.cpp, set `reasoning-budget` in the model's preset, for example 10240
+with an answer budget of 16384.
+
 - **One changed file at a time, with the code around it.** For each changed file the model gets its
   diff (never cut), the whole file after the change (or the lines around the changes when it does
   not fit, and for docs and generated files), up to three of its tests, and the places in the
@@ -129,6 +134,9 @@ task at a time.
   of 2,000 characters per file, and a summary of 4,000. Everything it writes is a draft marked
   "suggested by the review model": you edit, discard or submit it. Model drafts have `@mentions`
   defused when submitted.
+- **Running it again replaces the last review.** When a run finishes, the drafts of earlier runs
+  that you never touched are discarded, so the list does not fill with repeats. A draft you
+  edited stays, as do your own drafts. A run that fails keeps the earlier drafts.
 
 ## Data
 

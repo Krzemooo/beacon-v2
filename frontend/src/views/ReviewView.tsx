@@ -237,8 +237,9 @@ function Runs({ taskId, runs }: { taskId: string; runs: ReviewRun[] }) {
     <div className="panel">
       <h2>Model review</h2>
       <p className="hint">
-        A separate model reads only the diff and the project's review guidelines and drafts
-        comments. It never submits anything.
+        A separate model reads each changed file with the code around it (the whole file, its
+        tests and its usages), then the whole pull request, and drafts comments that quote the
+        code they rely on. It never submits anything.
       </p>
       <div className="actions">
         <button
