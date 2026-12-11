@@ -281,7 +281,7 @@ function RunProgress({ run }: { run: ReviewRun }) {
   const files = run.units_total - 1;
   const step =
     run.units_done < files
-      ? `Reading file ${run.units_done + 1} of ${files}`
+      ? `Reading file ${run.units_done} of ${files}`
       : "Writing the summary of the whole pull request";
   return (
     <p className="hint cr-progress">

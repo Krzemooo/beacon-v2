@@ -167,7 +167,7 @@ def material_text(unit: ReviewUnit) -> str:
     return "\n\n".join(section.text for section in unit.sections)
 
 
-def quotable_lines(unit: ReviewUnit) -> set[str]:
+def code_lines(unit: ReviewUnit) -> set[str]:
     """Every line of code the unit shows, as ``normalise`` leaves it: without
     its reference (``R12``, ``L3``, ``12|``) and the diff's marker. Headings,
     hunk headers and empty lines are not code."""
@@ -185,7 +185,7 @@ def normalise(code: str) -> str:
     """``code`` as two copies of the same line compare equal: no spacing at
     the ends, one space for every run of spaces and tabs inside, and without
     the invisible character the fence puts into ``<<``."""
-    return " ".join(code.replace(_ZERO_WIDTH_SPACE, "").split())
+    return code.replace(_ZERO_WIDTH_SPACE, "").strip()
 
 
 def evidence_keys(quote: str) -> set[str]:

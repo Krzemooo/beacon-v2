@@ -297,5 +297,4 @@ async def start_model_run(
     comments, the operator decides what to submit. 409 when the review model
     or GitHub is off, there is no pull request, or a run is already open."""
     run: ReviewRun = await jobs.start_run(db, actor, task_id, settings=settings)
-    await db.commit()
     return RunOut.model_validate(run)
