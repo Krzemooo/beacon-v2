@@ -3287,6 +3287,10 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             /** Summary */
             summary: string | null;
+            /** Units Done */
+            units_done: number;
+            /** Units Total */
+            units_total: number | null;
         };
         /**
          * RunStatus

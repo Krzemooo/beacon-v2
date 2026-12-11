@@ -345,6 +345,8 @@ test("runs are listed with their summary as text; the button is disabled when th
     created_at: "2026-11-21T12:00:00Z",
     started_at: null,
     finished_at: null,
+    units_total: 3,
+    units_done: 3,
   };
   open(
     { "POST /api/tasks/t1/review/model-run": () => json(409, { detail: "the review model is not configured" }) },
@@ -357,4 +359,47 @@ test("runs are listed with their summary as text; the button is disabled when th
   await userEvent.click(button);
   expect(await screen.findByText(/the review model is not configured/)).toBeInTheDocument();
   expect(button).toBeDisabled();
+});
+
+test("a running model review shows which file it reads", async () => {
+  const run: ReviewRun = {
+    run_id: "run2",
+    pr_number: 7,
+    commit_sha: "abcdef1234567",
+    model: "review",
+    status: "running",
+    summary: null,
+    error: null,
+    comment_count: 1,
+    created_at: "2026-11-21T12:00:00Z",
+    started_at: "2026-11-21T12:00:00Z",
+    finished_at: null,
+    units_total: 4,
+    units_done: 1,
+  };
+  open({}, page({ runs: [run] }));
+  expect(await screen.findByText(/Reading file 2 of 3/)).toBeInTheDocument();
+  expect(screen.getByText(/1 of 4 steps done/)).toBeInTheDocument();
+  // One review at a time: the button waits for this one.
+  expect(screen.getByRole("button", { name: "Run model review" })).toBeDisabled();
+});
+
+test("the last step of a running review is the summary of the whole pull request", async () => {
+  const run: ReviewRun = {
+    run_id: "run3",
+    pr_number: 7,
+    commit_sha: "abcdef1234567",
+    model: "review",
+    status: "running",
+    summary: null,
+    error: null,
+    comment_count: 4,
+    created_at: "2026-11-21T12:00:00Z",
+    started_at: "2026-11-21T12:00:00Z",
+    finished_at: null,
+    units_total: 4,
+    units_done: 3,
+  };
+  open({}, page({ runs: [run] }));
+  expect(await screen.findByText(/Writing the summary of the whole pull request/)).toBeInTheDocument();
 });

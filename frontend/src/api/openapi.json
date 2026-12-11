@@ -5318,6 +5318,21 @@
               }
             ],
             "title": "Summary"
+          },
+          "units_done": {
+            "title": "Units Done",
+            "type": "integer"
+          },
+          "units_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Units Total"
           }
         },
         "required": [
@@ -5329,6 +5344,8 @@
           "summary",
           "error",
           "comment_count",
+          "units_total",
+          "units_done",
           "created_at",
           "started_at",
           "finished_at"

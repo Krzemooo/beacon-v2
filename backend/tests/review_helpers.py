@@ -2,6 +2,8 @@
 request on the fake GitHub, and a logged-in panel whose GitHub client talks
 to that fake."""
 
+import io
+import tarfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -40,6 +42,36 @@ APP_PATCH = """\
 +    print(message)
      return name
  """
+# src/app.py after the change: APP_PATCH's lines 10-14, and what is above them.
+APP_SOURCE = '''\
+"""Greetings."""
+
+import logging
+
+LOG = logging.getLogger(__name__)
+
+
+
+def greet(name):
+    greeting = "hello"
+    message = f"{greeting}, {name}"
+    print(message)
+    return name
+
+'''
+
+
+def repo_archive(files: dict[str, str]) -> bytes:
+    """GitHub's tarball of a repository holding ``files``: everything under
+    one top-level directory."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+        for path, text in files.items():
+            data = text.encode()
+            info = tarfile.TarInfo(f"acme-widgets-0a1b2c3/{path}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return raw.getvalue()
 
 
 def github_on(base: Settings, key_pair: tuple[bytes, bytes], tmp_path: Path) -> Settings:
