@@ -31,11 +31,14 @@ function TaskReply({ task }: { task: TaskDetail }) {
   const attempts = useTaskAssignments(task.task_id).data;
   const live = task.assignment?.session_id;
   const sessionId = live ?? attempts?.[0]?.session_id;
-  const status = useSessions().data?.find((s) => s.session_id === sessionId)?.status;
+  const status = useSessions().data?.find(
+    (s) => s.session_id === sessionId,
+  )?.status;
   if (!sessionId) return null;
   const context = live ? undefined : (
     <>
-      Goes to the session of the latest attempt: <Link to={sessionPath(sessionId)}>{sessionId}</Link>.
+      Goes to the session of the latest attempt:{" "}
+      <Link to={sessionPath(sessionId)}>{sessionId}</Link>.
     </>
   );
   return <ReplyCard sessionId={sessionId} status={status} context={context} />;
@@ -60,77 +63,127 @@ export function TaskDetailView() {
 
 function Detail({ task }: { task: TaskDetail }) {
   const [editing, setEditing] = useState(false);
-  const slug = useProjects().data?.find((p) => p.project_id === task.project_id)?.slug;
+  const slug = useProjects().data?.find(
+    (p) => p.project_id === task.project_id,
+  )?.slug;
 
   return (
-    <section className="task-page">
+    <section className="task-page task-detail">
       <Link className="task-back" to="/tasks">
         ← Back to tasks
       </Link>
-      <div className="bar">
-        <h2>{task.title}</h2>
-        <TaskStatusChip status={task.status} />
-        <span className="spacer" />
-        {!editing && (
-          <button type="button" onClick={() => setEditing(true)}>
-            Edit
-          </button>
-        )}
-      </div>
+      <header className={`panel task-hero hero-${task.status}`}>
+        <div className="bar">
+          <h2>{task.title}</h2>
+          <TaskStatusChip status={task.status} />
+          <span className="spacer" />
+          {!editing && (
+            <button type="button" onClick={() => setEditing(true)}>
+              Edit
+            </button>
+          )}
+        </div>
+        <Facts task={task} project={slug} />
+      </header>
       {editing && (
-        <TaskForm task={task} onDone={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        <TaskForm
+          task={task}
+          onDone={() => setEditing(false)}
+          onCancel={() => setEditing(false)}
+        />
       )}
-      <dl className="facts task-facts">
+      {/* What the task is about on the left, what you can do with it on the right;
+          the right column drops below on a narrower screen. */}
+      <div className="task-layout">
+        <div className="task-main">
+          <div className="task-texts">
+            <div className="panel task-text task-brief">
+              <h2>Brief</h2>
+              <MarkdownText text={task.brief} />
+              {task.acceptance && (
+                <div className="task-acceptance">
+                  <h2>Acceptance criteria</h2>
+                  <MarkdownText text={task.acceptance} />
+                </div>
+              )}
+            </div>
+            {task.result?.trim() && (
+              <div className="panel task-text task-result">
+                <h2>Result</h2>
+                <p className="hint">
+                  Written by the session or a human; formatted as Markdown, with
+                  the raw text under Show raw text.
+                </p>
+                <MarkdownText text={task.result} />
+              </div>
+            )}
+          </div>
+          <TaskReply task={task} />
+        </div>
+        <div className="task-side">
+          <StatusActions task={task} />
+          <Branch task={task} />
+          <Lease task={task} />
+          <Grants task={task} />
+          <History taskId={task.task_id} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The task's facts as tiles, each in a colour of its own (decoration: every
+ * tile says in words what it is). */
+function Facts({
+  task,
+  project,
+}: {
+  task: TaskDetail;
+  project: string | undefined;
+}) {
+  const spent = task.attempts >= task.max_attempts;
+  const share =
+    task.max_attempts > 0
+      ? Math.min(100, (100 * task.attempts) / task.max_attempts)
+      : 0;
+  return (
+    <dl className="task-stats">
+      <div className="stat-project">
         <dt>Project</dt>
-        <dd>{slug ?? (task.project_id ? task.project_id : "any")}</dd>
+        <dd>{project ?? (task.project_id ? task.project_id : "any")}</dd>
+      </div>
+      <div className="stat-machine">
         <dt>Machine</dt>
         <dd>{task.machine ?? "any"}</dd>
+      </div>
+      <div className="stat-priority">
         <dt>Priority</dt>
         <dd>{task.priority}</dd>
+      </div>
+      <div className={spent ? "stat-attempts stat-spent" : "stat-attempts"}>
         <dt>Attempts</dt>
         <dd>
           {task.attempts}/{task.max_attempts}
+          <span className="meter">
+            <span style={{ width: `${share}%` }} />
+          </span>
         </dd>
-        {task.depends_on && (
-          <>
-            <dt>Depends on</dt>
-            <dd>
-              <Link to={`/tasks/${task.depends_on}`}>{task.depends_on}</Link>
-            </dd>
-          </>
-        )}
+      </div>
+      {task.depends_on && (
+        <div className="stat-depends">
+          <dt>Depends on</dt>
+          <dd>
+            <Link to={`/tasks/${task.depends_on}`}>{task.depends_on}</Link>
+          </dd>
+        </div>
+      )}
+      <div className="stat-created">
         <dt>Created</dt>
         <dd>
           {ago(task.created_at)} ago by {task.created_by_kind}
         </dd>
-      </dl>
-      <Branch task={task} />
-      <Lease task={task} />
-      <TaskReply task={task} />
-      <Grants task={task} />
-      <div className="panel">
-        <h2>Brief</h2>
-        <MarkdownText text={task.brief} />
-        {task.acceptance && (
-          <>
-            <h2>Acceptance criteria</h2>
-            <MarkdownText text={task.acceptance} />
-          </>
-        )}
       </div>
-      {task.result?.trim() && (
-        <div className="panel">
-          <h2>Result</h2>
-          <p className="hint">
-            Written by the session or a human; formatted as Markdown, with the raw text under Show
-            raw text.
-          </p>
-          <MarkdownText text={task.result} />
-        </div>
-      )}
-      <StatusActions task={task} />
-      <History taskId={task.task_id} />
-    </section>
+    </dl>
   );
 }
 
@@ -138,9 +191,9 @@ function Detail({ task }: { task: TaskDetail }) {
 function Branch({ task }: { task: TaskDetail }) {
   if (!task.work_branch) return null;
   return (
-    <div className="panel">
+    <div className="panel task-branch">
       <h2>Branch and pull request</h2>
-      <dl className="facts task-facts">
+      <dl className="facts">
         <dt>Repository</dt>
         <dd className="mono">{task.repo}</dd>
         <dt>Branch</dt>
@@ -152,11 +205,18 @@ function Branch({ task }: { task: TaskDetail }) {
           {task.pr_number === null ? (
             "none yet"
           ) : (
-            <PullRequestLink number={task.pr_number} url={task.pr_url} state={task.pr_state} />
+            <PullRequestLink
+              number={task.pr_number}
+              url={task.pr_url}
+              state={task.pr_state}
+            />
           )}
         </dd>
       </dl>
-      <Link className="btn" to={`/tasks/${encodeURIComponent(task.task_id)}/review`}>
+      <Link
+        className="btn"
+        to={`/tasks/${encodeURIComponent(task.task_id)}/review`}
+      >
         Review
       </Link>
     </div>
@@ -167,7 +227,9 @@ function Lease({ task }: { task: TaskDetail }) {
   const refresh = useRefreshTasks();
   const now = useNow();
   const [assigning, setAssigning] = useState(false);
-  const session = useSessions().data?.find((s) => s.session_id === task.assignment?.session_id);
+  const session = useSessions().data?.find(
+    (s) => s.session_id === task.assignment?.session_id,
+  );
   const release = useMutation({
     mutationFn: () => api.releaseTask(task.task_id),
     onSuccess: refresh,
@@ -177,12 +239,16 @@ function Lease({ task }: { task: TaskDetail }) {
   if (!lease) {
     if (task.status !== "queued") return null;
     return (
-      <div className="panel">
+      <div className="panel task-lease">
         <h2>Not assigned</h2>
         {assigning ? (
           <AssignDialog task={task} onClose={() => setAssigning(false)} />
         ) : (
-          <button type="button" className="btn-primary" onClick={() => setAssigning(true)}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => setAssigning(true)}
+          >
             Assign to a session
           </button>
         )}
@@ -190,7 +256,7 @@ function Lease({ task }: { task: TaskDetail }) {
     );
   }
   return (
-    <div className="panel">
+    <div className="panel task-lease">
       <h2>Held by a session</h2>
       <p className="held-line">
         {session ? <StatusPill status={session.status} /> : null}
@@ -199,22 +265,31 @@ function Lease({ task }: { task: TaskDetail }) {
           <Link className="mono" to={sessionPath(lease.session_id)}>
             {lease.session_id}
           </Link>{" "}
-          on {lease.machine}, claimed{" "}
-          {ago(lease.claimed_at, now)} ago
+          on {lease.machine}, claimed {ago(lease.claimed_at, now)} ago
         </span>
       </p>
       {lease.brief_pending && (
         <p className="hint">
-          Brief pending delivery: it reaches the session at its next SessionStart or Stop.
+          Brief pending delivery: it reaches the session at its next
+          SessionStart or Stop.
         </p>
       )}
-      {lease.delivered_at && <p className="hint">Brief delivered {ago(lease.delivered_at, now)} ago.</p>}
+      {lease.delivered_at && (
+        <p className="hint">
+          Brief delivered {ago(lease.delivered_at, now)} ago.
+        </p>
+      )}
       {lease.lease_expires_at && (
         <p className="hint">
-          Lease runs out in {countdown(lease.lease_expires_at, now)} unless the session reports.
+          Lease runs out in {countdown(lease.lease_expires_at, now)} unless the
+          session reports.
         </p>
       )}
-      <button type="button" disabled={release.isPending} onClick={() => release.mutate()}>
+      <button
+        type="button"
+        disabled={release.isPending}
+        onClick={() => release.mutate()}
+      >
         Release
       </button>
       {release.error && <p role="alert">{release.error.message}</p>}
@@ -227,7 +302,10 @@ function Grants({ task }: { task: TaskDetail }) {
   const now = useNow();
   const tools = task.permitted_tools ?? [];
   const [tool, setTool] = useState(tools[0] ?? "");
-  const grant = useMutation({ mutationFn: () => api.grantTool(task.task_id, tool), onSuccess: refresh });
+  const grant = useMutation({
+    mutationFn: () => api.grantTool(task.task_id, tool),
+    onSuccess: refresh,
+  });
   const revoke = useMutation({
     mutationFn: (grantId: string) => api.revokeGrant(task.task_id, grantId),
     onSuccess: refresh,
@@ -236,16 +314,20 @@ function Grants({ task }: { task: TaskDetail }) {
   const error = grant.error ?? revoke.error;
 
   return (
-    <div className="panel">
+    <div className="panel task-grants">
       <h2>Tool grants</h2>
       {task.grants.length === 0 ? (
-        <p className="empty">No live grants: the session asks before using any tool.</p>
+        <p className="empty">
+          No live grants: the session asks before using any tool.
+        </p>
       ) : (
         <ul className="grant-list">
           {task.grants.map((g) => (
             <li key={g.grant_id}>
-              <span className="chip chip-tool">{g.tool}</span> {countdown(g.expires_at, now)} left
-              ({g.reason === "assignment" ? "made at assign" : "answered by you"}){" "}
+              <span className="chip chip-tool">{g.tool}</span>{" "}
+              {countdown(g.expires_at, now)} left (
+              {g.reason === "assignment" ? "made at assign" : "answered by you"}
+              ){" "}
               <button
                 type="button"
                 className="btn-sm btn-ghost"
@@ -279,8 +361,8 @@ function Grants({ task }: { task: TaskDetail }) {
           Allow for a while
         </button>
         <span className="hint">
-          Lets the session's next requests for this tool through, not a prompt already on its
-          screen.
+          Lets the session's next requests for this tool through, not a prompt
+          already on its screen.
         </span>
       </form>
       {error && <p role="alert">{error.message}</p>}
@@ -303,12 +385,16 @@ function StatusActions({ task }: { task: TaskDetail }) {
   if (moves.length === 0) return null;
 
   return (
-    <div className="panel">
+    <div className="panel task-move">
       <h2>Move</h2>
       <div className="row-form">
         <label>
           Result note (optional)
-          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={8000} />
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={8000}
+          />
         </label>
         {moves.map((status) => (
           <button
@@ -338,24 +424,26 @@ function History({ taskId }: { taskId: string }) {
   const rows = query.data ?? [];
   if (rows.length === 0) return null;
   return (
-    <div className="panel">
+    <div className="panel task-attempts">
       <h2>Attempts</h2>
-      <div className="table-wrap">
-        <table>
-          <tbody>
-            {rows.map((a) => (
-              <tr key={a.assignment_id}>
-                <td className="mono">
-                  <Link to={sessionPath(a.session_id)}>{a.session_id}</Link>
-                </td>
-                <td>{a.machine}</td>
-                <td>{ago(a.claimed_at)} ago</td>
-                <td>{a.outcome ?? "live"}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ol className="attempt-list">
+        {rows.map((a) => {
+          const outcome = a.outcome ?? "live";
+          return (
+            <li key={a.assignment_id}>
+              <span className={`chip attempt-chip attempt-${outcome}`}>
+                {outcome.replace("_", " ")}
+              </span>
+              <Link className="mono" to={sessionPath(a.session_id)}>
+                {a.session_id}
+              </Link>
+              <span className="meta">
+                {a.machine} · {ago(a.claimed_at)} ago
+              </span>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
