@@ -14,8 +14,11 @@
 .lanes {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  /* Fill the window under the top bar so each lane scrolls on its own. */
-  height: calc(100vh - var(--topbar-height) - 3.25rem);
+  /* Fill the window under the top bar so each lane scrolls on its own. The
+     height includes the frame's border, and 1px is the top bar's bottom
+     border: without them the page scrolls 3px past its end. */
+  box-sizing: border-box;
+  height: calc(100vh - var(--topbar-height) - 1px - 3.25rem);
   min-height: 26rem;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -30,7 +33,7 @@
   margin-bottom: 0.5rem;
 }
 .board-toolbar + .lanes {
-  height: calc(100vh - var(--topbar-height) - 5.75rem);
+  height: calc(100vh - var(--topbar-height) - 1px - 5.75rem);
 }
 .lane {
   display: flex;

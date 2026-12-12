@@ -1075,6 +1075,10 @@
 
   /* --- Copy (components/CopyButton.tsx) ----------------------------------------- */
   .copy {
+    /* The button's .visually-hidden name is absolutely positioned: without a
+       positioned ancestor inside a scrolling list (a task lane) it is placed
+       against the page and stretches it far below its end. */
+    position: relative;
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
