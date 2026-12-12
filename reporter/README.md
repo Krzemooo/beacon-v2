@@ -270,7 +270,10 @@ A session sees and takes the queued tasks the operator pinned to its machine wit
 `task_claim` (offered when the server's briefs are on; `task_claim` returns the brief). A session
 that holds a task reports back with `task_report` (`outcome`: `done`, `blocked` or `failed`, plus a
 short `result`). Reporting needs the session id and acts only on the task that session holds; it
-takes no task id, so a session cannot see or touch other work.
+takes no task id, so a session cannot see or touch other work. A session that finds work outside
+its task files it with `task_create` (`title`, `brief`, optional `acceptance`; offered when briefs
+are on): it lands on the operator's board in the session's project, unassigned, and no session can
+claim it.
 
 To check the endpoint by hand (stateless, so no `initialize` is needed first):
 

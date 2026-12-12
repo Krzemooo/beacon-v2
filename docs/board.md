@@ -219,7 +219,7 @@ It lets the session's next requests for that tool through.
 ## What workers may do through MCP
 
 Beacon v1 kept worker sessions blind to the board: a session that could list tasks could also see
-everyone else's work. v2 gives a session three tools and keeps that property:
+everyone else's work. v2 gives a session four tools and keeps that property:
 
 - **`task_list`** lists the queued tasks the operator **pinned to the caller's machine**, best
   first (title, priority, project, dependency, attempts, and whether the session may claim it). It
@@ -232,9 +232,12 @@ everyone else's work. v2 gives a session three tools and keeps that property:
   "no task", exactly like an id that does not exist. A task with permitted tools cannot be
   claimed: handing out tools stays with the operator.
 - **`task_report`** reports on the caller's own task.
+- **`task_create`** files a new task for work the session found outside its own (a bug next to
+  its change, a missing test). See [Tasks a session files](#tasks-a-session-files).
 
-`task_list` and `task_claim` are offered only when briefs are on (`BEACON_DIRECTIVES_ENABLED`),
-because a claim hands a brief over. Work not pinned to a machine is handed out by you or by the
+`task_list`, `task_claim` and `task_create` are offered only when briefs are on
+(`BEACON_DIRECTIVES_ENABLED`): a claim hands a brief over, and a filed task only makes sense on a
+board that hands work out. Work not pinned to a machine is handed out by you or by the
 orchestrator, never taken by a session.
 
 `task_report`:
@@ -248,10 +251,33 @@ orchestrator, never taken by a session.
 
 Every call is audited as `mcp.<tool>`; a claim also writes `task.claim`.
 
+### Tasks a session files
+
+A session that runs into work outside its task files it with `task_create` instead of doing it
+or forgetting it. The session decides only what the task says (`title`, `brief`, optional
+`acceptance`); everything that decides who runs it, and with what, stays with you. Every brief
+Beacon delivers (by a hook or `task_claim`) points the session at `task_create` for such work,
+next to the `task_report` line.
+
+The rules:
+
+- it needs the session principal, and the task goes to **that session's project** (a session
+  with no project is refused) and the session's repository; there is no project argument;
+- it is `queued`, **pinned to no machine**, so `task_list` never shows it and no session can
+  claim it; it has no permitted tools and priority 0. It waits on the board until you (or the
+  orchestrator) assign it, edit it or cancel it. Read its brief before you assign it: it was
+  written by an agent, not by you;
+- Beacon appends a note to the brief naming the session and the task it held at the time, so
+  the work can be traced back. The agent's own brief is limited to 5,500 characters to leave
+  room for it;
+- `created_by_kind` is `session`, the audit row is `task.create` stamped with the session;
+- one session may file `BEACON_TASK_CREATE_PER_HOUR` (10) tasks an hour; more are refused.
+
 ## Audit
 
-Every write is one `audit` row stamped with its principal: `task.create`, `task.update`,
-`task.assign`, `task.claim` (the session), `task.release`, `task.status`, `task.grant`,
-`task.grant_revoke`, `task.report` (the session), `task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
+Every write is one `audit` row stamped with its principal: `task.create` (you, the orchestrator,
+or a session filing a task), `task.update`, `task.assign`, `task.claim` (the session),
+`task.release`, `task.status`, `task.grant`, `task.grant_revoke`, `task.report` (the session),
+`task.deliver` and `task.sweep` (`system`). Replies: `session.message` and
 `session.message_cancel` (you), `session.message_deliver` (`system`), each naming the session and
 the message, never the text.

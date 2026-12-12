@@ -1,4 +1,5 @@
-"""The Board's MCP tools: ``task_list``, ``task_claim`` and ``task_report``.
+"""The Board's MCP tools: ``task_list``, ``task_claim``, ``task_report`` and
+``task_create``.
 
 v1 gave worker sessions no way to talk to the board at all ("workers are
 blind"), because a session that could list tasks could also see everyone
@@ -20,7 +21,13 @@ mattered:
   has **no task argument**: it acts on the caller's own live lease and nothing
   else. A session that lost its lease (released, swept) holds nothing and is
   refused;
-* every call is audited (``mcp.<tool>`` plus ``task.claim`` / ``task.report``).
+* ``task_create`` lets a session file work it found outside its own task.
+  It says only what the task is (title, brief, acceptance); the task lands
+  queued in the session's project, pinned to no machine, so no session can
+  claim it and the operator decides who does it (``service.file_task``).
+  Rate-limited per session, and offered only when the board is on;
+* every call is audited (``mcp.<tool>`` plus ``task.claim`` / ``task.report``
+  / ``task.create``).
 """
 
 from typing import Annotated, Literal
@@ -44,6 +51,12 @@ CLAIM_BUDGET = 10_000
 
 def board_is_on(settings: Settings) -> bool:
     return settings.directives_enabled
+
+
+class CreatedTask(BaseModel):
+    task_id: str
+    # Always `queued`: the operator decides who works on it.
+    status: str
 
 
 class TaskReport(BaseModel):
@@ -175,3 +188,34 @@ async def task_report(
         # audit row says "denied".
         raise ToolRefused(exc.message) from None
     return TaskReport(task_id=task.task_id, status=task.status.value)
+
+
+@tool("task_create", requires="session", enabled=board_is_on)
+async def task_create(
+    call: ToolCall,
+    title: Annotated[service.Title, Field(description="One line naming the work.")],
+    brief: Annotated[
+        service.FiledBrief,
+        Field(
+            description=(
+                "Everything another agent needs to do the work without your context: what you "
+                "found, where (files, symbols), and why it matters. "
+                f"At most {service.MAX_FILED_BRIEF} characters."
+            )
+        ),
+    ],
+    acceptance: Annotated[
+        service.Acceptance | None,
+        Field(description="How a reviewer can tell the work is done, e.g. a test that passes."),
+    ] = None,
+) -> CreatedTask:
+    """File a new task for work you found that is outside the task you are
+    doing: a bug next to your change, a missing test, a needed follow-up. It
+    goes on the operator's board in this session's project, unassigned; it is
+    not yours, and no session can claim it. Carry on with your own task."""
+    try:
+        filed = service.FiledTask(title=title, brief=brief, acceptance=acceptance)
+        task = await service.file_task(call.db, call.principal, filed, settings=call.settings)
+    except DomainError as exc:
+        raise ToolRefused(exc.message) from None
+    return CreatedTask(task_id=task.task_id, status=task.status.value)

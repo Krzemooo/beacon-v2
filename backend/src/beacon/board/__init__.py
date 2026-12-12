@@ -9,7 +9,8 @@
 * ``grants.py``: tool grants, allow-only and short-lived.
 * ``hookout.py``: the two hook-response contributors.
 * ``sweep.py``: the lease sweep job.
-* ``mcp_tools.py``: the ``task_list``, ``task_claim`` and ``task_report`` MCP tools.
+* ``mcp_tools.py``: the ``task_list``, ``task_claim``, ``task_report`` and
+  ``task_create`` MCP tools.
 
 Design and safety notes: ``docs/board.md``.
 """

@@ -1,8 +1,9 @@
 """The Board's domain services: every write to tasks and their leases.
 
-The REST routes, the MCP ``task_report`` tool, the lease sweep and (in a
-later package) confirmed chat actions all call these functions, so each rule
-lives in exactly one place. Like ``beacon.projects``, every function:
+The REST routes, the MCP tools (``task_claim``, ``task_report``,
+``task_create``), the lease sweep and (in a later package) confirmed chat
+actions all call these functions, so each rule lives in exactly one place.
+Like ``beacon.projects``, every function:
 
 * takes the acting ``Principal`` and refuses actors that may not do this;
 * raises a ``DomainError`` (``NotFound``, ``Conflict``, ``Forbidden``,
@@ -23,7 +24,7 @@ from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
-from sqlalchemy import case, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,7 +44,7 @@ from beacon.domain.tasks import (
     AssignmentOutcome,
     TaskStatus,
 )
-from beacon.errors import Conflict, Forbidden, Invalid, NotFound
+from beacon.errors import Conflict, Forbidden, Invalid, NotFound, TooManyRequests
 from beacon.ids import new_id
 from beacon.models import AgentSession, Assignment, Directive, Project, Task, ToolGrant
 from beacon.realtime.bus import notify
@@ -54,9 +55,13 @@ MAX_TITLE = 200
 MAX_BRIEF = 6000
 MAX_ACCEPTANCE = 2000
 MAX_RESULT = 8000
+# A session's brief leaves room for the note Beacon appends to it
+# (_filed_note): under 300 characters with the longest session id.
+MAX_FILED_BRIEF = MAX_BRIEF - 500
 
 # Who may change the board. Machines and sessions may not: a session's only
-# write is reporting on its own task (report_result).
+# writes are reporting on its own task (report_result) and filing a new one
+# for the operator to judge (file_task), each with its own narrow rules.
 BOARD_ACTORS = frozenset({"human", "orchestrator", "policy", "system"})
 
 
@@ -83,6 +88,9 @@ def _brief_not_blank(value: str) -> str:
 # TaskPatch share the same rules by sharing the type.
 Title = Annotated[str, Field(min_length=1, max_length=MAX_TITLE), AfterValidator(_title_not_blank)]
 Brief = Annotated[str, Field(min_length=1, max_length=MAX_BRIEF), AfterValidator(_brief_not_blank)]
+FiledBrief = Annotated[
+    str, Field(min_length=1, max_length=MAX_FILED_BRIEF), AfterValidator(_brief_not_blank)
+]
 Acceptance = Annotated[str, Field(max_length=MAX_ACCEPTANCE)]
 Priority = Annotated[int, Field(ge=-1000, le=1000)]
 MaxAttempts = Annotated[int, Field(ge=1, le=20)]
@@ -139,6 +147,18 @@ class TaskPatch(BaseModel):
     # branch it was told to work on must stay the task's branch.
     repo: Repo | None = None
     base_branch: Branch | None = None
+
+
+class FiledTask(BaseModel):
+    """What a session says about a task it files (MCP ``task_create``). Only
+    the content: who runs it, where and with what is decided in ``file_task``,
+    not by the session."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Title
+    brief: FiledBrief
+    acceptance: Acceptance | None = None
 
 
 # Fields that may not be cleared with null.
@@ -239,6 +259,93 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
     """
     _check_actor(actor)
     _check_tools_actor(actor, spec.permitted_tools)
+    task = await _insert_task(db, actor, spec)
+    audit.record(db, actor, "task.create", target=task.task_id, payload=spec.model_dump())
+    await announce(db, task)
+    return task
+
+
+async def file_task(
+    db: AsyncSession, session: Principal, filed: FiledTask, *, settings: Settings
+) -> Task:
+    """A session files a task for work it found outside its own (MCP
+    ``task_create``): a bug next to the code it changes, a missing test.
+
+    The session chooses only what the task says. Who runs it, and with what,
+    stays with the operator: the task is queued in the session's own project
+    and repository, pinned to no machine (only pinned tasks can be claimed,
+    so no session can take it), with no tool grants and the default
+    priority. A human or the orchestrator reads it on the board, then
+    assigns or cancels it. The brief ends with a note naming the session
+    and the task it held, if any.
+
+    Raises:
+        Forbidden: not a session, or a session that belongs to no project.
+        TooManyRequests: this session filed ``task_create_per_hour`` tasks
+            in the last hour.
+    """
+    if session.kind != "session" or session.session_id is None:
+        raise Forbidden("only a session can file a task")
+    if session.project_id is None:
+        raise Forbidden("this session belongs to no Beacon project (map its repository first)")
+    # FOR UPDATE on the session's row: concurrent calls of one session queue
+    # up here, so they cannot all pass the limit below at once. No task row
+    # is locked in this transaction, so this cannot deadlock with a writer
+    # that locks a task first.
+    remote = await db.scalar(
+        select(AgentSession.git_remote)
+        .where(AgentSession.session_id == session.session_id)
+        .with_for_update()
+    )
+    filed_last_hour = await db.scalar(
+        select(func.count())
+        .select_from(Task)
+        .where(
+            Task.created_by_kind == "session",
+            Task.created_by_id == session.session_id,
+            Task.created_at > utcnow() - timedelta(hours=1),
+        )
+    )
+    limit = settings.task_create_per_hour
+    if filed_last_hour is not None and filed_last_hour >= limit:
+        raise TooManyRequests(
+            f"over {limit} tasks an hour from one session; "
+            "note the rest in your report or the ledger"
+        )
+    origin = await db.scalar(
+        select(Assignment.task_id).where(
+            Assignment.session_id == session.session_id, Assignment.released_at.is_(None)
+        )
+    )
+    spec = TaskSpec(
+        title=filed.title,
+        brief=filed.brief + _filed_note(session.session_id, origin),
+        acceptance=filed.acceptance,
+        project_id=session.project_id,
+        # The session's project owns this repository (that is how the
+        # session got its project), so the task's branch starts there.
+        repo=remote,
+    )
+    task = await _insert_task(db, session, spec)
+    audit.record(
+        db,
+        session,
+        "task.create",
+        target=task.task_id,
+        payload={**spec.model_dump(), "origin_task_id": origin},
+    )
+    await announce(db, task)
+    return task
+
+
+def _filed_note(session_id: str, origin: str | None) -> str:
+    doing = f"while working on task {origin}" if origin else "while holding no task"
+    return f"\n\n---\nFiled by Beacon session {session_id} {doing}."
+
+
+async def _insert_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Task:
+    """Add ``spec`` as a queued task created by ``actor``. The caller has
+    already decided that ``actor`` may; this checks what the spec names."""
     tools = grants.normalise_tools(spec.permitted_tools)
     await _check_project(db, spec.project_id)
     if spec.depends_on is not None:
@@ -274,8 +381,6 @@ async def create_task(db: AsyncSession, actor: Principal, spec: TaskSpec) -> Tas
     )
     db.add(task)
     await db.flush()
-    audit.record(db, actor, "task.create", target=task.task_id, payload=spec.model_dump())
-    await announce(db, task)
     return task
 
 

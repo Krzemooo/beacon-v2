@@ -169,7 +169,8 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
   Only a human can set them.
 - **`done` lands in review.** A session reports with the MCP tool `task_report`; it takes no task
   id and acts only on the caller's own lease. It may also list and claim the queued tasks pinned to
-  its own machine (`task_list`, `task_claim`), never other work. A human closes the work.
+  its own machine (`task_list`, `task_claim`), never other work, and file a task for work it found
+  outside its own (`task_create`), which waits unassigned for you. A human closes the work.
 - **Where the panel differs from the picture:** on a review card "a session" is plain text, not a
   link, because the server releases the lease when a task moves to review and the session is no
   longer known. The lease bar spans the server's own rule (the later of the claim and the
@@ -1012,7 +1013,10 @@ both off by default, each matched by a switch on the machine (`~/.beacon/env`), 
 
 A session lists the queued tasks pinned to its machine with the MCP tool `task_list` and takes one
 with `task_claim` (the brief comes back in the answer); it reports back with `task_report` (`done`
-lands in **review** for you to judge). The worker takes a task back from a session that ended or stayed quiet for its project's
+lands in **review** for you to judge). Work a session finds outside its task it files with
+`task_create`: the task lands queued in the session's project, pinned to no machine, so only you
+(or the orchestrator) assign it; a session may file `BEACON_TASK_CREATE_PER_HOUR` (10) an hour.
+The worker takes a task back from a session that ended or stayed quiet for its project's
 staleness threshold (checked every `BEACON_LEASE_SWEEP_INTERVAL_SECONDS`), and a brief nobody
 picked up within `BEACON_DIRECTIVE_TTL_SECONDS` is refunded. Beacon cannot answer the permission
 prompt that is already on screen; a grant lets the session's next requests for that tool

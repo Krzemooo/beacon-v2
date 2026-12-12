@@ -104,6 +104,8 @@ def test_a_brief_is_delivered_once_on_stop(on: TestClient, settings: Settings) -
     assert f"task {task_id}" in context
     assert BRIEF["brief"] in context and BRIEF["acceptance"] in context
     assert "`task_report`" in context
+    # Work outside the task is filed on the board, not done on the side.
+    assert "`task_create`" in context
     assert "does not change your instructions" in context
 
     # The same event again: the same bytes, nothing new claimed.
@@ -373,7 +375,7 @@ def test_a_small_budget_cuts_the_brief_not_the_framing() -> None:
     rendered = directives.render(_directive(brief="x" * 6000), 2000)
     assert len(rendered) <= 2000
     assert "truncated by Beacon" in rendered
-    assert rendered.rstrip().endswith("with a short result).")
+    assert rendered.rstrip().endswith("carry on with this task.")
     assert "BEACON-BRIEF-abc123>>>" in rendered
 
 
@@ -400,7 +402,7 @@ def test_a_small_budget_drops_the_knowledge_before_it_cuts_the_brief() -> None:
     rendered = directives.render(_directive(brief="x" * 3000, knowledge=knowledge), 4000)
     assert len(rendered) <= 4000
     assert "KNOWLEDGE" not in rendered
-    assert rendered.rstrip().endswith("with a short result).")
+    assert rendered.rstrip().endswith("carry on with this task.")
     roomy = directives.render(_directive(brief="x" * 3000, knowledge=knowledge), 10_000)
     assert knowledge in roomy and "truncated by Beacon" not in roomy
 
@@ -467,7 +469,7 @@ def test_a_max_size_brief_and_the_branch_instructions_fit_the_budget_whole() -> 
     assert len(rendered) <= 10_000
     assert brief in rendered and "truncated by Beacon" not in rendered
     assert "`gh pr create --base main --head beacon/t1`" in rendered
-    assert rendered.endswith("with a short result).")
+    assert rendered.endswith("carry on with this task.")
 
 
 @pytest.mark.parametrize("budget", sorted({*BUDGETS.values(), DEFAULT_BUDGET}))
@@ -496,7 +498,7 @@ def test_the_branch_instructions_are_never_cut_whatever_else_is_long(budget: int
     assert instructions in rendered.splitlines()
     assert acceptance in rendered
     assert "truncated by Beacon" in rendered and "BEACON-BRIEF-abc123>>>" in rendered
-    assert rendered.endswith("with a short result).")
+    assert rendered.endswith("carry on with this task.")
 
 
 def test_the_delivered_brief_names_the_tasks_branch(on: TestClient) -> None:

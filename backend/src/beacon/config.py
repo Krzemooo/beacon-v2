@@ -100,6 +100,8 @@ class Settings(BaseSettings):
     # How often the worker takes tasks back from sessions that went quiet
     # (their project's threshold, else stale_after_seconds) or ended.
     lease_sweep_interval_seconds: float = Field(default=60, gt=0)
+    # Tasks one session may file in an hour (MCP task_create); more are refused.
+    task_create_per_hour: int = Field(default=10, ge=1)
     # The agent ledger's digest on SessionStart.
     ledger_digest_enabled: bool = False
     # The one-time "log what you found" nudge on Stop. Off by default: it
