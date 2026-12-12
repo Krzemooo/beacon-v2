@@ -430,3 +430,19 @@ test("a task without a branch has no pull request card or Review link", async ()
     within(screen.getByRole("main")).queryByRole("link", { name: "Review" }),
   ).not.toBeInTheDocument();
 });
+
+test("the task's ID and the ID of the session holding it copy to the clipboard", async () => {
+  const user = userEvent.setup();
+  routeFetch({
+    "GET /api/tasks/t1": () => json(200, held()),
+    "GET /api/tasks/t1/assignments": () => json(200, []),
+    "GET /api/sessions/s1/messages": () => json(200, []),
+  });
+  renderWithProviders("/tasks/t1");
+
+  await user.click(await screen.findByRole("button", { name: "Copy task ID" }));
+  expect(await navigator.clipboard.readText()).toBe("t1");
+  const lease = screen.getByRole("heading", { name: "Held by a session" }).closest(".panel") as HTMLElement;
+  await user.click(within(lease).getByRole("button", { name: "Copy session ID" }));
+  expect(await navigator.clipboard.readText()).toBe("s1");
+});

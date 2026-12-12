@@ -17,6 +17,7 @@ import {
   tokensTitle,
   webHref,
 } from "../../llmFormat";
+import { CopyButton } from "../../components/CopyButton";
 
 // Every cell below that comes from a call (model, caller, route, prompt text ...)
 // was written by a client of the model proxy or by a model: it is data. It is
@@ -268,7 +269,7 @@ function CallDetail({ id, call, label }: { id: string; call: LlmCall; label: str
       <div className="bar llm-detail-head">
         <span className="meta">
           Span <span className="mono">{call.span_id}</span> · trace{" "}
-          <span className="mono">{call.trace_id}</span>
+          <span className="mono">{call.trace_id}</span> <CopyButton value={call.trace_id} what="trace ID" />
         </span>
         <span className="spacer" />
         {phoenixUrl && (

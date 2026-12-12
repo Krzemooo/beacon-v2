@@ -350,3 +350,13 @@ export function GlobeIcon(props: IconProps) {
     </Svg>
   );
 }
+
+/** Copy to the clipboard: two sheets, one over the other. */
+export function CopyIcon(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="8" y="8" width="13" height="13" rx="2" />
+      <path d="M4 16a2 2 0 0 1-1-1.7V5a2 2 0 0 1 2-2h9.3A2 2 0 0 1 16 4" />
+    </Svg>
+  );
+}

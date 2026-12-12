@@ -1,5 +1,6 @@
 import type { Assignment, SessionSummary } from "../../api/client";
 import { countdown, leaseFraction, shortId } from "../../tasks";
+import { CopyButton } from "../CopyButton";
 import { StatusPill } from "../StatusPill";
 
 // Under this many seconds the box says "N:NN left" instead of "ends in N:NN".
@@ -58,6 +59,7 @@ export function LeaseBox({
         <span className="mono" title={lease.session_id}>
           {shortId(lease.session_id)}
         </span>
+        <CopyButton value={lease.session_id} what="session ID" />
         <span className="spacer" />
         <span className="lease-machine">{lease.machine}</span>
       </div>

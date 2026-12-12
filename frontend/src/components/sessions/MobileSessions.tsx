@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { ago, needsYou } from "../../sessions";
+import { CopyButton } from "../CopyButton";
 import { StatusPill } from "../StatusPill";
 import { MessageLine } from "./MessageLine";
 import { AckButton, TaskChip, sessionPath, whereLabel } from "./SessionBits";
@@ -104,13 +105,12 @@ function SessionCard({
         {whereLabel(s)}
       </Link>
       <MessageLine session={s} />
-      {(task || s.alerting) && (
-        <div className="scard-foot">
-          {task && <TaskChip task={task} />}
-          <span className="spacer" />
-          {s.alerting && <AckButton session={s} />}
-        </div>
-      )}
+      <div className="scard-foot">
+        {task && <TaskChip task={task} />}
+        <span className="spacer" />
+        <CopyButton value={s.session_id} text="Copy ID" what={`of ${whereLabel(s)}`} />
+        {s.alerting && <AckButton session={s} />}
+      </div>
     </li>
   );
 }

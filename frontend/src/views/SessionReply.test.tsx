@@ -108,7 +108,8 @@ test("sending clears the box, keeps focus in it and lists the reply as pending",
   });
   expect(screen.getByRole("textbox", { name: "Your reply" })).toHaveValue("");
   expect(screen.getByRole("textbox", { name: "Your reply" })).toHaveFocus();
-  expect(screen.getByRole("status")).toHaveTextContent("Reply queued");
+  const card = screen.getByRole("region", { name: "Reply to this session" });
+  expect(within(card).getByRole("status")).toHaveTextContent("Reply queued");
 });
 
 test.each([
