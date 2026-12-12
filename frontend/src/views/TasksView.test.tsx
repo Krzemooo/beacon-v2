@@ -520,3 +520,17 @@ test("a task without a project, or with a repo-less one, sends no branch fields"
   await userEvent.click(screen.getByRole("button", { name: "Create task" }));
   await vi.waitFor(() => expect(createBody(fetchMock).base_branch).toBeUndefined());
 });
+
+test("a card copies its task's ID", async () => {
+  const user = userEvent.setup();
+  routeFetch({
+    "GET /api/tasks": () => json(200, [task({ task_id: "c61010b5b3684b85", title: "Queued one" })]),
+    "GET /api/sessions": () => json(200, []),
+    "GET /api/projects": () => json(200, []),
+  });
+  renderWithProviders("/tasks");
+
+  const card = await screen.findByRole("article", { name: "Queued one" });
+  await user.click(within(card).getByRole("button", { name: "Copy ID of Queued one" }));
+  expect(await navigator.clipboard.readText()).toBe("c61010b5b3684b85");
+});

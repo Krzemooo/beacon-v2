@@ -3,6 +3,7 @@ import type { SessionSummary, TaskSummary } from "../../api/client";
 import { HELD, closedLabel } from "../../tasks";
 import { ago } from "../../sessions";
 import { ArrowRightIcon, ClockIcon, FolderIcon } from "../icons";
+import { CopyButton } from "../CopyButton";
 import { TaskStatusChip } from "../TaskStatusChip";
 import { LeaseBox } from "./LeaseBox";
 
@@ -55,6 +56,7 @@ export function TaskCard({
             {task.attempts}/{task.max_attempts}
           </strong>
         </span>
+        <CopyButton value={task.task_id} text="Copy ID" what={`of ${task.title}`} />
       </div>
 
       {waitingOn && (

@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError, api, type TaskDetail, type TaskStatus } from "../api/client";
 import { AssignDialog } from "../components/AssignDialog";
+import { CopyButton, IdLine } from "../components/CopyButton";
 import { MarkdownText } from "../components/Markdown";
 import { PullRequestLink } from "../components/review/PullRequestLink";
 import { StatusPill } from "../components/StatusPill";
@@ -72,7 +73,7 @@ function Detail({ task }: { task: TaskDetail }) {
       <Link className="task-back" to="/tasks">
         ← Back to tasks
       </Link>
-      <header className={`panel task-hero hero-${task.status}`}>
+      <header className={`hero task-hero hero-${task.status}`}>
         <div className="bar">
           <h2>{task.title}</h2>
           <TaskStatusChip status={task.status} />
@@ -83,6 +84,7 @@ function Detail({ task }: { task: TaskDetail }) {
             </button>
           )}
         </div>
+        <IdLine label="Task ID" value={task.task_id} />
         <Facts task={task} project={slug} />
       </header>
       {editing && (
@@ -147,7 +149,7 @@ function Facts({
       ? Math.min(100, (100 * task.attempts) / task.max_attempts)
       : 0;
   return (
-    <dl className="task-stats">
+    <dl className="tiles task-stats">
       <div className="stat-project">
         <dt>Project</dt>
         <dd>{project ?? (task.project_id ? task.project_id : "any")}</dd>
@@ -173,7 +175,8 @@ function Facts({
         <div className="stat-depends">
           <dt>Depends on</dt>
           <dd>
-            <Link to={`/tasks/${task.depends_on}`}>{task.depends_on}</Link>
+            <Link to={`/tasks/${encodeURIComponent(task.depends_on)}`}>{task.depends_on}</Link>
+            <CopyButton value={task.depends_on} what="ID of the task it depends on" />
           </dd>
         </div>
       )}
@@ -265,7 +268,8 @@ function Lease({ task }: { task: TaskDetail }) {
           <Link className="mono" to={sessionPath(lease.session_id)}>
             {lease.session_id}
           </Link>{" "}
-          on {lease.machine}, claimed {ago(lease.claimed_at, now)} ago
+          <CopyButton value={lease.session_id} what="session ID" /> on {lease.machine}, claimed{" "}
+          {ago(lease.claimed_at, now)} ago
         </span>
       </p>
       {lease.brief_pending && (
@@ -427,7 +431,7 @@ function History({ taskId }: { taskId: string }) {
     <div className="panel task-attempts">
       <h2>Attempts</h2>
       <ol className="attempt-list">
-        {rows.map((a) => {
+        {rows.map((a, index) => {
           const outcome = a.outcome ?? "live";
           return (
             <li key={a.assignment_id}>
@@ -437,6 +441,7 @@ function History({ taskId }: { taskId: string }) {
               <Link className="mono" to={sessionPath(a.session_id)}>
                 {a.session_id}
               </Link>
+              <CopyButton value={a.session_id} what={`session ID of attempt ${rows.length - index}`} />
               <span className="meta">
                 {a.machine} · {ago(a.claimed_at)} ago
               </span>

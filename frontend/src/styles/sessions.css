@@ -399,21 +399,133 @@ td.row-actions > * + * {
 .session-page > p {
   margin: 0;
 }
-.session-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.6rem;
-}
 .session-body {
   margin: 0;
   padding: 0.25rem 1.25rem 1.25rem;
 }
-/* The last message in full: lead (chip, verb), formatted text, raw text on request. */
+
+/* The page of one session: the head (shared .hero, in the colour of .st-<status>),
+   then what the session said on the left and what to do about it on the right;
+   one column below 80rem, like a task's page. */
+.session-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26rem;
+  gap: 1.25rem;
+  align-items: start;
+}
+.session-main,
+.session-side {
+  display: grid;
+  gap: 1.25rem;
+  min-width: 0;
+}
+@media (max-width: 80rem) {
+  .session-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.session-stats .stat-machine {
+  --tone: var(--working);
+}
+.session-stats .stat-project {
+  --tone: var(--accent);
+}
+.session-stats .stat-tool {
+  --tone: var(--violet);
+}
+.session-stats .stat-branch {
+  --tone: var(--waiting);
+}
+.session-stats .stat-seen {
+  --tone: var(--done);
+}
+.session-stats .stat-branch dd {
+  font-size: 0.9375rem;
+}
+
+/* Every card has a colour of its own: its top edge and a square before its title.
+   Decoration only: each card names itself. */
+.session-detail .board-card {
+  --tone: var(--line-strong);
+  border-top: 3px solid var(--tone);
+}
+.session-detail .board-head .card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.session-detail .board-head .card-title::before {
+  content: "";
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 2px;
+  background: var(--tone);
+}
+.session-detail .session-last {
+  --tone: var(--accent);
+}
+.session-detail .session-events {
+  --tone: var(--violet);
+}
+.session-detail .session-task {
+  --tone: var(--in-progress);
+}
+.session-detail .session-workspace {
+  --tone: var(--waiting);
+}
+.session-detail .reply-card {
+  --tone: var(--done);
+}
+.session-task-body {
+  display: grid;
+  gap: 0.75rem;
+}
+.session-task-body .chip-task {
+  margin-top: 0;
+}
+.session-workspace .facts {
+  align-items: center;
+  row-gap: 0.5rem;
+}
+.session-workspace .facts dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.session-workspace > .empty {
+  margin: 0;
+}
+
+/* What a message is, as a colour: a prompt is yours (the accent), an answer is
+   done, a notice waits, a failure is red. Decoration: the chip or the kicker
+   says it in words. */
+.msg-kind-prompt {
+  --kind-tone: var(--accent);
+}
+.msg-kind-finished {
+  --kind-tone: var(--done);
+}
+.msg-kind-notice {
+  --kind-tone: var(--waiting);
+}
+.msg-kind-failed {
+  --kind-tone: var(--error);
+}
+:is(.step, .last-message) .chip-tool-call .icon {
+  color: var(--kind-tone, var(--working));
+}
+
+/* The last message in full: lead (chip, verb), formatted text, raw text on request,
+   with a bar in the colour of its kind down its left side. */
 .last-message {
   display: grid;
   gap: 0.6rem;
   justify-items: start;
+  padding-left: 0.9rem;
+  border-left: 3px solid var(--kind-tone, var(--line-strong));
+}
+.last-message > .kicker {
+  color: var(--kind-tone, var(--muted));
 }
 .last-lead {
   display: flex;
@@ -471,6 +583,18 @@ td.row-actions > * + * {
   gap: 0.75rem;
   padding: 0.6rem 1.25rem;
   border-top: 1px solid var(--line-soft);
+}
+/* A prompt or an answer stands out of the tool calls around it: a tint and a
+   bar in its colour, and its chip in the same colour. */
+.step.msg-kind-prompt,
+.step.msg-kind-finished {
+  background: color-mix(in srgb, var(--kind-tone) 6%, transparent);
+  box-shadow: inset 3px 0 0 var(--kind-tone);
+}
+.step.msg-kind-prompt .chip-tool-call,
+.step.msg-kind-finished .chip-tool-call {
+  color: var(--kind-tone);
+  border-color: color-mix(in srgb, var(--kind-tone) 50%, var(--line));
 }
 .step-time {
   line-height: var(--step-line);

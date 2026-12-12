@@ -62,7 +62,7 @@ export function EventTimeline({ events, cwd }: { events: SessionEvent[]; cwd: st
   // Filtered after the pairs are collapsed, so "steps" counts what a tool call really was.
   const listed = shown === "important" ? steps.filter((step) => isTurnHook(step.hook_event_name)) : steps;
   return (
-    <div className="card board-card">
+    <div className="card board-card session-events">
       <div className="card-header board-head">
         <div>
           <h3 className="card-title">Recent events</h3>
@@ -111,7 +111,7 @@ function StepRow({ step, cwd }: { step: EventStep; cwd: string | null }) {
   const { description, error } = describeStep(step, { cwd });
   const { Icon, word } = STATES[step.state];
   return (
-    <li className={`step step-${step.state}`}>
+    <li className={`step step-${step.state} msg-kind-${description.kind}`}>
       <time
         className="step-time mono"
         dateTime={step.received_at}

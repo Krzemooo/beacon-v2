@@ -41,7 +41,7 @@ export function LastMessage({
       { cwd },
     );
     return (
-      <div className="last-message">
+      <div className={`last-message msg-kind-${description.kind}`}>
         <span className="kicker">{description.label}</span>
         <Body description={description} message={shown.message} />
       </div>
@@ -54,7 +54,7 @@ export function LastMessage({
   const description = describeEvent({ hook_event_name: hook, status, message }, { cwd });
   const { verb } = describeMessage(status, message);
   return (
-    <div className="last-message">
+    <div className={`last-message msg-kind-${description.kind}`}>
       <div className="last-lead">
         <KindChip description={description} />
         {verb && <span className={`msg-verb verb-${status}`}>{verb}</span>}

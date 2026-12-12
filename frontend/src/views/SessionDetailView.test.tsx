@@ -111,14 +111,17 @@ test("shows the session's facts, its task and the events it sent, newest first",
   renderWithProviders("/sessions/s1");
 
   expect(await screen.findByRole("heading", { name: "mac-mini \u00b7 billing-api" })).toBeInTheDocument();
-  const facts = screen.getByRole("heading", { name: "Details" }).closest(".card")!;
-  expect(within(facts as HTMLElement).getByText("/work/billing-api")).toBeInTheDocument();
-  expect(within(facts as HTMLElement).getByText("main")).toBeInTheDocument();
-  expect(within(facts as HTMLElement).getByText("2 min ago")).toBeInTheDocument();
-  expect(await screen.findByRole("link", { name: "task: Fix flaky invoice test" })).toHaveAttribute(
+  expect(screen.getByText("s1", { selector: "code" })).toBeInTheDocument();
+  expect(screen.getByText("Branch").nextElementSibling).toHaveTextContent("main");
+  expect(screen.getByText("Last seen").nextElementSibling).toHaveTextContent("2 min ago");
+  const workspace = screen.getByRole("heading", { name: "Workspace" }).closest(".card") as HTMLElement;
+  expect(within(workspace).getByText("/work/billing-api")).toBeInTheDocument();
+  const held = (await screen.findByRole("heading", { name: "Task" })).closest(".card") as HTMLElement;
+  expect(within(held).getByRole("link", { name: "task: Fix flaky invoice test" })).toHaveAttribute(
     "href",
     "/tasks/t9",
   );
+  expect(within(held).getByText("in progress")).toBeInTheDocument();
 
   await showAllEvents();
   const events = within(screen.getByRole("list", { name: "Recent events" })).getAllByRole("listitem");
@@ -131,6 +134,35 @@ test("shows the session's facts, its task and the events it sent, newest first",
   // The file name is the strong part, its directory (relative to the cwd) is muted.
   expect(within(events[1]).getByText("invoices.py")).toBeInTheDocument();
   expect(within(events[1]).getByText("src/")).toBeInTheDocument();
+});
+
+test("the session's ID, its task's ID and its commit copy whole to the clipboard", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions/s1": () =>
+      json(200, detail({ cwd: "/work/billing-api", git_head: "0123456789abcdef0123456789abcdef01234567" })),
+    "GET /api/tasks": () =>
+      json(200, [task({ task_id: "t9", status: "in_progress", assignment: lease({ session_id: "s1", task_id: "t9" }) })]),
+  });
+  renderWithProviders("/sessions/s1");
+
+  await user.click(await screen.findByRole("button", { name: "Copy session ID" }));
+  expect(await navigator.clipboard.readText()).toBe("s1");
+  await user.click(await screen.findByRole("button", { name: "Copy task ID" }));
+  expect(await navigator.clipboard.readText()).toBe("t9");
+  // The commit shows its start; the copy takes all of it.
+  expect(screen.getByText("0123456789")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Copy commit hash" }));
+  expect(await navigator.clipboard.readText()).toBe("0123456789abcdef0123456789abcdef01234567");
+  await user.click(screen.getByRole("button", { name: "Copy directory" }));
+  expect(await navigator.clipboard.readText()).toBe("/work/billing-api");
+});
+
+test("a session that reported no directory or repository says so in Workspace", async () => {
+  routes({ "GET /api/sessions/s1": () => json(200, detail({ cwd: null })) });
+  renderWithProviders("/sessions/s1");
+  const workspace = (await screen.findByRole("heading", { name: "Workspace" })).closest(".card") as HTMLElement;
+  expect(within(workspace).getByText(/has not reported a directory/)).toBeInTheDocument();
 });
 
 /** Switch "Recent events" to every event (the page starts with prompts and answers only). */

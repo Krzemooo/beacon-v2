@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { CopyButton } from "../../components/CopyButton";
 import { PlusIcon } from "../../components/icons";
 import {
   DECIDABLE,
@@ -201,7 +202,11 @@ function EntryRow({
         {pending && <span className="chip ledger-status ledger-status-waiting">needs you</span>}
         {entry.subject && <span className="mono ledger-subject">{entry.subject}</span>}
         <span className="spacer" />
-        <span className="meta mono">#{entry.seq}</span>
+        <span className="meta mono" title={entry.id}>
+          #{entry.seq}
+        </span>
+        {/* The ULID, not the number: what an agent passes as `answers`, `supersedes` or `refs`. */}
+        <CopyButton value={entry.id} text="Copy ID" what={`of #${entry.seq}`} />
       </div>
       <p className="ledger-summary">{entry.summary}</p>
       {verdict && (

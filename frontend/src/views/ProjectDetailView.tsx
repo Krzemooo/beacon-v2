@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { ApiError, api, type Project } from "../api/client";
 import { type PathCheck, kbApi } from "../api/kb";
+import { CopyButton } from "../components/CopyButton";
 import { FolderIcon, PlusIcon } from "../components/icons";
 import { StatusPill } from "../components/StatusPill";
 import {
@@ -67,6 +68,7 @@ function ProjectDetail({ project }: { project: Project }) {
           <FolderIcon />
           <span className="mono">{slug}</span>
         </span>
+        <CopyButton value={slug} what="project slug" />
         {archived && <span className="chip chip-stale">archived</span>}
       </div>
       <nav className="project-tabs" aria-label="Project sections">

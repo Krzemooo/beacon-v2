@@ -141,9 +141,13 @@ The picture at the top of this page is the Sessions page. Each row is one Claude
 - **Where the panel differs from the picture:** a waiting tool call reads `wants to run` /
   `wants to read` / `wants to edit`, but a working row has no `running` / `editing` verb, because
   the API cannot tell a hook that ran before a tool from one that ran after it. Quarantine shows
-  only for a session that has a project. A row opens a session page (`/sessions/:id`: facts,
-  recent events, Ack, Quarantine), which the pictures do not show. The page has a small title
-  line the picture lacks.
+  only for a session that has a project. A row opens a session page (`/sessions/:id`: the
+  session ID, fact tiles, last message, recent events, its task, workspace, replies, Ack,
+  Quarantine), which the pictures do not show. The page has a small title line the picture
+  lacks. Pages where an ID matters (a session, its row in the monitor and its phone card, a task
+  and its cards, a ledger entry, a project's slug, an LLM call's trace) have a Copy button next
+  to it, to paste the ID into an agent's chat;
+  on plain http the browser has no clipboard, and the button shows the ID to copy by hand.
 
 ### Tasks: a board with leases
 

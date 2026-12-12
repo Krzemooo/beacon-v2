@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { SessionSummary, TaskSummary } from "../../api/client";
 import { ago } from "../../sessions";
+import { CopyButton } from "../CopyButton";
 import { QuarantineButton } from "../QuarantineButton";
 import { StatusPill } from "../StatusPill";
 import { MessageLine } from "./MessageLine";
@@ -121,6 +122,7 @@ function SessionRow({
       </td>
       <td className="row-actions">
         {s.alerting && <AckButton session={s} />}
+        <CopyButton value={s.session_id} text="Copy ID" what={`of ${whereLabel(s)}`} />
         {s.project_id && (
           <QuarantineButton kind="session" id={s.session_id} label={whereLabel(s)} />
         )}

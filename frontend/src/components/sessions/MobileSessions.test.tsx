@@ -107,3 +107,12 @@ test("with no sessions at all it says how to start", async () => {
   renderWithProviders("/sessions");
   expect(await screen.findByText(/No sessions yet/)).toBeInTheDocument();
 });
+
+test("a card copies its session's ID", async () => {
+  const user = userEvent.setup();
+  routes([working]);
+  renderWithProviders("/sessions");
+
+  await user.click(await screen.findByRole("button", { name: "Copy ID of studio \u00b7 mopla" }));
+  expect(await navigator.clipboard.readText()).toBe("k");
+});

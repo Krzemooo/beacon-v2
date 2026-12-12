@@ -42,6 +42,11 @@
  *               .banner  a bordered alert box
  *   Layout      .bar (a row: title, .spacer, actions), .actions (a row of buttons),
  *               .facts (a dt/dd grid)
+ *   Page head   .hero  the head card of one task or session, tinted by its --tone;
+ *               .tiles  a <dl> of fact tiles, each <div> coloured by its own --tone
+ *               (decoration: every tile names itself in words)
+ *   Copy        .copy  CopyButton: the button, its "Copied" note, the fallback;
+ *               .id-line  IdLine: label, the ID (.copy-value, selects whole), the button
  *   A11y        :focus-visible draws the yellow focus ring; .visually-hidden  text for
  *               screen readers only
  *
@@ -106,6 +111,9 @@
     --review: #e4e9ef;
     --failed: #f27288;
     --cancelled: #6c7888;
+
+    /* Decoration only (a card's or a tile's colour): a hue the statuses lack. */
+    --violet: #b59cf5;
 
     /* System status tones. */
     --ok: var(--done);
@@ -1006,5 +1014,106 @@
   }
   .ledger-list .card.stale {
     opacity: 0.6;
+  }
+
+  /* --- Page head: one task's or one session's ----------------------------------
+     The view sets --tone (the status colour) on the .hero; tiles set their own. */
+  .hero {
+    --tone: var(--muted);
+    display: grid;
+    gap: 1rem;
+    padding: 1.1rem 1.25rem 1.25rem;
+    background: linear-gradient(
+      120deg,
+      color-mix(in srgb, var(--tone) 12%, var(--surface)),
+      var(--surface) 55%
+    );
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--tone);
+    border-radius: var(--radius);
+  }
+  .hero .bar {
+    margin-top: 0;
+  }
+  .hero .bar h2 {
+    margin: 0;
+    font-size: 1.375rem;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+    gap: 0.75rem;
+    margin: 0;
+  }
+  .tiles > div {
+    --tone: var(--muted);
+    min-width: 0;
+    padding: 0.6rem 0.8rem;
+    background: color-mix(in srgb, var(--tone) 9%, var(--surface-2));
+    border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--line));
+    border-left: 3px solid var(--tone);
+    border-radius: var(--radius-sm);
+  }
+  .tiles dt {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--tone);
+  }
+  .tiles dd {
+    margin: 0.2rem 0 0;
+    font-size: 1.0625rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+  .tiles .meter > span {
+    background: var(--tone);
+  }
+
+  /* --- Copy (components/CopyButton.tsx) ----------------------------------------- */
+  .copy {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.4rem;
+    vertical-align: middle;
+  }
+  .btn-copy {
+    gap: 0.3rem;
+    padding: 0.15rem 0.45rem;
+    font-weight: 600;
+  }
+  .copy-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--done);
+  }
+  .copy-failed {
+    flex-basis: 100%;
+    font-size: 0.8125rem;
+    white-space: normal; /* also inside a nowrap cell (the monitor's actions) */
+  }
+  /* An ID is copied whole: one click selects all of it. */
+  .copy-value {
+    user-select: all;
+    overflow-wrap: anywhere;
+  }
+  .id-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+  }
+  .id-line .copy-value {
+    font-size: 0.875rem;
+    padding: 0.15rem 0.45rem;
+    color: var(--fg);
+    background: var(--bg);
   }
 }

@@ -558,3 +558,16 @@ test("closes the stream when the board goes away", () => {
   unmount();
   expect(FakeEventSource.latest().closed).toBe(true);
 });
+
+test("a monitor row copies its session's ID without opening the session", async () => {
+  const user = userEvent.setup();
+  routes({
+    "GET /api/sessions": () =>
+      json(200, [session({ session_id: "01a25288-09e2-7551-a1c0-da5be035e8f2", machine: "studio", project: "mopla" })]),
+  });
+  renderWithProviders("/sessions");
+
+  await user.click(await screen.findByRole("button", { name: "Copy ID of studio \u00b7 mopla" }));
+  expect(await navigator.clipboard.readText()).toBe("01a25288-09e2-7551-a1c0-da5be035e8f2");
+  expect(screen.getByRole("heading", { name: "Session monitor" })).toBeInTheDocument();
+});

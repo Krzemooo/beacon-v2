@@ -305,3 +305,16 @@ test("ULIDs sort by time and use the server's alphabet", () => {
   expect(first).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
   expect(first.slice(0, 10) < second.slice(0, 10)).toBe(true);
 });
+
+test("an entry copies its ULID, the id an agent answers or supersedes it by", async () => {
+  const user = userEvent.setup();
+  routeFetch({
+    ...base,
+    [ENTRIES]: () => json(200, [proposal]),
+    "GET /api/projects/demo/ledger/current": () => json(200, []),
+  });
+  renderWithProviders("/projects/demo?tab=ledger");
+
+  await user.click(await screen.findByRole("button", { name: "Copy ID of #2" }));
+  expect(await navigator.clipboard.readText()).toBe("01JBBBBBBBBBBBBBBBBBBBBBBB");
+});
